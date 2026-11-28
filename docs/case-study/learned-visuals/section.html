@@ -8,183 +8,94 @@
 
     <div class="lrnFeat">
 
-      <!-- 01 · happy path vs detours -->
-      <article class="lrnCard lrnWide rise">
+      <article class="lrnCard rise">
         <span class="no">01</span>
         <h3>The happy path is a small part of the design.</h3>
         <p>Android can kill the app, GPS can drop, a call can land mid-ride, a permission can be revoked. Each one needed a fallback, because the rider can't touch the phone.</p>
         <figure class="lv">
-          <svg viewBox="0 0 640 200" role="img" aria-label="The happy path is one straight line from ride start to ride saved. Five failures branch off it: low battery, call mid-ride, GPS lost, app killed, permission revoked. Each has a fallback loop that rejoins the line.">
-            <defs>
-              <marker id="lvArr" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z" fill="#69C8CB"/></marker>
-            </defs>
-            <!-- detours -->
-            <g fill="none" stroke="#FBBF24" stroke-width="2" stroke-dasharray="3 5" stroke-linecap="round" opacity=".85">
-              <path d="M84 56 C 84 120, 140 120, 140 56"/>
-              <path d="M196 56 C 196 150, 252 150, 252 56"/>
-              <path d="M308 56 C 308 120, 364 120, 364 56"/>
-              <path d="M420 56 C 420 150, 476 150, 476 56"/>
-              <path d="M532 56 C 532 120, 588 120, 588 56"/>
+          <svg viewBox="0 0 440 104" role="img" aria-label="The happy path is one straight line. Five failures branch off it, each with a fallback loop that rejoins the line: low battery, call mid-ride, GPS lost, app killed, permission revoked.">
+            <g fill="none" stroke="#FBBF24" stroke-width="1.6" stroke-dasharray="3 4" stroke-linecap="round">
+              <path d="M44 22 C 44 62, 80 62, 80 22"/>
+              <path d="M124 22 C 124 62, 160 62, 160 22"/>
+              <path d="M204 22 C 204 62, 240 62, 240 22"/>
+              <path d="M284 22 C 284 62, 320 62, 320 22"/>
+              <path d="M364 22 C 364 62, 400 62, 400 22"/>
             </g>
-            <!-- happy path -->
-            <line x1="24" y1="56" x2="612" y2="56" stroke="#69C8CB" stroke-width="3" stroke-linecap="round" marker-end="url(#lvArr)"/>
-            <circle cx="24" cy="56" r="6" fill="#69C8CB"/>
-            <text x="24" y="34" fill="#8B8B93" font-family="Geist Mono, monospace" font-size="11">RIDE START</text>
-            <text x="616" y="34" text-anchor="end" fill="#8B8B93" font-family="Geist Mono, monospace" font-size="11">RIDE SAVED</text>
-            <!-- break points -->
-            <g fill="#0A0A0B" stroke="#FBBF24" stroke-width="2">
-              <circle cx="84" cy="56" r="5"/><circle cx="196" cy="56" r="5"/><circle cx="308" cy="56" r="5"/><circle cx="420" cy="56" r="5"/><circle cx="532" cy="56" r="5"/>
+            <line x1="12" y1="22" x2="424" y2="22" stroke="#69C8CB" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M420 16l8 6-8 6z" fill="#69C8CB"/>
+            <circle cx="12" cy="22" r="4.5" fill="#69C8CB"/>
+            <g fill="#141416" stroke="#FBBF24" stroke-width="1.6">
+              <circle cx="44" cy="22" r="3.5"/><circle cx="124" cy="22" r="3.5"/><circle cx="204" cy="22" r="3.5"/><circle cx="284" cy="22" r="3.5"/><circle cx="364" cy="22" r="3.5"/>
             </g>
-            <!-- labels at the bottom of each loop -->
-            <g font-family="Geist, system-ui, sans-serif" font-size="12.5" fill="#C9C9CF" text-anchor="middle">
-              <text x="112" y="122">Low battery</text>
-              <text x="224" y="152">Call mid-ride</text>
-              <text x="336" y="122">GPS lost</text>
-              <text x="448" y="152">App killed</text>
-              <text x="560" y="122">Permission</text><text x="560" y="137">revoked</text>
+            <g font-family="Geist, system-ui, sans-serif" font-size="11" fill="#C9C9CF" text-anchor="middle">
+              <text x="62" y="78">Low</text><text x="62" y="92">battery</text>
+              <text x="142" y="78">Call</text><text x="142" y="92">mid-ride</text>
+              <text x="222" y="78">GPS</text><text x="222" y="92">lost</text>
+              <text x="302" y="78">App</text><text x="302" y="92">killed</text>
+              <text x="382" y="78">Permission</text><text x="382" y="92">revoked</text>
             </g>
-            <!-- travelling dot -->
-            <circle class="lvDot" cx="0" cy="0" r="4" fill="#F4F4F5"><animateMotion dur="6s" repeatCount="indefinite" path="M24 56 H84 C 84 120, 140 120, 140 56 H308 C 308 120, 364 120, 364 56 H604"/></circle>
-            <!-- legend -->
-            <g font-family="Geist Mono, monospace" font-size="10.5" fill="#8B8B93">
-              <line x1="24" y1="186" x2="44" y2="186" stroke="#69C8CB" stroke-width="3"/><text x="52" y="190">what the prototype covers</text>
-              <line x1="236" y1="186" x2="256" y2="186" stroke="#FBBF24" stroke-width="2" stroke-dasharray="3 5"/><text x="264" y="190">what shipping needed: a fallback that rejoins, hands-free</text>
-            </g>
+            <circle class="lvDot" r="3" fill="#F4F4F5"><animateMotion dur="6s" repeatCount="indefinite" path="M12 22 H124 C 124 62, 160 62, 160 22 H284 C 284 62, 320 62, 320 22 H418"/></circle>
           </svg>
         </figure>
       </article>
 
-      <!-- 02 · rule → decision -->
       <article class="lrnCard rise">
         <span class="no">02</span>
         <h3>Platform rules are design inputs.</h3>
         <p>Google Play allows the crash-alert SMS only under a safety exception, with a declaration form and a video. Google Maps' terms put Keep moving on a map screen of its own.</p>
-        <figure class="lv lvRules">
-          <div class="lvRow">
-            <div class="lvRule"><i>Rule</i><b>Google Play</b><span>SMS only under a safety exception</span></div>
-            <svg class="lvTo" viewBox="0 0 40 16" aria-hidden="true"><path d="M2 8h30" stroke="#69C8CB" stroke-width="2"/><path d="M28 3l7 5-7 5" fill="none" stroke="#69C8CB" stroke-width="2"/></svg>
-            <div class="lvDec"><i>Design</i><b>Crash alert SMS</b><span>+ declaration form + demo video</span></div>
-          </div>
-          <div class="lvRow">
-            <div class="lvRule"><i>Rule</i><b>Google Maps terms</b><span>on where map data can appear</span></div>
-            <svg class="lvTo" viewBox="0 0 40 16" aria-hidden="true"><path d="M2 8h30" stroke="#69C8CB" stroke-width="2"/><path d="M28 3l7 5-7 5" fill="none" stroke="#69C8CB" stroke-width="2"/></svg>
-            <div class="lvDec"><i>Design</i><b>Keep moving</b><span>gets a map screen of its own</span></div>
-          </div>
-        </figure>
+        <div class="lvRules">
+          <div class="lvRow"><span class="lvRule">Play · safety exception</span><i>→</i><span class="lvDec">Crash-alert SMS</span></div>
+          <div class="lvRow"><span class="lvRule">Maps · terms</span><i>→</i><span class="lvDec">Own map screen</span></div>
+        </div>
       </article>
 
-      <!-- 03 · 8 requests vs 1 -->
       <article class="lrnCard rise">
         <span class="no">03</span>
         <h3>Quotas and prices are a material, like layout.</h3>
         <p>Gemini's free tier counts requests, not minutes, so up to 8 clips go in one request. Once, the prepaid credits ran out and every model stopped answering until I topped up.</p>
         <figure class="lv">
-          <svg viewBox="0 0 420 170" role="img" aria-label="Sending 8 clips one by one costs 8 requests. Packing them into one batch costs 1 request.">
-            <g font-family="Geist Mono, monospace" font-size="10.5" fill="#8B8B93">
-              <text x="16" y="18">ONE CLIP PER REQUEST</text>
-              <text x="236" y="18">PACKED</text>
+          <svg viewBox="0 0 440 62" role="img" aria-label="8 clips sent one by one cost 8 requests. Packed together they cost 1.">
+            <g fill="#1C1C1F" stroke="#3A3A40">
+              <rect x="0" y="8" width="20" height="14" rx="3"/><rect x="24" y="8" width="20" height="14" rx="3"/><rect x="48" y="8" width="20" height="14" rx="3"/><rect x="72" y="8" width="20" height="14" rx="3"/>
+              <rect x="96" y="8" width="20" height="14" rx="3"/><rect x="120" y="8" width="20" height="14" rx="3"/><rect x="144" y="8" width="20" height="14" rx="3"/><rect x="168" y="8" width="20" height="14" rx="3"/>
             </g>
-            <!-- left: 8 clips, 8 arrows -->
-            <g>
-              <g fill="#1C1C1F" stroke="#2A2A2E">
-                <rect x="16" y="32" width="34" height="22" rx="5"/><rect x="58" y="32" width="34" height="22" rx="5"/><rect x="100" y="32" width="34" height="22" rx="5"/><rect x="142" y="32" width="34" height="22" rx="5"/>
-                <rect x="16" y="62" width="34" height="22" rx="5"/><rect x="58" y="62" width="34" height="22" rx="5"/><rect x="100" y="62" width="34" height="22" rx="5"/><rect x="142" y="62" width="34" height="22" rx="5"/>
-              </g>
-              <g stroke="#F43F5E" stroke-width="1.5" opacity=".8">
-                <path d="M24 90v30M44 90v30M64 90v30M84 90v30M108 90v30M128 90v30M148 90v30M168 90v30"/>
-              </g>
-              <rect x="16" y="124" width="160" height="10" rx="5" fill="#2A2A2E"/>
-              <rect x="16" y="124" width="160" height="10" rx="5" fill="#F43F5E" opacity=".85"/>
-              <text x="16" y="156" fill="#F4F4F5" font-family="Geist, system-ui, sans-serif" font-size="22" font-weight="300">8 <tspan font-size="12.5" fill="#8B8B93">requests</tspan></text>
-            </g>
-            <!-- divider -->
-            <line x1="208" y1="28" x2="208" y2="160" stroke="#2A2A2E" stroke-dasharray="3 4"/>
-            <!-- right: 8 clips in one envelope, 1 arrow -->
-            <g>
-              <rect x="236" y="26" width="168" height="64" rx="12" fill="#1E3E40" stroke="#69C8CB" stroke-opacity=".6"/>
-              <g fill="#69C8CB" opacity=".9">
-                <rect x="246" y="36" width="34" height="20" rx="5"/><rect x="286" y="36" width="34" height="20" rx="5"/><rect x="326" y="36" width="34" height="20" rx="5"/><rect x="366" y="36" width="28" height="20" rx="5"/>
-                <rect x="246" y="62" width="34" height="20" rx="5"/><rect x="286" y="62" width="34" height="20" rx="5"/><rect x="326" y="62" width="34" height="20" rx="5"/><rect x="366" y="62" width="28" height="20" rx="5"/>
-              </g>
-              <path d="M320 90v34" stroke="#69C8CB" stroke-width="2"/>
-              <rect x="236" y="124" width="168" height="10" rx="5" fill="#2A2A2E"/>
-              <rect x="236" y="124" width="21" height="10" rx="5" fill="#69C8CB"/>
-              <text x="236" y="156" fill="#F4F4F5" font-family="Geist, system-ui, sans-serif" font-size="22" font-weight="300">1 <tspan font-size="12.5" fill="#8B8B93">request</tspan></text>
-            </g>
+            <path d="M10 22v12M34 22v12M58 22v12M82 22v12M106 22v12M130 22v12M154 22v12M178 22v12" stroke="#F43F5E" stroke-width="1.5"/>
+            <text x="0" y="54" fill="#F4F4F5" font-family="Geist, system-ui, sans-serif" font-size="15">8 <tspan fill="#8B8B93" font-size="11.5">requests</tspan></text>
+            <rect x="236" y="2" width="204" height="26" rx="8" fill="#1E3E40" stroke="#69C8CB" stroke-opacity=".5"/>
+            <g fill="#69C8CB"><rect x="244" y="8" width="20" height="14" rx="3"/><rect x="268" y="8" width="20" height="14" rx="3"/><rect x="292" y="8" width="20" height="14" rx="3"/><rect x="316" y="8" width="20" height="14" rx="3"/><rect x="340" y="8" width="20" height="14" rx="3"/><rect x="364" y="8" width="20" height="14" rx="3"/><rect x="388" y="8" width="20" height="14" rx="3"/><rect x="412" y="8" width="20" height="14" rx="3"/></g>
+            <path d="M338 28v6" stroke="#69C8CB" stroke-width="1.5"/>
+            <text x="236" y="54" fill="#F4F4F5" font-family="Geist, system-ui, sans-serif" font-size="15">1 <tspan fill="#8B8B93" font-size="11.5">request</tspan></text>
           </svg>
         </figure>
       </article>
 
-      <!-- 04 · plan vs road + wind -->
-      <article class="lrnCard lrnWide rise">
+      <article class="lrnCard rise">
         <span class="no">04</span>
         <h3>The real road finds what a prototype can't.</h3>
         <p>A crash sent from the roadside, a shout lost in the wind above 65 km/h, and a first real ride where the plan saw 0 signals and the road had 2.</p>
-        <div class="lvRoad">
-          <figure class="lv">
-            <svg viewBox="0 0 400 150" role="img" aria-label="The same route twice. The plan shows no traffic signals. The real road had two.">
-              <g font-family="Geist Mono, monospace" font-size="10.5" fill="#8B8B93">
-                <text x="0" y="30">PLAN</text><text x="0" y="104">ROAD</text>
-                <text x="400" y="30" text-anchor="end">0 signals</text>
-                <text x="400" y="104" text-anchor="end" fill="#F4F4F5">2 signals</text>
-              </g>
-              <path d="M48 46 C 120 46, 140 60, 200 60 S 300 46, 380 46" fill="none" stroke="#2A2A2E" stroke-width="10" stroke-linecap="round"/>
-              <path d="M48 46 C 120 46, 140 60, 200 60 S 300 46, 380 46" fill="none" stroke="#69C8CB" stroke-width="2" stroke-dasharray="6 6" opacity=".7"/>
-              <path d="M48 120 C 120 120, 140 134, 200 134 S 300 120, 380 120" fill="none" stroke="#2A2A2E" stroke-width="10" stroke-linecap="round"/>
-              <path d="M48 120 C 120 120, 140 134, 200 134 S 300 120, 380 120" fill="none" stroke="#69C8CB" stroke-width="2"/>
-              <!-- signals -->
-              <g>
-                <rect x="138" y="94" width="14" height="34" rx="4" fill="#141416" stroke="#3A3A40"/>
-                <circle cx="145" cy="102" r="3.5" fill="#F43F5E"/><circle cx="145" cy="111" r="3.5" fill="#3A3A40"/><circle cx="145" cy="120" r="3.5" fill="#3A3A40"/>
-                <rect x="284" y="90" width="14" height="34" rx="4" fill="#141416" stroke="#3A3A40"/>
-                <circle cx="291" cy="98" r="3.5" fill="#F43F5E"/><circle cx="291" cy="107" r="3.5" fill="#3A3A40"/><circle cx="291" cy="116" r="3.5" fill="#3A3A40"/>
-              </g>
-            </svg>
-            <figcaption>First real ride: the plan's data had no signals on this route.</figcaption>
-          </figure>
-          <figure class="lv">
-            <svg viewBox="0 0 400 150" role="img" aria-label="A speed scale from 0 to 100 km/h. Above 65 km/h, wind noise drowns the rider's voice.">
-              <g font-family="Geist Mono, monospace" font-size="10.5" fill="#8B8B93">
-                <text x="0" y="30">VOICE vs WIND</text>
-              </g>
-              <!-- wind noise curve -->
-              <path d="M20 112 C 120 110, 200 100, 260 76 S 350 40, 390 30" fill="none" stroke="#8B8B93" stroke-width="2"/>
-              <!-- voice level -->
-              <line x1="20" y1="70" x2="390" y2="70" stroke="#69C8CB" stroke-width="2"/>
-              <!-- zone above 65 -->
-              <rect x="260" y="40" width="130" height="80" fill="#F43F5E" opacity=".1"/>
-              <line x1="260" y1="40" x2="260" y2="120" stroke="#F43F5E" stroke-dasharray="3 4"/>
-              <text x="266" y="54" fill="#FB7185" font-family="Geist Mono, monospace" font-size="10.5">shout lost</text>
-              <g font-family="Geist, system-ui, sans-serif" font-size="11.5">
-                <text x="24" y="64" fill="#69C8CB">your voice</text>
-                <text x="24" y="104" fill="#8B8B93">wind</text>
-              </g>
-              <!-- axis -->
-              <line x1="20" y1="120" x2="390" y2="120" stroke="#2A2A2E"/>
-              <g font-family="Geist Mono, monospace" font-size="10" fill="#8B8B93" text-anchor="middle">
-                <text x="20" y="138">0</text><text x="260" y="138" fill="#F4F4F5">65 km/h</text><text x="390" y="138" text-anchor="end">100</text>
-              </g>
-            </svg>
-            <figcaption>Wind is quiet on a test stand and loud at 65 km/h.</figcaption>
-          </figure>
-        </div>
-        <div class="lrnViz" aria-hidden="true"><code>Unsupported travel mode: 3</code><span class="lvNote">first error from the real road</span></div>
+        <figure class="lv">
+          <svg viewBox="0 0 440 70" role="img" aria-label="The same route twice: the plan shows no traffic signals, the real road had two.">
+            <g font-family="Geist Mono, monospace" font-size="10" fill="#8B8B93"><text x="0" y="17">PLAN</text><text x="0" y="57">ROAD</text></g>
+            <g font-family="Geist Mono, monospace" font-size="10" text-anchor="end"><text x="440" y="17" fill="#8B8B93">0 signals</text><text x="440" y="57" fill="#F4F4F5">2 signals</text></g>
+            <path d="M44 14 H370" stroke="#69C8CB" stroke-width="2" stroke-dasharray="5 5" opacity=".6"/>
+            <path d="M44 54 H370" stroke="#69C8CB" stroke-width="2"/>
+            <g><rect x="140" y="36" width="10" height="24" rx="3" fill="#141416" stroke="#3A3A40"/><circle cx="145" cy="42" r="2.6" fill="#F43F5E"/><circle cx="145" cy="48" r="2.6" fill="#3A3A40"/><circle cx="145" cy="54" r="2.6" fill="#3A3A40"/>
+               <rect x="270" y="36" width="10" height="24" rx="3" fill="#141416" stroke="#3A3A40"/><circle cx="275" cy="42" r="2.6" fill="#F43F5E"/><circle cx="275" cy="48" r="2.6" fill="#3A3A40"/><circle cx="275" cy="54" r="2.6" fill="#3A3A40"/></g>
+          </svg>
+        </figure>
       </article>
     </div>
 
-    <span class="label" style="display:block;margin-top:40px">And eight smaller ones</span>
-    <div class="lrnSmall">
-      <div class="rise"><b>Don't let the app guess.</b><span>The HUD said "1 MIC" on a guess. Now the rider sets it once and the app only warns.</span>
-        <div class="lvMini" aria-hidden="true"><s>1 MIC · guessed</s><em>→</em><i>MIC · set by rider</i></div></div>
-      <div class="rise"><b>One signal is never enough.</b><span>A real fuel stop was missed three ways, so detection became layers.</span></div>
-      <div class="rise"><b>A design limit isn't a bug.</b><span>The editor preview threw on the first edit: a limit of the player library. I chose between options and their trade-offs.</span></div>
-      <div class="rise"><b>Log failures, not people.</b><span>Failures are recorded as the shape of a message, never its words.</span></div>
-      <div class="rise"><b>Talking isn't building.</b><span>"Plan only" means nothing gets built. Everything waits in a log until I say go.</span></div>
-      <div class="rise"><b>Write rules, not tickets.</b><span>One clear principle travelled further than a list of fixes.</span></div>
-      <div class="rise lvStat"><b>Log the evidence, then decide.</b>
-        <div class="lvMini lvBig" aria-hidden="true"><s>"it films too much"</s><strong class="tnum">243</strong><i>false starts</i></div>
-        <span>"243 false starts" was a number I could act on; "it films too much" wasn't.</span></div>
-      <div class="rise"><b>AI moves the bottleneck to judgement.</b><span>When building takes hours, the scarce thing is knowing what's worth building, and what to say no to.</span></div>
-    </div>
+    <span class="label" style="display:block;margin-top:36px">And eight smaller ones</span>
+    <ul class="lrnList">
+      <li><b>Don't let the app guess.</b> The HUD said "1 MIC" on a guess. Now the rider sets it once and the app only warns.</li>
+      <li><b>One signal is never enough.</b> A real fuel stop was missed three ways, so detection became layers.</li>
+      <li><b>A design limit isn't a bug.</b> The editor preview threw on the first edit: a limit of the player library. I chose between options and their trade-offs.</li>
+      <li><b>Log failures, not people.</b> Failures are recorded as the shape of a message, never its words.</li>
+      <li><b>Talking isn't building.</b> "Plan only" means nothing gets built. Everything waits in a log until I say go.</li>
+      <li><b>Write rules, not tickets.</b> One clear principle travelled further than a list of fixes.</li>
+      <li><b>Log the evidence, then decide.</b> "243 false starts" was a number I could act on; "it films too much" wasn't.</li>
+      <li><b>AI moves the bottleneck to judgement.</b> When building takes hours, the scarce thing is knowing what's worth building, and what to say no to.</li>
+    </ul>
   </div>
 </section>
