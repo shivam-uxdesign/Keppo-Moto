@@ -98,9 +98,16 @@ class UiAuditShots {
         FuelPromptCard(FuelPrompt("r", "b", 0L, "Indian Oil, MG Road", 500.0), {}, {})
         com.ridetrack.app.ui.home.FuelNudgeCard(com.ridetrack.app.fuel.Nudge(290.0, 250.0), {}, {})
         MilestonesCard(listOf(Milestone("New top speed: 118.4 km/h", "Sunday ride · was 112.0 on Saturday"), Milestone("1,000 km ridden", "Across 42 rides with Keppo Moto")))
-        val oil = CareItem("1", "b", "Engine oil", everyKm = 3000, doneAtMillis = 0)
-        val chain = CareItem("2", "b", "Chain lube", everyKm = 500, doneAtMillis = 0)
-        BikeCareCard("Duke 390", 12_480.0, listOf(CareStatus(chain, 1.1f, true, "Due now · 60 km over"), CareStatus(oil, 0.4f, false, "Due in 1,800 km")), {})
+        val now = System.currentTimeMillis()
+        val day = 86_400_000L
+        val wash = CareItem("1", "b", "Wash and clean", everyDays = 14, doneAtMillis = now - 23 * day, prevDoneAtMillis = now - 40 * day)
+        val tyres = CareItem("2", "b", "Tyre pressure", everyDays = 30, doneAtMillis = now, prevDoneAtMillis = now - 16 * day)
+        val chain = CareItem("3", "b", "Chain lube", everyKm = 500, doneAtMillis = 0)
+        BikeCareCard(
+            "Pulsar NS 200", 33_551.0,
+            listOf(CareStatus(wash, 1.1f, true, "Due now"), CareStatus(tyres, 0.02f, false, "Due in 30 days"), CareStatus(chain, 0.35f, false, "Due in 332 km")),
+            {}, onDone = {}, onUndo = {}, now = now,
+        )
     }
 
     private val report = CrashReport(System.currentTimeMillis(), 18.52, 73.85, 8.0, 14.0, "Duke 390", "Shivam", 64, MedicalInfo("B+", "Penicillin"))

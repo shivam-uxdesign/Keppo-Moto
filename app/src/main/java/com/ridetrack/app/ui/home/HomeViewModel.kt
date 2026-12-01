@@ -333,6 +333,18 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    /** Bike care, from Home: done now (the countdown starts again), or taken back. */
+    fun markCareDone(item: CareItem) = editCare { BikeCare.markDone(it, item.id, state.value.odometers[item.bikeId], System.currentTimeMillis()) }
+
+    fun undoCare(item: CareItem) = editCare { BikeCare.undo(it, item.id) }
+
+    private fun editCare(change: (List<CareItem>) -> List<CareItem>) {
+        viewModelScope.launch {
+            val now = BikeCare.decode(c.settings.settings.first().bikeCare)
+            c.settings.setBikeCare(BikeCare.encode(change(now)))
+        }
+    }
+
     private companion object {
         /** How long a finished ride leads Home. */
         const val JUST_RODE_MILLIS = 12 * 3_600_000L

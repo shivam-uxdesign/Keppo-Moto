@@ -244,7 +244,7 @@ fun HomeScreen(
             )
             Spacer(Modifier.height(14.dp))
             // 3. Bike care.
-            BikeCareCard(bike.displayName, s.odometers[bike.id], s.care, onOpenBike, Modifier.riseIn(2))
+            BikeCareCard(bike.displayName, s.odometers[bike.id], s.care, onOpenBike, Modifier.riseIn(2), onDone = vm::markCareDone, onUndo = vm::undoCare)
             Spacer(Modifier.height(14.dp))
         } else if (!s.loading) {
             if (s.offerRestore) {

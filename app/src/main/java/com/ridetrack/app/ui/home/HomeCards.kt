@@ -3,6 +3,7 @@ package com.ridetrack.app.ui.home
 import com.ridetrack.app.ui.format.Units
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -330,7 +331,16 @@ private fun androidx.compose.foundation.layout.RowScope.Num(value: String, label
 
 /** Odometer and the rider's reminders for the selected bike, most due first. */
 @Composable
-fun BikeCareCard(bikeName: String, odometerKm: Double?, care: List<CareStatus>, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun BikeCareCard(
+    bikeName: String,
+    odometerKm: Double?,
+    care: List<CareStatus>,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    onDone: ((CareItem) -> Unit)? = null,
+    onUndo: ((CareItem) -> Unit)? = null,
+    now: Long = System.currentTimeMillis(),
+) {
     RtCard(modifier, onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // The label keeps its room; the bike's name and odometer shorten instead.
@@ -355,23 +365,56 @@ fun BikeCareCard(bikeName: String, odometerKm: Double?, care: List<CareStatus>, 
             )
             return@RtCard
         }
-        Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            care.take(3).forEach { CareRow(it) }
+        Column(Modifier.padding(top = 10.dp)) {
+            care.take(3).forEachIndexed { k, st ->
+                if (k > 0) androidx.compose.material3.HorizontalDivider(color = RtColors.Outline.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 10.dp))
+                CareRow(st, now = now, onDone = onDone?.let { f -> { f(st.item) } }, onUndo = onUndo?.let { f -> { f(st.item) } })
+            }
         }
     }
 }
 
+/**
+ * A reminder: a ring to tap when it's done (ticked today, with Undo), its name, where it stands
+ * ("Due now · last done 2 Nov", "Done today, 25 Nov · was 9 Nov · next 9 Dec") and a bar. Without
+ * [onDone] it shows a plain icon instead of the ring.
+ */
 @Composable
-fun CareRow(st: CareStatus, trailing: @Composable () -> Unit = {}) {
+fun CareRow(st: CareStatus, now: Long = System.currentTimeMillis(), onDone: (() -> Unit)? = null, onUndo: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) {
+    val doneToday = BikeCare.doneToday(st.item, now)
+    val (head, tail) = BikeCare.line(st, now)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(34.dp).background(RtColors.SurfaceRaised, RoundedCornerShape(10.dp)),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Outlined.Build, contentDescription = null, tint = if (st.due) RtColors.Warning else RtColors.TextSecondary, modifier = Modifier.size(17.dp)) }
+        if (onDone != null) {
+            // The ring: tap when it's done; ticked once it is.
+            Box(
+                Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                    .clickable(enabled = !doneToday, role = Role.Checkbox, onClickLabel = "Mark ${st.item.name} done", onClick = onDone),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (doneToday) {
+                    Box(Modifier.size(26.dp).background(RtColors.Primary, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Check, contentDescription = "Done", tint = RtColors.OnPrimary, modifier = Modifier.size(16.dp))
+                    }
+                } else {
+                    Box(Modifier.size(26.dp).border(2.dp, if (st.due) RtColors.Warning else RtColors.TextTertiary, androidx.compose.foundation.shape.CircleShape))
+                }
+            }
+        } else {
+            Box(
+                Modifier.size(34.dp).background(RtColors.SurfaceRaised, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Outlined.Build, contentDescription = null, tint = if (st.due) RtColors.Warning else RtColors.TextSecondary, modifier = Modifier.size(17.dp)) }
+        }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(st.item.name, style = RtType.bodyStrong, color = RtColors.TextPrimary)
-            Text(st.text, style = RtType.caption, color = if (st.due) RtColors.Warning else RtColors.TextSecondary)
+            Text(
+                androidx.compose.ui.text.buildAnnotatedString {
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = when { doneToday -> RtColors.Primary; st.due -> RtColors.Warning; else -> RtColors.TextSecondary })) { append(head) }
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = RtColors.TextSecondary)) { append(tail) }
+                },
+                style = RtType.caption,
+            )
             Box(
                 Modifier
                     .padding(top = 5.dp)
@@ -387,6 +430,13 @@ fun CareRow(st: CareStatus, trailing: @Composable () -> Unit = {}) {
                         .background(if (st.used >= 0.8f) RtColors.Warning else RtColors.Primary, RoundedCornerShape(3.dp)),
                 )
             }
+        }
+        if (doneToday && onUndo != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Undo", style = RtType.button, color = RtColors.TextPrimary,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(RtColors.SurfaceRaised).clickable(role = Role.Button, onClick = onUndo).padding(horizontal = 14.dp, vertical = 8.dp),
+            )
         }
         trailing()
     }

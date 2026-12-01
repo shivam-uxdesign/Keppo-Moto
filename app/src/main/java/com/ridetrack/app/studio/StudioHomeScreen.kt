@@ -166,7 +166,7 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
     val working: StateFlow<Map<String, String>> = _working.asStateFlow()
 
     /** Rides with at least 2 clips, newest first; null while loading. */
-    val rides: StateFlow<List<StudioRide>?> = kotlinx.coroutines.flow.combine(c.rides.observeCompleted(), c.reels.reels, plansChanged) { rides, reels, _ -> rides to reels }.map { (rides, reels) ->
+    val rides: StateFlow<List<StudioRide>?> = kotlinx.coroutines.flow.combine(c.rides.observeCompleted(), c.reels.reels, plansChanged, c.transcripts.status) { rides, reels, _, _ -> rides to reels }.map { (rides, reels) ->
         val clips = c.moments.all().filter { it.kind == MomentKind.CLIP && it.file.isFile && (it.durationMillis ?: 0) >= 1_500 }.groupBy { it.rideId }
         val now = System.currentTimeMillis()
         val geminiAt = com.ridetrack.app.transcribe.GeminiQuota.freeAt(com.ridetrack.app.transcribe.GeminiQuota.STORY)?.takeIf { it > now }
@@ -435,6 +435,7 @@ private fun StudioHomeBody(
     // Each ride's row: its Reels, what's being made for it, and what failed.
     val maker by c.reelMaker.state.collectAsStateWithLifecycle()
     val seen by c.reelsSeen.seen.collectAsStateWithLifecycle()
+    val writingRun by remember { c.transcripts.run }.collectAsStateWithLifecycle(initialValue = com.ridetrack.app.transcribe.TranscribeRun.IDLE)
     val tiles = remember(rides, reels, maker, seen) {
         rides.orEmpty().associate { r -> r.id to RowTiles.build(r.id, reels, maker, seen) { id -> c.reels.cover(id).takeIf { it.isFile } } }
     }
@@ -465,6 +466,7 @@ private fun StudioHomeBody(
             vm.makeIdea(rideId, t.idea ?: t.title, asked = t.source == ReelSource.ASKED) { askAll.note.value = it }
         },
         onMakeMore = { nav(com.ridetrack.app.ui.nav.Routes.makeMore(it)) },
+        writing = writingRun,
         routeView = { id, m ->
             var pts by remember(id) { mutableStateOf<List<com.ridetrack.app.ui.components.GeoPoint>>(emptyList()) }
             LaunchedEffect(id) { pts = runCatching { c.routes.route(id) }.getOrDefault(emptyList()) }
@@ -525,6 +527,8 @@ internal fun StudioHomeContent(
     onMakeMore: (rideId: String) -> Unit = {},
     /** A ride's route, small, for its strip. */
     routeView: @Composable (rideId: String, Modifier) -> Unit = { _, _ -> },
+    /** The writing-down job right now. */
+    writing: com.ridetrack.app.transcribe.TranscribeRun = com.ridetrack.app.transcribe.TranscribeRun.IDLE,
     /** The ride sheet over Studio (null: closed). */
     rideSheet: @Composable (ride: StudioRide?, close: () -> Unit) -> Unit = { _, _ -> },
 ) {
@@ -607,6 +611,7 @@ internal fun StudioHomeContent(
                 onFacts = { sheetRide = ride.id },
                 onMakeMore = { onMakeMore(ride.id) },
                 route = { m -> routeView(ride.id, m) },
+                writing = writing,
                 modifier = Modifier.weight(1f).padding(top = 12.dp),
             )
             AskBar({ chatting = true }, Modifier.padding(horizontal = RtDimens.screenPadding, vertical = 10.dp))

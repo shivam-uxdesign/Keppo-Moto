@@ -207,6 +207,8 @@ internal fun RideReels(
     onMakeMore: () -> Unit = {},
     /** The ride's route, small, for the strip. */
     route: @Composable (Modifier) -> Unit = {},
+    /** The writing-down job right now (it runs in the background after a ride). */
+    writing: com.ridetrack.app.transcribe.TranscribeRun = com.ridetrack.app.transcribe.TranscribeRun.IDLE,
 ) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = RtDimens.screenPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -236,7 +238,7 @@ internal fun RideReels(
         val busy = tiles.count { it.state == TileState.MAKING || it.state == TileState.QUEUED }
         // Right after the ride: nothing made yet, and Studio is still on it.
         val reading = made == 0 && (busy > 0 || working != null || ride.waiting != null || (ride.ideas.isEmpty() && ride.unread > 0))
-        if (reading) ReadingRide(ride, working, busy)
+        if (reading) ReadingRide(ride, working, busy, writing)
 
         if (tiles.isNotEmpty()) {
             val new = tiles.count { it.state == TileState.NEW }
@@ -300,9 +302,13 @@ internal fun RideReels(
 
 /** Right after a ride: what Studio has done with it, and what it's doing now. */
 @Composable
-private fun ReadingRide(ride: StudioRide, working: String?, busy: Int) {
+private fun ReadingRide(ride: StudioRide, working: String?, busy: Int, writing: com.ridetrack.app.transcribe.TranscribeRun) {
+    val active = writing == com.ridetrack.app.transcribe.TranscribeRun.WRITING || working != null || busy > 0
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(RtColors.Surface)) {
+    // Something is happening: a thin moving line along the top of the card.
+    if (active) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = RtColors.Primary, trackColor = Color.Transparent)
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(RtColors.Surface).padding(18.dp),
+        Modifier.fillMaxWidth().padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Studio is reading your ride", style = RtType.headline, color = RtColors.TextPrimary)
@@ -310,8 +316,27 @@ private fun ReadingRide(ride: StudioRide, working: String?, busy: Int) {
         Step(true, "Ride saved · ${Format.distance(ride.distanceM)}")
         Step(true, "${ride.clips} moments, ${ride.talking} with your voice")
         val reading = ride.unread > 0
-        Step(!reading, if (reading) "Writing down what you said · ${ride.unread} left" else "What you said is written down", busy = reading && working != null)
+        val writingNow = reading && (writing == com.ridetrack.app.transcribe.TranscribeRun.WRITING || working != null)
+        val done = (ride.clips - ride.unread).coerceAtLeast(0)
+        Step(
+            !reading,
+            when {
+                !reading -> "What you said is written down"
+                writingNow -> "Writing down what you said · $done of ${ride.clips}"
+                writing == com.ridetrack.app.transcribe.TranscribeRun.WAITING -> "Writing down what you said · waiting for a connection"
+                else -> "Writing down what you said · ${ride.unread} left"
+            },
+            busy = writingNow,
+        )
+        if (writingNow && ride.clips > 0) {
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { done.toFloat() / ride.clips },
+                modifier = Modifier.fillMaxWidth().padding(start = 32.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
+                color = RtColors.Primary, trackColor = RtColors.SurfaceRaised,
+            )
+        }
         Step(false, working?.takeIf { !reading } ?: if (busy > 0) "Making your top Reels · $busy to go" else "Then: your top 3 Reels", busy = busy > 0)
+    }
     }
 }
 

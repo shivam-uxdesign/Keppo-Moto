@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -28,6 +29,9 @@ data class TranscriptStatus(val waiting: Int = 0, val lastError: String? = null)
  * "Write down what I say": talking clips are transcribed with Gemini through the app's Firebase
  * project after the ride, in the background (on Wi-Fi unless the rider allows mobile data).
  */
+/** The writing-down job: running now, waiting to run, or not queued. */
+enum class TranscribeRun { WRITING, WAITING, IDLE }
+
 class Transcripts(private val context: Context) {
     private val state = context.getSharedPreferences("transcripts", Context.MODE_PRIVATE)
     private val _status = MutableStateFlow(TranscriptStatus(lastError = state.getString(ERROR, null)))
@@ -44,6 +48,16 @@ class Transcripts(private val context: Context) {
     fun setWaiting(n: Int) {
         _status.value = _status.value.copy(waiting = n)
     }
+
+    /** What the background job is doing now: writing, waiting (for a connection or its retry), or nothing. */
+    val run: kotlinx.coroutines.flow.Flow<TranscribeRun>
+        get() = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(WORK).map { infos ->
+            when {
+                infos.any { it.state == androidx.work.WorkInfo.State.RUNNING } -> TranscribeRun.WRITING
+                infos.any { it.state == androidx.work.WorkInfo.State.ENQUEUED || it.state == androidx.work.WorkInfo.State.BLOCKED } -> TranscribeRun.WAITING
+                else -> TranscribeRun.IDLE
+            }
+        }
 
     /** Transcribe soon. */
     fun schedule(wifiOnly: Boolean) {

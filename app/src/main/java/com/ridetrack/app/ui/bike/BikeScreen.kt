@@ -134,6 +134,7 @@ fun BikeScreen(onBack: () -> Unit, onAddBike: () -> Unit, onEditBike: (String) -
                     onSave = vm::saveCare,
                     onDelete = vm::deleteCare,
                     onDone = vm::markCareDone,
+                    onUndo = vm::undoCare,
                 )
                 FuelSection(bike, fuel, vm, adding = addingFill, onAdding = { addingFill = it })
             }
