@@ -114,8 +114,19 @@ class StudioRenderer(private val context: Context) {
         )
         val reasons = ArrayList<String>()
         val failures = ArrayList<Throwable>()
+        var retried = false
         for (a in attempts) {
-            val r = export(input, a, output, onProgress)
+            var r = export(input, a, output, onProgress)
+            // A decoder that fails once can work a moment later (the phone was short of them: on
+            // 30 Nov attempt 2 made a Reel attempt 1 couldn't, same clips). One more try, after a pause.
+            if (!retried && r.exceptionOrNull()?.let(::decoderFailed) == true) {
+                retried = true
+                val e = r.exceptionOrNull()!!
+                failures += IllegalStateException("Attempt ${failures.size + 1} ($a) failed: ${describe(e)}; tried again in 3 s", e)
+                onProgress(0)
+                delay(3_000)
+                r = export(input, a, output, onProgress)
+            }
             r.onSuccess { return Result.success(Rendered(it, a.note?.let { n -> if (a.sound) n else "$n (${reasons.joinToString(" / ")})" }, failures)) }
             val e = r.exceptionOrNull()!!
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -124,10 +135,40 @@ class StudioRenderer(private val context: Context) {
             Log.w(TAG, "Export attempt $a failed", e)
             onProgress(0)
         }
+        // Every way failed on a decoder: find the clips this phone can't read and make it without them.
+        if (!leavingOut && failures.any { f -> generateSequence(f) { it.cause }.any(::decoderFailed) }) {
+            val bad = unreadable(input)
+            val kept = withoutClips(input.plan, bad)
+            if (bad.isNotEmpty() && kept != null) {
+                leavingOut = true
+                val again = render(input.copy(plan = kept), output, onProgress)
+                again.onSuccess { done ->
+                    val n = bad.size
+                    val left = "Left out $n clip${if (n > 1) "s" else ""} this phone couldn't read"
+                    val note = listOfNotNull(left, done.note).joinToString(". ")
+                    val why = IllegalStateException("Left out ${bad.entries.joinToString { e -> "${e.key} (${e.value})" }}: they failed to decode")
+                    return Result.success(Rendered(done.file, note, failures + why + done.failures))
+                }
+            }
+        }
         val all = ExportFailed(reasons.distinct().joinToString(" / "))
         failures.forEach { all.addSuppressed(it) }
         return Result.failure(all)
     }
+
+    /** Set while making again without unreadable clips, so it's tried once. */
+    private var leavingOut = false
+
+    /** The plan's clips (moment id → file) that this phone can't decode. */
+    private suspend fun unreadable(input: RenderInput): Map<String, String> = withContext(Dispatchers.IO) {
+        val ids = (input.plan.segments.filterIsInstance<ClipSegment>().map { it.bit.momentId } + input.plan.layers.map { it.bit.momentId }).distinct()
+        ids.mapNotNull { id -> input.files[id]?.let { uri -> if (ClipProbe.readable(context, uri)) null else id to (uri.lastPathSegment ?: uri.toString()) } }.toMap()
+    }
+
+    /** True for a decoder failing (not the encoder or the muxer). */
+    private fun decoderFailed(e: Throwable): Boolean =
+        (e as? ExportException)?.errorCode in setOf(ExportException.ERROR_CODE_DECODING_FAILED, ExportException.ERROR_CODE_DECODER_INIT_FAILED)
+
 
     /** "Muxer error (ERROR_CODE_MUXING_FAILED: Failed to write sample …)" — enough to find the cause. */
     private fun describe(e: Throwable): String {
@@ -140,9 +181,10 @@ class StudioRenderer(private val context: Context) {
         output.delete()
         // Built off the screen's thread: it reads whole sound files (see soundMix).
         val composition = withContext(Dispatchers.Default) { runCatching { composition(input, a) } }.getOrElse { return Result.failure(it) }
-        return withContext(Dispatchers.Main) {
+        return withContext(TransformerThread.dispatcher) {
             suspendCancellableCoroutine { cont ->
                 val transformer = Transformer.Builder(context)
+                    .setLooper(TransformerThread.looper)
                     .setVideoMimeType(MimeTypes.VIDEO_H264)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
                     .apply {
@@ -168,17 +210,17 @@ class StudioRenderer(private val context: Context) {
                     })
                     .build()
                 transformer.start(composition, output.path)
-                val poll = CoroutineScope(Dispatchers.Main).launch {
+                val poll = CoroutineScope(TransformerThread.dispatcher).launch {
                     val holder = ProgressHolder()
                     while (cont.isActive) {
-                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) onProgress(holder.progress)
+                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) holder.progress.let { p -> TransformerThread.onMain { onProgress(p) } }
                         delay(200)
                     }
                 }
+                // Off the screen's thread: cancelling waits for the export to stop.
                 cont.invokeOnCancellation {
                     poll.cancel()
-                    transformer.cancel()
-                    output.delete()
+                    TransformerThread.cancel { transformer.cancel(); output.delete() }
                 }
             }
         }.also {
@@ -287,9 +329,10 @@ class StudioRenderer(private val context: Context) {
         val base = EditedMediaItemSequence(listOf(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(silence))).build()))
         val composition = Composition.Builder(listOf(base) + extras).experimentalSetForceAudioTrack(true).build()
         out.delete()
-        return withContext(Dispatchers.Main) {
+        return withContext(TransformerThread.dispatcher) {
             suspendCancellableCoroutine { cont ->
                 val t = Transformer.Builder(context)
+                    .setLooper(TransformerThread.looper)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
                     .setMuxerFactory(InAppMuxer.Factory.Builder().build())
                     .addListener(object : Transformer.Listener {
@@ -302,7 +345,8 @@ class StudioRenderer(private val context: Context) {
                     })
                     .build()
                 t.start(composition, out.path)
-                cont.invokeOnCancellation { t.cancel(); out.delete() }
+                // The editor closing cancels this: never wait for it on the screen's thread (it froze the app).
+                cont.invokeOnCancellation { TransformerThread.cancel { t.cancel(); out.delete() } }
             }
         }
     }

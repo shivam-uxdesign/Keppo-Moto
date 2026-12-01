@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -82,8 +83,16 @@ class ReelMaker(
     private val rebuild: suspend (ReelProject) -> RenderInput?,
     /** New Reels also go to the phone's gallery. */
     private val alsoToGallery: () -> Boolean,
+    /**
+     * True while a ride records: making waits until it ends, and one being made stops and goes
+     * back first in the queue. The Moments camera needs the phone's video codecs and memory; both
+     * running at once was behind decoder failures and Android closing the app mid-ride.
+     */
+    private val riding: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false),
     private val onSaved: (ReelProject) -> Unit,
 ) {
+    /** A ride started while a piece was being made: it's put back and made after the ride. */
+    private class RideStarted : Exception("A ride started")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Mutex()
     private val pending = ArrayDeque<MakeJob>()
@@ -190,14 +199,29 @@ class ReelMaker(
     private suspend fun drain() = lock.withLock {
         _state.update { it.copy(made = 0, failed = 0) }
         while (true) {
+            // Not during a ride: wait for it to end before taking the next piece.
+            if (riding.first()) {
+                _state.update { it.copy(current = null, currentId = null, progress = null) }
+                notifyWaiting()
+                riding.first { !it }
+            }
             val job = synchronized(pending) { pending.removeFirstOrNull() } ?: break
             current = job
             _state.update { it.copy(current = job.project.title, currentId = job.project.id, progress = 0, queued = synchronized(pending) { pending.size }, next = waiting()) }
             notify(job.project.title, 0)
             try {
-                val saved = make(job)
+                val saved = kotlinx.coroutines.coroutineScope {
+                    // A ride starting stops this piece (it's made again after the ride).
+                    val watch = launch { riding.first { it }; throw RideStarted() }
+                    make(job).also { watch.cancel() }
+                }
                 _state.update { it.copy(made = it.made + 1, ready = (listOf(saved.id to saved.title) + it.ready).take(3)) }
                 _events.tryEmit(MakerEvent.Made(saved))
+            } catch (e: RideStarted) {
+                synchronized(pending) { pending.addFirst(job) }
+                current = null
+                save()
+                continue
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -249,6 +273,22 @@ class ReelMaker(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openApp())
+    }
+
+    /** While a ride records: the queue waits, said in the notification. */
+    @SuppressLint("MissingPermission")
+    private fun notifyWaiting() {
+        if (!canNotify()) return
+        val left = synchronized(pending) { pending.size }
+        val n = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_ride)
+            .setContentTitle(if (left == 1) "1 piece waits for the ride to end" else "$left pieces wait for the ride to end")
+            .setContentText("Making them while you ride would slow the camera down")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openApp())
+            .build()
+        NotificationManagerCompat.from(context).notify(NOTIFICATION, n)
     }
 
     private fun openApp(): PendingIntent? = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {

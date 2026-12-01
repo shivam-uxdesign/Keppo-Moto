@@ -163,6 +163,7 @@ class AppContainer(context: Context) {
             appContext, reels, errors,
             rebuild = { p -> com.ridetrack.app.studio.StudioEngine(this, p.rideId ?: com.ridetrack.app.studio.PHONE_STUDIO).inputFor(p) },
             alsoToGallery = { studio.alsoSaveToGallery },
+            riding = kotlinx.coroutines.flow.flow { session.state.collect { emit(it.isActive) } },
         ) { reelMade(); reelsChanged(it) }
     }
 

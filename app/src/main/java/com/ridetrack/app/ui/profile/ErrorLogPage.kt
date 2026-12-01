@@ -74,7 +74,10 @@ fun ErrorLogPage() {
             }
         }
         if (chosen.isNotEmpty()) Text("Clear ticks", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { picked = emptySet() }.padding(vertical = 4.dp))
-        entries.forEach { e ->
+        // The newest first few: dozens of long traces laid out at once froze the screen (26 Nov).
+        var all by rememberSaveable { mutableStateOf(false) }
+        val shown = if (all) entries else entries.take(SHOWN)
+        shown.forEach { e ->
             var open by rememberSaveable(e.timeMillis) { mutableStateOf(false) }
             RtCard(onClick = { open = !open }) {
                 val on = e.timeMillis in picked
@@ -92,8 +95,10 @@ fun ErrorLogPage() {
                     Column {
                         Spacer(Modifier.height(8.dp))
                         SelectionContainer {
-                            Text(
-                                e.details.ifBlank { "No more detail." },
+                            // Long traces are cut here (Share sends all of it): measuring one in full
+                                // froze the screen for 4 s.
+                                Text(
+                                e.details.ifBlank { "No more detail." }.let { d -> if (d.length > DETAIL_CHARS) d.take(DETAIL_CHARS) + "\n… ${d.length - DETAIL_CHARS} more characters: Share this one to send it all" else d },
                                 style = RtType.caption.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp),
                                 color = RtColors.TextPrimary,
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -110,6 +115,15 @@ fun ErrorLogPage() {
                 if (!open) Text("Tap for details", style = RtType.caption, color = RtColors.TextTertiary)
             }
         }
+        if (!all && entries.size > SHOWN) {
+            SecondaryButton("Show ${entries.size - SHOWN} older", { all = true }, Modifier.fillMaxWidth())
+        }
         SecondaryButton("Clear the log", { log.clear() }, Modifier.fillMaxWidth())
     }
 }
+
+/** Entries shown before "Show older". */
+private const val SHOWN = 25
+
+/** How much of one entry's detail is laid out on screen. */
+private const val DETAIL_CHARS = 6_000
