@@ -10,6 +10,7 @@ import com.ridetrack.app.studio.ScriptShot
 import com.ridetrack.app.studio.Section
 import com.ridetrack.app.studio.SectionKind
 import com.ridetrack.app.studio.StudioPlan
+import com.ridetrack.app.studio.TrimView
 import com.ridetrack.app.studio.Vibe
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,5 +49,16 @@ class EditStyleTest {
         assertTrue(after.totalMs < plan.totalMs)
         assertEquals(listOf("Bhai bus ko", "dekho yaar"), clips.flatMap { c -> c.lines.map { it.text } })
         assertTrue(EditSuggestions.cuts(after).isEmpty())
+    }
+
+    @Test
+    fun `the trim view shows the kept part and the words in the whole recording`() {
+        val lines = listOf(CaptionLine(500, 1_500, "Bhai"))
+        val bit = Bit("m1@0", "m1", 20_000, 4_000, 9_000, 1_000_000, lines, 40.0, 3f)
+        val seg = ClipSegment(bit, 4_000, 5_000, lines, hook = true)
+        assertEquals(4_000L..9_000L, TrimView.kept(seg))
+        assertEquals(listOf(4_500L..5_500L), TrimView.words(seg))
+        // A tenth of the bar is a tenth of the recording.
+        assertEquals(2_000L, TrimView.startDelta(seg, 0.1f))
     }
 }

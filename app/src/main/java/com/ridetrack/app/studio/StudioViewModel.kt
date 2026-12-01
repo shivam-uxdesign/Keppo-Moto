@@ -1065,6 +1065,13 @@ class StudioViewModel(
         )
     }
 
+    /** The rider's own words for the post (copied when they post). */
+    fun setPostCaption(text: String) {
+        val t = text.trim()
+        _state.update { it.copy(postCaption = t) }
+        _state.value.reelId?.let { id -> viewModelScope.launch { c.reels.update(id) { p -> p.copy(postCaption = t) } } }
+    }
+
     /** Shared or saved: the next Reel of the series is the next episode. */
     fun posted() {
         val s = _state.value

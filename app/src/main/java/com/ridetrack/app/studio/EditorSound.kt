@@ -57,7 +57,7 @@ private fun mmss(ms: Long): String = String.format(Locale.US, "%d:%02d", ms / 60
  * Solo under each. Then the dip under your voice and the voice clean-up.
  */
 @Composable
-internal fun MixerSheet(vm: StudioViewModel, s: StudioState, plan: StudioPlan, visible: Boolean, onDismiss: () -> Unit) {
+internal fun MixerSheet(vm: StudioViewModel, s: StudioState, plan: StudioPlan, visible: Boolean, onMusic: () -> Unit = {}, onVoice: () -> Unit = {}, onDismiss: () -> Unit) {
     val tracks = buildList {
         add(TrackKind.CLIPS)
         if (plan.audio.any { it.kind == TrackKind.DETACHED }) add(TrackKind.DETACHED)
@@ -67,6 +67,16 @@ internal fun MixerSheet(vm: StudioViewModel, s: StudioState, plan: StudioPlan, v
         if (s.musicUri != null || plan.audio.any { it.kind == TrackKind.MUSIC }) add(TrackKind.MUSIC)
     }
     StudioSheet(visible, onDismiss, "Sound") {
+        // Every sound starts here: the music, a voice-over, then the levels.
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val hasMusic = s.musicUri != null || plan.audio.any { it.kind == TrackKind.MUSIC }
+            listOf((if (hasMusic) "Change music" else "+ Music") to onMusic, (if (s.takes.isEmpty()) "+ Voice-over" else "Voice-over") to onVoice).forEach { (label, go) ->
+                Text(
+                    label, style = RtType.button, color = RtColors.TextPrimary, textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).border(1.dp, RtColors.Outline, RoundedCornerShape(50)).clickable(onClick = go).padding(vertical = 10.dp),
+                )
+            }
+        }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             tracks.forEach { k ->
                 val v = plan.mix.volume(k)

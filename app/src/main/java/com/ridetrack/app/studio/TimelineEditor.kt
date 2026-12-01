@@ -212,7 +212,7 @@ private sealed interface TextAsk {
 private enum class AddWhat { CLIP, LAYER, REPLACE }
 
 /** The selected clip's tool groups. */
-private enum class ClipTab { EDIT, SPEED, LOOK, FRAME }
+private enum class ClipTab { EDIT, TRIM, SPEED, LOOK, FRAME }
 
 /** One frame at 30 fps. */
 private const val FRAME_MS = 33L
@@ -275,6 +275,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     // Studio's suggestions (jump cuts it left in), and the ones the rider said to keep.
     var moreOpen by remember { mutableStateOf(false) }
     var cutsOpen by remember { mutableStateOf(false) }
+    var soundRowsOpen by remember { mutableStateOf(false) }
     var keptCuts by remember { mutableStateOf(setOf<String>()) }
     // The cut whose transition is being picked (the clip after it); the clips part around it.
     var cutAt by remember { mutableStateOf<Int?>(null) }
@@ -529,7 +530,19 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 Modifier.fillMaxHeight().aspectRatio(9f / 16f).clip(RoundedCornerShape(16.dp)).background(Color.Black)
                     .previewGestures(
                         keys = arrayOf(active, s.video, s.canUndo),
-                        onTap = { if (active.isPlaying) active.pause() else active.play() },
+                        onTap = { yf ->
+                            // Tap the words on the video to fix them; anywhere else plays or pauses.
+                            val starts = TimelineEdits.starts(plan)
+                            val k = plan.segments.indices.lastOrNull { starts[it] <= pos }
+                            val cs = k?.let { plan.segments[it] as? ClipSegment }?.takeIf { !it.tail }
+                            val line = cs?.lines?.indexOfFirst { (pos - starts[k]) in it.startMs..it.endMs } ?: -1
+                            val capY = plan.captionLook.y ?: Tok.CAPTION_Y
+                            if (s.options.captions && k != null && line >= 0 && kotlin.math.abs(yf - capY) < 0.12f) {
+                                active.pause()
+                                vm.pick(TimelinePick.Caption(k, line))
+                                captionTab = CaptionTab.WORDS; captionLine = k to line; captionsOpen = true
+                            } else if (active.isPlaying) active.pause() else active.play()
+                        },
                         onHold = { on ->
                             if (s.video == null) { if (on) flash = "Nothing made yet to compare" } else { if (on) active.pause(); holding = on }
                         },
@@ -1042,6 +1055,17 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                             seg is ClipSegment && !seg.tail -> {
                                                 Thumb(s.thumbs[seg.bit.momentId], Modifier.fillMaxSize())
                                                 if (seg.volume == 0f) Text("Muted", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.BottomStart).padding(3.dp))
+                                                // The story's sections on the strip: Hook, Peak, Ending… where each starts.
+                                                val prevSection = (plan.segments.getOrNull(i - 1) as? ClipSegment)?.section
+                                                if (seg.section >= 0 && seg.section != prevSection) {
+                                                    s.script?.sections?.getOrNull(seg.section)?.kind?.label?.let { name ->
+                                                        Text(name, style = RtType.caption, color = Color.White, maxLines = 1, modifier = Modifier.align(Alignment.TopStart).padding(2.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 4.dp))
+                                                    }
+                                                }
+                                                // Studio's suggested jump cuts in this clip, in amber.
+                                                cuts.filter { it.index == i }.forEach { c ->
+                                                    Box(Modifier.align(Alignment.BottomStart).offset(x = w(c.fromMs)).width(w(c.toMs - c.fromMs).coerceAtLeast(3.dp)).height(5.dp).background(Color(0xFFFBBF24)))
+                                                }
                                             }
                                             seg is ClipSegment -> Text("Loop", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.align(Alignment.Center))
                                             seg is TitleSegment -> Text("Title", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.align(Alignment.Center))
@@ -1189,7 +1213,23 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     }
                                 }
                             }
-                            // Sound tracks (hold one and drag to move it in time)
+                            // Sound: one line, folded; tap it for every sound track (hold one and drag to move it in time).
+                            val soundNames = listOfNotNull(
+                                "Voice",
+                                "Engine".takeIf { plan.audio.any { it.kind == TrackKind.ENGINE } },
+                                "Music".takeIf { s.musicUri != null || plan.audio.any { it.kind == TrackKind.MUSIC } },
+                                "Voice-over".takeIf { s.takes.isNotEmpty() },
+                                "Sounds".takeIf { plan.audio.any { it.kind == TrackKind.DETACHED } },
+                            )
+                            Text(
+                                (if (soundRowsOpen) "▾ Sound" else "▸ Sound") + " · " + soundNames.joinToString(", "),
+                                style = RtType.caption,
+                                color = RtColors.TextSecondary,
+                                modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(12.dp)).background(RtColors.SurfaceRaised)
+                                    .clickable(role = Role.Button, onClickLabel = if (soundRowsOpen) "Fold the sound tracks" else "Show the sound tracks") { soundRowsOpen = !soundRowsOpen }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                            if (soundRowsOpen) {
                             listOf(TrackKind.DETACHED, TrackKind.ENGINE).forEach { kind ->
                                 val items = plan.audio.filter { it.kind == kind }
                                 if (items.isEmpty()) return@forEach
@@ -1270,6 +1310,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 modifier = Modifier.padding(top = 2.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(12.dp))
                                     .clickable(role = Role.Button, onClickLabel = "Add sound") { soundOpen = true }.padding(horizontal = 10.dp, vertical = 3.dp),
                             )
+                            }
                         }
                         }
                         Spacer(Modifier.width(half))
@@ -1334,7 +1375,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             }
             fun tabTree(tab: ToolTab): List<TNode> = when (tab) {
                 ToolTab.SOUND -> listOf(
-                    leaf(Icons.Rounded.Tune, "Mixer") { mixer = true },
+                    leaf(Icons.Rounded.Tune, "Levels") { mixer = true },
                     leaf(Icons.Rounded.Mic, "Voice-over") { voiceOn = true },
                     leaf(Icons.AutoMirrored.Rounded.VolumeDown, "Duck", on = plan.mix.duck) {
                         val on = !plan.mix.duck
@@ -1409,7 +1450,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     val i = p.index
                     val v = seg?.volume ?: 1f
                     listOf(
-                        leaf(Icons.Rounded.ContentCut, "Split") { vm.change("Split") { TimelineEdits.split(it, pos) } },
+                        if (seg?.still == null) leaf(Icons.Rounded.ContentCut, "Trim") { clipTab = ClipTab.TRIM } else leaf(Icons.Rounded.ContentCut, "Split") { vm.change("Split") { TimelineEdits.split(it, pos) } },
                         if (seg?.still == null) leaf(Icons.Rounded.Speed, "Speed") { clipTab = ClipTab.SPEED } else leaf(Icons.Rounded.AcUnit, "Freeze") { vm.freeze() },
                         parent(if (v == 0f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, "Sound", listOfNotNull(
                             slider(Icons.AutoMirrored.Rounded.VolumeUp, "Volume", v, 0f..1.5f, pct, { x -> vm.drag { TimelineEdits.volume(it, i, x) } }, { vm.endDrag("Sound") }),
@@ -1706,6 +1747,16 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             onReset = { vm.change("Reset crop") { p -> ClipTools.clearFrame(p, i).let { q -> if (seg.flip) ClipTools.flip(q, i) else q }.let { q -> var r = q; repeat(((360 - seg.rotation) % 360) / 90) { r = ClipTools.rotate(r, i) }; r } } },
                             onBack = back,
                         )
+                        ClipTab.TRIM -> TrimPanel(
+                            seg,
+                            cuts = EditSuggestions.cuts(plan).filter { it.index == i && it.key !in keptCuts },
+                            onStart = { d -> vm.drag { TimelineEdits.trimStart(it, i, d) } },
+                            onEnd = { d -> vm.drag { TimelineEdits.trimEnd(it, i, d) } },
+                            onDragDone = { vm.endDrag("Trim") },
+                            onUseAll = { vm.change("Use all") { TimelineEdits.useAll(it, i) } },
+                            onCut = { c -> vm.change("Jump cut") { p -> EditSuggestions.cuts(p).firstOrNull { it.key == c.key }?.let { x -> EditSuggestions.apply(p, x) } ?: p } },
+                            onCutAll = { vm.change("Jump cuts") { p -> EditSuggestions.applyAll(p, EditSuggestions.cuts(p).filter { it.index == i && it.key !in keptCuts }) } },
+                        )
                         ClipTab.EDIT -> Unit
                     }
                     PanelActions(onCancel = cancel, onApplyAll = applyAll, onDone = back)
@@ -1786,7 +1837,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 }
             }
         }
-        MixerSheet(vm, s, plan, mixer) { mixer = false }
+        MixerSheet(vm, s, plan, mixer, onMusic = { mixer = false; soundOpen = true }, onVoice = { mixer = false; voiceOn = true }) { mixer = false }
         StickersSheet(
             addSticker,
             onPick = { kind, text ->
@@ -1857,7 +1908,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             var changeThis by remember { mutableStateOf(true) }
             var wish by remember { mutableStateOf("") }
             // The script of this edit to read and change line by line: what's said, the text on the video, the shots, the vibe.
-            SheetRow("The script", "Read it and change any line, the text on the video, the vibe") { ideasOpen = false; vm.scriptView() }
             if (vm.canAsk) {
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised).padding(3.dp)) {
                     listOf(true to "Change this one", false to "Make a new one").forEach { (k, label) ->
@@ -2525,7 +2575,7 @@ private enum class Swipe { LEFT, RIGHT, UP, DOWN }
  * A touch something on the video took (text, a sticker, a layer) is left to it. Restarts when
  * [keys] change.
  */
-private fun Modifier.previewGestures(keys: Array<Any?>, onTap: () -> Unit, onHold: (Boolean) -> Unit, onSwipe: (Swipe) -> Unit): Modifier = pointerInput(*keys) {
+private fun Modifier.previewGestures(keys: Array<Any?>, onTap: (yFraction: Float) -> Unit, onHold: (Boolean) -> Unit, onSwipe: (Swipe) -> Unit): Modifier = pointerInput(*keys) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val slop = viewConfiguration.touchSlop
@@ -2549,7 +2599,7 @@ private fun Modifier.previewGestures(keys: Array<Any?>, onTap: () -> Unit, onHol
             onHold(false)
             return@awaitEachGesture
         }
-        up?.let { if (!it.isConsumed) onTap(); return@awaitEachGesture }
+        up?.let { if (!it.isConsumed) onTap(if (size.height > 0) it.position.y / size.height else 0.5f); return@awaitEachGesture }
         if (!moved) return@awaitEachGesture
         var last = down.position
         while (true) {
