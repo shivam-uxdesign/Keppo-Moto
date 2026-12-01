@@ -35,6 +35,11 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import com.ridetrack.app.ui.moments.Thumb
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -106,10 +111,6 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
     var dismissed by remember { mutableStateOf(c.series.dismissed()) }
     val alike = remember(all, dismissed) { SeriesText.alike(all).firstOrNull { g -> g.none { it.id in dismissed } } }
     var naming by remember { mutableStateOf<List<ReelProject>?>(null) }
-    // Things that keep coming back across rides, for compilations (reads every clip's words: off the main thread).
-    var themes by remember { mutableStateOf<List<Theme>>(emptyList()) }
-    var themesSeen by remember { mutableStateOf(0) }
-    LaunchedEffect(all.size, themesSeen) { themes = runCatching { Compilations.themes(c) }.getOrDefault(emptyList()) }
     val lesson = remember(all) { Posting.lesson(Posting.boosts(all)) }
     val live = all.filter { it.deletedAt == null && it.seriesId !in inFolders }.filter {
         when (filter) {
@@ -143,16 +144,6 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                 Text("‹ Studio", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onBack).padding(vertical = 8.dp, horizontal = 4.dp))
                 Spacer(Modifier.weight(1f))
                 if (tab == ReelsTab.REELS) {
-                    val waiting = remember(all) { c.postPlan.queue(all).size }
-                    if (!selecting && waiting > 0) {
-                        val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
-                        Text(
-                            "Watch $waiting ready",
-                            style = RtType.button,
-                            color = RtColors.Primary,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { nav(com.ridetrack.app.ui.nav.Routes.review()) }.padding(8.dp),
-                        )
-                    }
                     Text(
                         if (selecting) "Cancel" else "Select",
                         style = RtType.button,
@@ -164,12 +155,36 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                 }
             }
             Text(if (selecting) "${selected.size} selected" else "Your Reels", style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.padding(vertical = 6.dp))
+            // Made by Studio and not watched yet: one tap to watch them, one after another.
+            val waiting = remember(all) { c.postPlan.queue(all).size }
+            if (!selecting && waiting > 0) {
+                val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Primary.copy(alpha = 0.16f))
+                        .clickable(role = Role.Button) { nav(com.ridetrack.app.ui.nav.Routes.review()) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(32.dp).clip(CircleShape).background(RtColors.Primary), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = RtColors.OnPrimary, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(if (waiting == 1) "1 Reel ready to watch" else "$waiting Reels ready to watch", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                        Text("Made by Studio, not watched yet", style = RtType.caption, color = RtColors.TextSecondary)
+                    }
+                    Text("›", style = RtType.title, color = RtColors.Primary)
+                }
+            }
             // Reels | Saved clips | Deleted
             Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised).padding(3.dp)) {
                 ReelsTab.entries.forEach { t ->
                     val on = t == tab
                     Text(
-                        if (t == ReelsTab.DELETED && deleted.isNotEmpty()) "${t.label} · ${deleted.size}" else t.label,
+                        when {
+                            t == ReelsTab.REELS -> "${t.label} · ${all.count { it.deletedAt == null }}"
+                            t == ReelsTab.DELETED && deleted.isNotEmpty() -> "${t.label} · ${deleted.size}"
+                            else -> t.label
+                        },
                         style = RtType.button,
                         color = RtColors.TextPrimary,
                         textAlign = TextAlign.Center,
@@ -193,44 +208,32 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                             )
                         }
                     }
-                    Text("${all.count { it.deletedAt == null }} made · ${bytes?.let { formatMb(it) } ?: "…"} on this phone", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(bottom = 8.dp))
                     if (!selecting) {
-                        // Series folders, newest episode on top; and starting one.
-                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            seriesList.forEach { se ->
-                                SeriesFolder(se, all.filter { it.seriesId == se.id && it.deletedAt == null }, Modifier.width(104.dp)) { onSeries(se.id) }
-                            }
-                            Column(
-                                Modifier.width(104.dp).aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)).border(1.dp, RtColors.Hairline, RoundedCornerShape(10.dp))
-                                    .clickable(role = Role.Button) { onSeries(com.ridetrack.app.ui.nav.Routes.NEW_SERIES) }.padding(8.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                        // Series: one row each (episodes, what's next), and starting one.
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("SERIES", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+                            Text("New series", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { onSeries(com.ridetrack.app.ui.nav.Routes.NEW_SERIES) }.padding(6.dp))
+                        }
+                        seriesList.forEach { se ->
+                            val eps = all.filter { it.seriesId == se.id && it.deletedAt == null }.sortedBy { it.episode }
+                            val next = eps.firstOrNull { !it.posted }
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)
+                                    .clickable(role = Role.Button) { onSeries(se.id) }.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("+", style = RtType.title, color = RtColors.Primary)
-                                Text("New series", style = RtType.caption, color = RtColors.TextSecondary, textAlign = TextAlign.Center)
+                                val cover = (next ?: eps.lastOrNull())?.let { store.cover(it.id).takeIf { f -> f.isFile } }
+                                Thumb(cover, Modifier.size(width = 40.dp, height = 56.dp).clip(RoundedCornerShape(8.dp)).background(RtColors.SurfaceRaised), maxEdge = 200)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(se.name, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1)
+                                    Text(if (eps.size == 1) "1 episode" else "${eps.size} episodes", style = RtType.caption, color = RtColors.TextSecondary)
+                                    next?.let { Text("Next: Ep ${it.episode}, ${it.title.ifBlank { "Untitled" }} · draft", style = RtType.caption, color = RtColors.Warning, maxLines = 1) }
+                                }
+                                Text("›", style = RtType.title, color = RtColors.TextSecondary)
                             }
                         }
                         lesson?.let { Text("What works: $it Studio suggests more of them first.", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.padding(bottom = 8.dp)) }
-                        themes.firstOrNull()?.let { t ->
-                            Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("${t.title} · ${formatClock(t.lengthMs)}", style = RtType.bodyStrong, color = RtColors.TextPrimary)
-                                Text(
-                                    (if (t.said) "You said it in ${t.hits.size} clips" else "In ${t.hits.size} clips") + " from ${t.rides} rides. A compilation of them?",
-                                    style = RtType.caption,
-                                    color = RtColors.TextSecondary,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                                    Text("Make it", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) {
-                                        scope.launch {
-                                            note = if (Compilations.make(c, t)) "Making \u201c${t.title}\u201d: it'll be here when it's done" else "Its clips couldn't be found"
-                                            Compilations.dismiss(c.appContext, t.label); themesSeen++
-                                        }
-                                    }.padding(vertical = 6.dp))
-                                    Text("Not now", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { Compilations.dismiss(c.appContext, t.label); themesSeen++ }.padding(vertical = 6.dp))
-                                    if (themes.size > 1) Text("Next idea", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { themes = themes.drop(1) + themes.first() }.padding(vertical = 6.dp))
-                                }
-                            }
-                        }
                         alike?.let { g ->
                             Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("These ${g.size} look alike", style = RtType.bodyStrong, color = RtColors.TextPrimary)
@@ -243,6 +246,7 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                             }
                         }
                     }
+                    Text("ALL REELS · ${bytes?.let { formatMb(it) } ?: "…"} ON THIS PHONE", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.padding(bottom = 8.dp))
                     val grid = rememberLazyGridState()
                     // While selecting, a swipe across the tiles picks every one it passes (up and down still scrolls).
                     val swipeSelect = Modifier.pointerInput(selecting, live) {

@@ -283,6 +283,10 @@ private fun Working(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
 /** Where the video is going; it decides its shape. */
 private val PLACE_NAMES = mapOf(ExportPreset.INSTAGRAM to "Reel", ExportPreset.SHORTS to "Short", ExportPreset.STORY to "Story", ExportPreset.WHATSAPP to "WhatsApp")
 
+/** Where each one goes: under the place's name, and on the Share button. */
+private val PLACE_APPS = mapOf(ExportPreset.INSTAGRAM to "Instagram", ExportPreset.SHORTS to "YouTube", ExportPreset.STORY to "Instagram", ExportPreset.WHATSAPP to "WhatsApp")
+private val PLACE_UNDER = mapOf(ExportPreset.INSTAGRAM to "Instagram", ExportPreset.SHORTS to "YouTube", ExportPreset.STORY to "Instagram", ExportPreset.WHATSAPP to "Status")
+
 /**
  * Share: the video, where it's going (Reel, Short, Story in parts, WhatsApp), the cover, the
  * caption (copied when you tap Share), subtitles, the hook check and Keppo Journal; Share and Save
@@ -334,17 +338,6 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Player(android.net.Uri.fromFile(video), Modifier.align(Alignment.CenterHorizontally), seek = seek, height = 380.dp)
-                Text(
-                    listOfNotNull(
-                        s.exporting?.let { "Making it for ${PLACE_NAMES[place]} · $it%" } ?: "Ready",
-                        Format.clock(total),
-                        "${place.spec.height.coerceAtMost(place.spec.width.coerceAtLeast(place.spec.height)).let { if (place.spec.width >= 1080) "1080p" else "720p" }}",
-                        s.musicName?.let { "♪ $it" },
-                    ).joinToString(" · "),
-                    style = RtType.caption,
-                    color = RtColors.TextSecondary,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
                 // The title, tap to change it
                 var naming by remember { mutableStateOf(false) }
                 if (naming) {
@@ -369,41 +362,64 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
                         modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Change the title") { naming = true },
                     )
                 }
+                // Where it's from, then how it's made.
+                var from by remember(me?.rideId) { mutableStateOf<String?>(null) }
+                LaunchedEffect(me?.rideId) {
+                    val r = me?.rideId?.let { id -> c.rides.get(id) }
+                    from = r?.let { "From ${com.ridetrack.app.ride.RidePlaceNames.listTitle(it.name, it.startTimeMillis)} · ${com.ridetrack.app.ui.common.rideMeta(it.startTimeMillis, null, null).substringBefore(" · ")}" }
+                }
+                Text(
+                    listOfNotNull(
+                        from,
+                        s.exporting?.let { "Making it for ${PLACE_NAMES[place]} · $it%" },
+                        Format.clock(total),
+                        if (place.spec.width >= 1080) "1080p" else "720p",
+                        s.musicName?.let { "♪ $it" },
+                    ).joinToString(" · "),
+                    style = RtType.caption,
+                    color = RtColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 // Where it's going
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ExportPreset.entries.forEach { p ->
                         val on = p == place
                         val parts = p.splitSec?.let { sec -> Exports.parts(total, sec * 1000L).size.takeIf { it > 1 } }
-                        Text(
-                            (PLACE_NAMES[p] ?: p.label) + (parts?.let { " · $it parts" } ?: ""),
-                            style = RtType.button,
-                            color = if (on) RtColors.OnPrimary else RtColors.TextPrimary,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) RtColors.Primary else RtColors.SurfaceRaised)
-                                .clickable(role = Role.RadioButton) { place = p }.padding(horizontal = 16.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-                // Cover
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).clickable(role = Role.Button, onClickLabel = "Change the cover") { vm.cover() }.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    me?.let { p -> androidx.compose.runtime.key(p.updatedAt) { Thumb(c.reels.cover(p.id).takeIf { it.isFile }, Modifier.size(width = 44.dp, height = 78.dp).clip(RoundedCornerShape(8.dp)), maxEdge = 240) } }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("COVER", style = RtType.label, color = RtColors.TextSecondary)
-                        Text("Any frame, with or without the title ›", style = RtType.body, color = RtColors.TextPrimary)
-                    }
-                }
-                // Caption, copied when you share
-                if (s.postCaption.isNotBlank()) {
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row {
-                            Text("CAPTION", style = RtType.label, color = RtColors.TextSecondary, modifier = Modifier.weight(1f))
-                            Text(if (copied) "Copied ✓" else "Copy", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { copyCaption() })
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                                .background(if (on) RtColors.Primary.copy(alpha = 0.16f) else RtColors.Surface)
+                                .border(1.dp, if (on) RtColors.Primary else Color.Transparent, RoundedCornerShape(14.dp))
+                                .clickable(role = Role.RadioButton) { place = p }.padding(vertical = 10.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(PLACE_NAMES[p] ?: p.label, style = RtType.button, color = if (on) RtColors.Primary else RtColors.TextPrimary, maxLines = 1)
+                            Text(parts?.let { "$it parts" } ?: PLACE_UNDER[p].orEmpty(), style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1)
                         }
-                        Text(s.postCaption, style = RtType.body, color = RtColors.TextPrimary)
-                        Text("Copied for you when you tap Share: just paste it in Instagram.", style = RtType.caption, color = RtColors.TextTertiary)
+                    }
+                }
+                // The cover (tap to change it) beside the caption (copied when you share).
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(10.dp), verticalAlignment = Alignment.Top) {
+                    Column(
+                        Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = "Change the cover") { vm.cover() },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        me?.let { p -> androidx.compose.runtime.key(p.updatedAt) { Thumb(c.reels.cover(p.id).takeIf { it.isFile }, Modifier.size(width = 52.dp, height = 92.dp).clip(RoundedCornerShape(8.dp)), maxEdge = 240) } }
+                        Text("Cover", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.padding(top = 4.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (s.postCaption.isNotBlank()) {
+                            Row {
+                                Text("CAPTION", style = RtType.label, color = RtColors.TextSecondary, modifier = Modifier.weight(1f))
+                                Text(if (copied) "Copied ✓" else "Copy", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { copyCaption() })
+                            }
+                            Text(s.postCaption, style = RtType.body, color = RtColors.TextPrimary)
+                            Text("Copied for you when you tap Share: just paste it in ${PLACE_APPS[place]}.", style = RtType.caption, color = RtColors.TextTertiary)
+                        } else {
+                            Text("COVER", style = RtType.label, color = RtColors.TextSecondary)
+                            Text("Any frame, with or without the title ›", style = RtType.body, color = RtColors.TextPrimary, modifier = Modifier.clickable(role = Role.Button) { vm.cover() })
+                        }
                     }
                 }
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)) {
@@ -450,7 +466,7 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(if (s.exporting != null) "Making… ${s.exporting}%" else "Share", primary = s.exporting == null, icon = Icons.Outlined.IosShare, modifier = Modifier.weight(2f)) {
+                Button(if (s.exporting != null) "Making… ${s.exporting}%" else "Share to ${PLACE_APPS[place]}", primary = s.exporting == null, icon = Icons.Outlined.IosShare, modifier = Modifier.weight(1f)) {
                     if (s.exporting != null) return@Button
                     copyCaption()
                     if (place == ExportPreset.INSTAGRAM) {
@@ -460,14 +476,19 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
                         vm.export(place, vm.specFor(place), share = true)
                     }
                 }
-                Button("Save", primary = false, icon = Icons.Outlined.Download, modifier = Modifier.weight(1f)) {
-                    if (place != ExportPreset.INSTAGRAM) { vm.export(place, vm.specFor(place)); return@Button }
-                    scope.launch {
-                        val ok = ShareImages.saveVideo(context, video, "Keppo Reel ${System.currentTimeMillis() / 1000}")
-                        if (ok) { haptics.confirm(); vm.posted() }
-                        toast = if (ok) "Saved to Movies/Keppo Moto" else "Couldn't save here. Use Share instead."
-                    }
-                }
+                // Save to the phone: an icon beside Share, as in the design.
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).border(1.dp, RtColors.Hairline, CircleShape).background(RtColors.Surface)
+                        .clickable(role = Role.Button, onClickLabel = "Save to the phone") {
+                            if (place != ExportPreset.INSTAGRAM) { vm.export(place, vm.specFor(place)); return@clickable }
+                            scope.launch {
+                                val ok = ShareImages.saveVideo(context, video, "Keppo Reel ${System.currentTimeMillis() / 1000}")
+                                if (ok) { haptics.confirm(); vm.posted() }
+                                toast = if (ok) "Saved to Movies/Keppo Moto" else "Couldn't save here. Use Share instead."
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Outlined.Download, contentDescription = "Save", tint = RtColors.TextPrimary) }
             }
             Spacer(Modifier.height(12.dp))
         }

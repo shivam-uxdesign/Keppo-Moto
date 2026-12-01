@@ -100,6 +100,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import java.io.File
 
 /** One idea for a ride, as the Studio tab shows it. */
@@ -393,6 +394,14 @@ private fun StudioHomeBody(
     val hidden by vm.hidden.collectAsStateWithLifecycle()
     val reels by com.ridetrack.app.ui.appContainer().reels.reels.collectAsStateWithLifecycle()
     val working by vm.working.collectAsStateWithLifecycle()
+    val c = com.ridetrack.app.ui.appContainer()
+    val scope = rememberCoroutineScope()
+    // Made by Studio and not watched yet; and what keeps coming back across rides (read off the main thread).
+    val ready = remember(reels) { c.postPlan.queue(reels).size }
+    var themes by remember { mutableStateOf<List<Theme>>(emptyList()) }
+    var themesSeen by remember { mutableStateOf(0) }
+    var themeNote by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(reels.size, themesSeen) { themes = runCatching { Compilations.themes(c) }.getOrDefault(emptyList()) }
     StudioHomeContent(
         vm, rides, hidden, reels.count { it.deletedAt == null },
         onOwnWay, onOpenPhone, onOpenReels, onOpenStyles, onOpenSearch, onOpenSettings, onOpenIdea,
@@ -402,8 +411,17 @@ private fun StudioHomeBody(
         onBack = onBack,
         working = working,
         askAll = askAll::ask,
-        message = askNote,
-        onMessageShown = { askAll.note.value = null },
+        message = askNote ?: themeNote,
+        onMessageShown = { askAll.note.value = null; themeNote = null },
+        ready = ready,
+        noticed = themes.firstOrNull(),
+        onMakeTheme = { t ->
+            scope.launch {
+                themeNote = if (Compilations.make(c, t)) "Making \u201c${t.title}\u201d: it'll be in Your Reels when it's done" else "Its clips couldn't be found"
+                Compilations.dismiss(c.appContext, t.label); themesSeen++
+            }
+        },
+        onSkipTheme = { t -> Compilations.dismiss(c.appContext, t.label); themesSeen++ },
     )
     if (asking != null) AskAllSheet(askAll, onOpenReel = onOpenSaved, onNote = { askAll.note.value = it })
 }
@@ -436,6 +454,14 @@ internal fun StudioHomeContent(
     /** A note from elsewhere to show at the bottom ("Making … in the background"), once. */
     message: String? = null,
     onMessageShown: () -> Unit = {},
+    /** Reels Studio made that haven't been watched yet. */
+    ready: Int = 0,
+    /** Something that keeps coming back across rides, offered as a compilation under All rides. */
+    noticed: Theme? = null,
+    onMakeTheme: (Theme) -> Unit = {},
+    onSkipTheme: (Theme) -> Unit = {},
+    /** Open with the ask on All rides (screenshots). */
+    startEveryRide: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     // An idea Gemini wrote opens in the editor only while the feed is on screen (not after leaving it).
@@ -453,7 +479,7 @@ internal fun StudioHomeContent(
     LaunchedEffect(note) { if (note != null) { delay(3_000); note = null } }
     LaunchedEffect(message) { message?.let { note = it; onMessageShown() } }
     // Where the Ask box looks: this ride, or every ride.
-    var everyRide by rememberSaveable { mutableStateOf(false) }
+    var everyRide by rememberSaveable { mutableStateOf(startEveryRide) }
     var allRides by remember { mutableStateOf(false) }
     var quick by remember { mutableStateOf<IdeaCard?>(null) }
     var undo by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -467,19 +493,7 @@ internal fun StudioHomeContent(
             Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 onBack?.let { RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = it) }
                 Text("Studio", style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
-                RoundIcon(Icons.Outlined.Add, "New Reel from your videos", primary = true) { newReel = true }
                 RoundIcon(Icons.Outlined.Search, "Search your clips", onClick = onOpenSearch)
-                Box {
-                    RoundIcon(Icons.Outlined.VideoLibrary, "Your Reels", onClick = onOpenReels)
-                    if (made > 0) {
-                        Text(
-                            if (made > 99) "99+" else "$made",
-                            style = RtType.caption,
-                            color = RtColors.OnPrimary,
-                            modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).clip(RoundedCornerShape(50)).background(RtColors.Primary).padding(horizontal = 5.dp),
-                        )
-                    }
-                }
                 RoundIcon(Icons.Outlined.MoreHoriz, "More") { more = true }
             }
             pill { making = true }
@@ -508,21 +522,36 @@ internal fun StudioHomeContent(
                 )
             }
 
-            // ---- the edit left off last, to carry on with
-            list.flatMap { r -> visible(r).filter { it.draftAt != null }.map { r to it } }.maxByOrNull { it.second.draftAt ?: 0 }?.let { (r, idea) ->
+            // ---- Your Reels, and the edit left off last
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)
-                        .clickable(role = Role.Button, onClickLabel = "Continue editing") { onOpenIdea(r.id, idea.title, false) }.padding(10.dp),
+                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)
+                        .clickable(role = Role.Button, onClickLabel = "Your Reels", onClick = onOpenReels).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    com.ridetrack.app.ui.moments.Thumb(idea.thumb, Modifier.size(width = 34.dp, height = 48.dp).clip(RoundedCornerShape(6.dp)))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Continue editing", style = RtType.caption, color = RtColors.Primary)
-                        Text(idea.title, style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(RtColors.Primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.VideoLibrary, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(18.dp))
                     }
-                    Text("›", style = RtType.headline, color = RtColors.TextTertiary)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Your Reels", style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1)
+                        Text(if (ready > 0) "$ready ready to watch" else "$made made", style = RtType.caption, color = if (ready > 0) RtColors.Primary else RtColors.TextSecondary, maxLines = 1)
+                    }
                 }
+                list.flatMap { r -> visible(r).filter { it.draftAt != null }.map { r to it } }.maxByOrNull { it.second.draftAt ?: 0 }?.let { (r, idea) ->
+                    Row(
+                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)
+                            .clickable(role = Role.Button, onClickLabel = "Continue editing") { onOpenIdea(r.id, idea.title, false) }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        com.ridetrack.app.ui.moments.Thumb(idea.thumb, Modifier.size(width = 26.dp, height = 34.dp).clip(RoundedCornerShape(6.dp)))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(idea.title, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Continue editing", style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1)
+                        }
+                    }
+                } ?: Spacer(Modifier.weight(1f))
             }
 
             // ---- the rides, newest first
@@ -539,7 +568,7 @@ internal fun StudioHomeContent(
                             .border(1.dp, if (on) RtColors.Primary else RtColors.Outline, RoundedCornerShape(14.dp))
                             .clickable(role = Role.Tab, onClickLabel = "Show its ideas") { picked = r.id }.padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
-                        Text(r.name, style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(com.ridetrack.app.ride.RidePlaceNames.listTitle(r.name, r.startMillis), style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${Format.rideDate(r.startMillis)} · " + if (n > 0) "$n idea${if (n > 1) "s" else ""}" else "no ideas yet", style = RtType.caption, color = if (on) RtColors.TextPrimary else RtColors.TextTertiary, maxLines = 1)
                     }
                 }
@@ -610,7 +639,29 @@ internal fun StudioHomeContent(
                     }
                 }
             }
-            if (ideas.isNotEmpty()) Text("Swipe up for the next idea · left to hide · hold for options", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp))
+            if (ideas.isNotEmpty() && !everyRide) {
+                val idea = ideas.getOrNull(pager.currentPage)
+                if (idea != null) {
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (idea.made) "Open this Reel" else "Make this Reel",
+                            style = RtType.button,
+                            color = RtColors.OnPrimary,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(RtColors.Primary)
+                                .clickable(role = Role.Button) { onOpenIdea(ride.id, idea.title, !idea.made) }.padding(vertical = 12.dp),
+                        )
+                        Text(
+                            "Edit",
+                            style = RtType.button,
+                            color = RtColors.TextPrimary,
+                            modifier = Modifier.clip(RoundedCornerShape(24.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(24.dp))
+                                .clickable(role = Role.Button) { onOpenIdea(ride.id, idea.title, false) }.padding(horizontal = 20.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+                Text("Swipe up for the next idea · left to hide · hold for options", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp))
+            }
             // ---- ask for something
             // Typed right here: Gemini writes it, it goes first in the ride's ideas and opens in the
             // editor (if the feed is still on screen).
@@ -652,6 +703,24 @@ internal fun StudioHomeContent(
                     )
                 }
             }
+            if (everyRide && noticed != null) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("STUDIO NOTICED ACROSS YOUR RIDES", style = RtType.label, color = RtColors.TextTertiary)
+                    Text(noticed.title, style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                    Text(
+                        (if (noticed.said) "${noticed.hits.size} clips" else "In ${noticed.hits.size} clips") + " from ${noticed.rides} rides, cut into one compilation",
+                        style = RtType.caption,
+                        color = RtColors.TextSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Make it", style = RtType.button, color = RtColors.OnPrimary, modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(RtColors.Primary).clickable(role = Role.Button) { onMakeTheme(noticed) }.padding(horizontal = 16.dp, vertical = 8.dp))
+                        Text("Not now", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { onSkipTheme(noticed) }.padding(vertical = 8.dp))
+                    }
+                }
+            }
             if (everyRide) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("all my downshifts", "every time I said Tooooo", "the rainy bits", "hard braking last month").forEach { ex ->
@@ -659,8 +728,9 @@ internal fun StudioHomeContent(
                     }
                 }
             }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 10.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(RtColors.Surface)
+                Modifier.weight(1f).padding(vertical = 10.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(RtColors.Surface)
                     .border(1.dp, if (everyRide) RtColors.Primary else RtColors.Outline, RoundedCornerShape(24.dp)).padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -690,6 +760,16 @@ internal fun StudioHomeContent(
                         Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Make it", tint = RtColors.Primary)
                     }
                 }
+            }
+            // A new Reel from your own videos (was + in the top bar).
+            Row(
+                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(24.dp))
+                    .clickable(role = Role.Button, onClickLabel = "New Reel from your videos") { newReel = true }.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(18.dp))
+                Text(" New", style = RtType.button, color = RtColors.TextPrimary)
+            }
             }
         }
 

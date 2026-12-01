@@ -41,6 +41,13 @@ import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -198,25 +205,14 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
     var durationMs by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(false) }
-    // The info panel: collapsed to one line (remembered for the next moments) so the video shows.
-    val prefs = remember { context.getSharedPreferences("moment_viewer", Context.MODE_PRIVATE) }
-    val startCollapsed = remember { runCatching { prefs.getBoolean("collapsed", false) }.getOrDefault(false) }
-    // How open the panel is: 0 = one line, 1 = everything. It follows the finger while dragged.
-    val open = remember { androidx.compose.animation.core.Animatable(if (startCollapsed) 0f else 1f) }
-    val collapsed = open.value < 0.5f
-    val panelScope = rememberCoroutineScope()
-    fun settle(to: Float) {
-        panelScope.launch { open.animateTo(to, androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) }
-        runCatching { prefs.edit().putBoolean("collapsed", to == 0f).apply() }
-    }
-    fun setCollapsed(c: Boolean) = settle(if (c) 0f else 1f)
-    // The height of what opens (details and actions), for turning a drag into how open it is.
-    var revealPx by remember { mutableIntStateOf(1) }
-    // Two-mic clips: the engine mic plays alongside, kept in step; listen to Voice, Engine or Both.
+    // Two-mic clips: the engine mic plays alongside, kept in step; listen to your voice, the engine or both.
     val enginePlayer = remember { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE } }
     DisposableEffect(enginePlayer) { onDispose { enginePlayer.release() } }
     var hasEngine by remember { mutableStateOf(false) }
     var listen by remember { mutableStateOf(Listen.BOTH) }
+    // What you said: cleaned (fillers and false starts out) or word for word.
+    var asSaid by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
     LaunchedEffect(muted, listen, hasEngine) {
         player.volume = if (muted || (hasEngine && listen == Listen.ENGINE)) 0f else 1f
         enginePlayer.volume = if (muted || !hasEngine || listen == Listen.VOICE) 0f else 1f
@@ -234,7 +230,7 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(RtColors.Background)) {
         if (s.loading) return@Box
         if (s.moments.isEmpty()) {
             LaunchedEffect(Unit) { onBack() }
@@ -263,215 +259,188 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                 player.clearMediaItems()
             }
             positionMs = 0
+            more = false
         }
-        HorizontalPager(pager, Modifier.fillMaxSize(), key = { s.moments[it].id }) { page ->
-            val m = s.moments[page]
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(enabled = m.kind == MomentKind.CLIP, onClickLabel = "Play or pause", indication = null, interactionSource = null) {
-                        player.playWhenReady = !player.playWhenReady
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (m.kind == MomentKind.CLIP && page == pager.currentPage) {
-                    AndroidView(
-                        factory = { ctx -> PlayerView(ctx).apply { useController = false } },
-                        update = { it.player = player },
-                        onRelease = { it.player = null },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else if (m.kind == MomentKind.CLIP) {
-                    Thumb(m.thumb, Modifier.fillMaxSize(), maxEdge = 1080)
-                } else {
-                    Thumb(m.file, Modifier.fillMaxSize().padding(vertical = 80.dp), maxEdge = 1600)
+        var menu by remember { mutableStateOf(false) }
+
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            // Top: back, "Moment 4 of 23", star, previous and next.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = RtColors.TextPrimary) }
+                Text("Moment", style = RtType.title, color = RtColors.TextPrimary)
+                Text(" ${pager.currentPage + 1} of ${s.moments.size}", style = RtType.title, color = RtColors.TextSecondary)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { vm.toggleStar(current) }) {
+                    Icon(if (current.starred) Icons.Rounded.Star else Icons.Rounded.StarOutline, if (current.starred) "Unstar" else "Star", tint = if (current.starred) RtColors.Warning else RtColors.TextSecondary)
+                }
+                IconButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }, enabled = pager.currentPage > 0) {
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous moment", tint = if (pager.currentPage > 0) RtColors.TextPrimary else RtColors.TextTertiary)
+                }
+                IconButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }, enabled = pager.currentPage < s.moments.lastIndex) {
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next moment", tint = if (pager.currentPage < s.moments.lastIndex) RtColors.TextPrimary else RtColors.TextTertiary)
                 }
             }
-        }
-
-        // Top: back, position, star.
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RoundIcon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onClick = onBack)
-            Spacer(Modifier.weight(1f))
-            Text("${pager.currentPage + 1} / ${s.moments.size}", style = RtType.caption, color = Color.White.copy(alpha = 0.8f))
-            Spacer(Modifier.weight(1f))
-            RoundIcon(if (current.starred) Icons.Rounded.Star else Icons.Rounded.StarOutline, if (current.starred) "Unstar" else "Star", tint = if (current.starred) RtColors.Warning else Color.White) {
-                vm.toggleStar(current)
-            }
-        }
-
-        // Bottom: what happened, the numbers at that moment, actions.
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.55f))
-                .navigationBarsPadding()
-                // Drag anywhere on the panel: it opens and closes with the finger, then springs
-                // to open or closed (a flick decides; otherwise whichever is nearer).
-                .draggable(
-                    orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
-                    state = androidx.compose.foundation.gestures.rememberDraggableState { dy ->
-                        panelScope.launch { open.snapTo((open.value - dy / revealPx.coerceAtLeast(1)).coerceIn(0f, 1f)) }
-                    },
-                    onDragStopped = { v ->
-                        settle(when { v > 600f -> 0f; v < -600f -> 1f; open.value < 0.5f -> 0f; else -> 1f })
-                    },
-                )
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // Handle: tap to open or close; or drag anywhere on the panel.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(22.dp)
-                    .clickable(onClickLabel = if (collapsed) "Show details" else "Hide details", indication = null, interactionSource = null) { setCollapsed(!collapsed) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.size(36.dp, 4.dp).background(Color.White.copy(alpha = 0.45f), RoundedCornerShape(2.dp)))
-            }
-            // Numbers follow the video: the ride at the frame on screen.
-            val at = if (clip) current.videoStartMillis + positionMs else current.timeMillis
-            val point = telemetryAt(s.samples, at)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).background(momentColor(current), CircleShape))
-                Spacer(Modifier.width(10.dp))
-                if (collapsed) {
-                    // One line: what, when, how fast.
-                    Text(
-                        listOfNotNull(
-                            momentTitle(current),
-                            Format.timeOfDay(current.timeMillis),
-                            (point?.speedMps ?: current.speedMps)?.let { "${Format.speedValue(it)} ${Units.speedUnit}" },
-                        ).joinToString(" · "),
-                        style = RtType.bodyStrong, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Column(Modifier.weight(1f)) {
-                        Text(momentTitle(current), style = RtType.bodyStrong, color = Color.White)
-                        Text(Format.timeOfDay(current.timeMillis), style = RtType.caption, color = Color.White.copy(alpha = 0.7f))
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // The clip, in a card: swipe for the next moment, tap to play or pause.
+                Box(Modifier.fillMaxWidth().aspectRatio(4f / 3.4f).clip(RoundedCornerShape(20.dp)).background(Color.Black)) {
+                    HorizontalPager(pager, Modifier.fillMaxSize(), key = { s.moments[it].id }) { page ->
+                        val m = s.moments[page]
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .clickable(enabled = m.kind == MomentKind.CLIP, onClickLabel = "Play or pause", indication = null, interactionSource = null) {
+                                    player.playWhenReady = !player.playWhenReady
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (m.kind == MomentKind.CLIP && page == pager.currentPage) {
+                                AndroidView(
+                                    factory = { ctx -> PlayerView(ctx).apply { useController = false } },
+                                    update = { it.player = player },
+                                    onRelease = { it.player = null },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else if (m.kind == MomentKind.CLIP) {
+                                Thumb(m.thumb, Modifier.fillMaxSize(), maxEdge = 1080)
+                            } else {
+                                Thumb(m.file, Modifier.fillMaxSize(), maxEdge = 1600)
+                            }
+                        }
+                    }
+                    // What it is and when, over the picture.
+                    Row(
+                        Modifier.align(Alignment.TopStart).padding(12.dp).background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(7.dp).background(momentColor(current), CircleShape))
+                        Spacer(Modifier.width(6.dp))
+                        Text("${momentTitle(current)} · ${Format.timeOfDay(current.timeMillis)}", style = RtType.caption, color = Color.White, maxLines = 1)
+                    }
+                    if (clip) {
+                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                            PlayerControls(
+                                playing = isPlaying,
+                                positionMs = positionMs,
+                                durationMs = durationMs,
+                                eventAtMs = (current.timeMillis - current.videoStartMillis).takeIf { it in 0..durationMs },
+                                eventColor = momentColor(current),
+                                muted = muted,
+                                onToggle = { player.playWhenReady = !player.playWhenReady },
+                                onSeek = { ms -> player.seekTo(ms); positionMs = ms },
+                                onMute = { muted = !muted },
+                            )
+                        }
                     }
                 }
-            }
-            // What opens: grows and fades with how open the panel is.
-            Column(
-                Modifier.reveal({ open.value }) { revealPx = it },
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-            val elevation = s.samples.sampleAt(at)?.altitudeM
-            val g = point?.longitudinalG
-            StatRow(
-                listOf(
-                    Stat("Speed", Format.speedValue(point?.speedMps ?: current.speedMps.takeIf { !clip }), Units.speedUnit),
-                    Stat("Lean", Format.lean(point?.leanDeg), color = leanColor(point?.leanDeg)),
-                    Stat(
+
+                // Which mic to hear: your voice (the helmet), the engine (the back seat), or both.
+                if (clip && hasEngine) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Sound", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.width(64.dp))
+                        Segmented(Listen.entries.map { it.label }, Listen.entries.indexOf(listen), Modifier.weight(1f)) { listen = Listen.entries[it] }
+                    }
+                }
+
+                // The ride at the frame on screen.
+                val at = if (clip) current.videoStartMillis + positionMs else current.timeMillis
+                val point = telemetryAt(s.samples, at)
+                val elevation = s.samples.sampleAt(at)?.altitudeM
+                val g = point?.longitudinalG
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tile("Speed", Format.speedValue(point?.speedMps ?: current.speedMps.takeIf { !clip }), Units.speedUnit, Modifier.weight(1f))
+                    Tile("Lean", Format.lean(point?.leanDeg), null, Modifier.weight(1f), leanColor(point?.leanDeg))
+                    Tile(
                         when {
                             g != null && g < -0.05 -> "Braking"
                             g != null && g > 0.05 -> "Accel"
                             else -> "G"
                         },
-                        point?.combinedG?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: Format.DASH,
-                        color = RtColors.GForce,
-                    ),
-                    Stat("Elev.", elevation?.let { "${it.roundToInt()}" } ?: Format.DASH, if (elevation != null) "m" else null),
-                ),
-                style = RtType.metricM,
-            )
-            // What the rider said, in quotes (Gemini's with Pro, or typed): tap to write or fix it.
-            if (clip) {
-                var writing by remember(current.id) { mutableStateOf(false) }
-                val said = current.transcript?.takeIf { it.isNotBlank() }
-                var all by remember(current.id) { mutableStateOf(false) }
-                var long by remember(current.id) { mutableStateOf(false) }
-                Text(
-                    if (said != null) "“$said”" else "Write what you said ›",
-                    style = if (said != null) RtType.body else RtType.caption,
-                    color = if (said != null) RtColors.TextPrimary else RtColors.Primary,
-                    maxLines = if (all) Int.MAX_VALUE else 3,
-                    overflow = TextOverflow.Ellipsis,
-                    onTextLayout = { if (!all) long = it.hasVisualOverflow },
-                    modifier = Modifier.padding(top = 8.dp)
-                        .clickable(role = Role.Button, onClickLabel = if (said != null) "Edit what you said" else "Write what you said") { writing = true },
-                )
-                if (said != null && (long || all)) {
+                        point?.combinedG?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: Format.DASH, null, Modifier.weight(1f), RtColors.GForce,
+                    )
+                    Tile("Elev.", elevation?.let { "${it.roundToInt()}" } ?: Format.DASH, if (elevation != null) "m" else null, Modifier.weight(1f))
+                }
+
+                // What you said: cleaned to read, or word for word; tap to write or fix it.
+                if (clip) {
+                    var writing by remember(current.id) { mutableStateOf(false) }
+                    val said = current.transcript?.takeIf { it.isNotBlank() }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("WHAT YOU SAID", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+                        if (said != null) {
+                            Pill("Cleaned", !asSaid) { asSaid = false }
+                            Spacer(Modifier.width(6.dp))
+                            Pill("As said", asSaid) { asSaid = true }
+                        }
+                    }
+                    val shown = said?.let { if (asSaid) it else cleanSaid(it).ifBlank { it } }
+                    var long by remember(current.id, asSaid) { mutableStateOf(false) }
                     Text(
-                        if (all) "Less" else "More",
-                        style = RtType.caption, color = RtColors.Primary,
-                        modifier = Modifier.clickable(role = Role.Button) { all = !all }.padding(vertical = 2.dp),
+                        if (shown != null) "“$shown”" else "Write what you said ›",
+                        style = if (shown != null) RtType.body else RtType.caption,
+                        color = if (shown != null) RtColors.TextPrimary else RtColors.Primary,
+                        maxLines = if (more) Int.MAX_VALUE else 3,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { if (!more) long = it.hasVisualOverflow },
+                        modifier = Modifier.clickable(role = Role.Button, onClickLabel = if (said != null) "Edit what you said" else "Write what you said") { writing = true },
                     )
-                }
-                if (writing) {
-                    var text by remember { mutableStateOf(said.orEmpty()) }
-                    AlertDialog(
-                        onDismissRequest = { writing = false },
-                        title = { Text("What you said") },
-                        text = {
-                            OutlinedTextField(text, { text = it }, placeholder = { Text("Bhai, ye road toh ekdum mast hai") }, minLines = 2)
-                        },
-                        confirmButton = { TextButton(onClick = { vm.setSaid(current, text); writing = false }) { Text("Save") } },
-                        dismissButton = { TextButton(onClick = { writing = false }) { Text("Cancel") } },
-                    )
-                }
-            }
-            if (clip) current.topSpeedMps?.let { top ->
-                Text(
-                    "Top speed in this clip · ${Format.speedWithUnit(top)}",
-                    style = RtType.caption,
-                    color = RtColors.TextSecondary,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-            if (clip) {
-                val own by vm.ownKeywords.collectAsStateWithLifecycle()
-                KeywordChips(current.keywords, own, onRemove = { vm.removeKeyword(current, it) }, onAdd = { vm.addKeyword(current, it) })
-            }
-            }
-            if (clip && hasEngine) {
-                // Which mic to hear: the helmet (voice), the back seat (engine), or both.
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Listen.entries.forEach { l ->
-                        val on = listen == l
+                    if (shown != null && (long || more)) {
                         Text(
-                            l.label, style = RtType.caption, color = if (on) Color.Black else Color.White,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Color.White else Color.White.copy(alpha = 0.12f))
-                                .clickable(role = Role.Button) { listen = l }.padding(horizontal = 12.dp, vertical = 6.dp),
+                            if (more) "Less" else "More",
+                            style = RtType.caption, color = RtColors.Primary,
+                            modifier = Modifier.clickable(role = Role.Button) { more = !more }.padding(vertical = 2.dp),
                         )
                     }
-                }
-            }
-            if (clip) {
-                PlayerControls(
-                    playing = isPlaying,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    eventAtMs = (current.timeMillis - current.videoStartMillis).takeIf { it in 0..durationMs },
-                    eventColor = momentColor(current),
-                    muted = muted,
-                    onToggle = { player.playWhenReady = !player.playWhenReady },
-                    onSeek = { ms -> player.seekTo(ms); positionMs = ms },
-                    onMute = { muted = !muted },
-                )
-            }
-            Row(Modifier.reveal({ open.value }), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                // Share = the styled graphic with details; Original = the plain file.
-                Action(Icons.Outlined.IosShare, "Share") { onShareMoment(current.id) }
-                Action(Icons.Outlined.Share, "Original") { share(context, current) }
-                Action(Icons.Outlined.Download, "Save") {
-                    scope.launch {
-                        val ok = saveToGallery(context, current)
-                        toast = if (ok) "Saved to your gallery" else "Couldn't save"
+                    if (writing) {
+                        var text by remember { mutableStateOf(said.orEmpty()) }
+                        AlertDialog(
+                            onDismissRequest = { writing = false },
+                            title = { Text("What you said") },
+                            text = {
+                                OutlinedTextField(text, { text = it }, placeholder = { Text("Bhai, ye road toh ekdum mast hai") }, minLines = 2)
+                            },
+                            confirmButton = { TextButton(onClick = { vm.setSaid(current, text); writing = false }) { Text("Save") } },
+                            dismissButton = { TextButton(onClick = { writing = false }) { Text("Cancel") } },
+                        )
+                    }
+                    // The keywords, in two groups: the riding (from the ride and its sound), and the scene (seen, or your own tags).
+                    val own by vm.ownKeywords.collectAsStateWithLifecycle()
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text("RIDING", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.width(64.dp).padding(top = 6.dp))
+                        Box(Modifier.weight(1f)) {
+                            KeywordChips(current.keywords, own, onRemove = { vm.removeKeyword(current, it) }, onAdd = { vm.addKeyword(current, it) }, kinds = setOf(com.ridetrack.app.moments.MomentKeyword.Kind.RIDE, com.ridetrack.app.moments.MomentKeyword.Kind.SOUND), addLabel = null)
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text("SCENE", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.width(64.dp).padding(top = 6.dp))
+                        Box(Modifier.weight(1f)) {
+                            KeywordChips(current.keywords, own, onRemove = { vm.removeKeyword(current, it) }, onAdd = { vm.addKeyword(current, it) }, kinds = setOf(com.ridetrack.app.moments.MomentKeyword.Kind.SCENE, com.ridetrack.app.moments.MomentKeyword.Kind.OWN), addLabel = "Tag")
+                        }
                     }
                 }
-                if (current.kind == MomentKind.CLIP) Action(Icons.Outlined.BookmarkAdd, "Keep") { vm.saveClip(current) { toast = it } }
-                Spacer(Modifier.weight(1f))
-                // An icon on its own: a label here had no room and wrapped a letter per line.
-                RoundIcon(Icons.Outlined.Delete, "Delete", tint = Color.White) { confirmDelete = current }
+                Spacer(Modifier.height(4.dp))
+            }
+
+            // Keep it (Studio's Saved clips), share it, and the rest under ⋯.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (clip) {
+                    com.ridetrack.app.ui.components.PrimaryButton("Keep", { vm.saveClip(current) { toast = it } }, Modifier.weight(1f), icon = Icons.Outlined.BookmarkAdd)
+                } else {
+                    com.ridetrack.app.ui.components.PrimaryButton("Save to gallery", {
+                        scope.launch { toast = if (saveToGallery(context, current)) "Saved to your gallery" else "Couldn't save" }
+                    }, Modifier.weight(1f), icon = Icons.Outlined.Download)
+                }
+                RoundAction(Icons.Outlined.IosShare, "Share") { onShareMoment(current.id) }
+                Box {
+                    RoundAction(Icons.Rounded.MoreHoriz, "More") { menu = true }
+                    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = RtColors.SurfaceRaised) {
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Share the original file") }, onClick = { menu = false; share(context, current) })
+                        if (clip) androidx.compose.material3.DropdownMenuItem(text = { Text("Save to gallery") }, onClick = {
+                            menu = false
+                            scope.launch { toast = if (saveToGallery(context, current)) "Saved to your gallery" else "Couldn't save" }
+                        })
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Delete", color = RtColors.Error) }, onClick = { menu = false; confirmDelete = current })
+                    }
+                }
             }
         }
         toast?.let {
@@ -506,22 +475,55 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
 
 private const val POSITION_TICK_MS = 100L
 
-/**
- * Shows [fraction] of the content's height (clipped) and fades with it: the panel's details
- * open and close smoothly. [onFull] gets the content's full height.
- */
-private fun Modifier.reveal(fraction: () -> Float, onFull: (Int) -> Unit = {}): Modifier =
-    this.clipToBounds()
-        .layout { m, c ->
-            val p = m.measure(c.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
-            onFull(p.height)
-            val h = (p.height * fraction().coerceIn(0f, 1f)).roundToInt()
-            layout(p.width, h) { p.placeRelative(0, 0) }
-        }
-        .graphicsLayer { alpha = fraction().coerceIn(0f, 1f) }
-
 /** Which of a two-mic clip's mics to hear. */
-private enum class Listen(val label: String) { VOICE("Voice"), ENGINE("Engine"), BOTH("Both") }
+private enum class Listen(val label: String) { VOICE("Your voice"), ENGINE("Engine"), BOTH("Both") }
+
+/** One number at the frame on screen: label over value. */
+@Composable
+private fun Tile(label: String, value: String, unit: String?, modifier: Modifier, color: Color = RtColors.TextPrimary) {
+    Column(modifier.background(RtColors.Surface, RoundedCornerShape(14.dp)).padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Text(label.uppercase(), style = RtType.label, color = RtColors.TextTertiary, maxLines = 1)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(value, style = RtType.metricS, color = color, maxLines = 1)
+            unit?.let { Text(" $it", style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1) }
+        }
+    }
+}
+
+@Composable
+private fun Pill(label: String, on: Boolean, onClick: () -> Unit) = Text(
+    label,
+    style = RtType.caption,
+    color = if (on) RtColors.Primary else RtColors.TextSecondary,
+    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) RtColors.Primary.copy(alpha = 0.16f) else Color.Transparent)
+        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp),
+)
+
+/** Choices side by side in one rounded bar; the picked one filled. */
+@Composable
+private fun Segmented(labels: List<String>, picked: Int, modifier: Modifier, onPick: (Int) -> Unit) {
+    Row(modifier.background(RtColors.Surface, RoundedCornerShape(50)).padding(3.dp)) {
+        labels.forEachIndexed { i, l ->
+            val on = i == picked
+            Text(
+                l,
+                style = RtType.caption,
+                color = if (on) RtColors.OnPrimary else RtColors.TextSecondary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (on) RtColors.Primary else Color.Transparent)
+                    .clickable(role = Role.Button) { onPick(i) }.padding(vertical = 7.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoundAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp).border(1.dp, RtColors.Outline, CircleShape)) {
+        Icon(icon, contentDescription = label, tint = RtColors.TextPrimary)
+    }
+}
 
 /** Play/pause, a seek bar (with a tick where the event happened), time and mute. */
 @Composable
@@ -583,28 +585,6 @@ private fun PlayerControls(
                 tint = Color.White,
             )
         }
-    }
-}
-
-@Composable
-private fun RoundIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.background(Color.Black.copy(alpha = 0.4f), CircleShape)) {
-        Icon(icon, contentDescription = label, tint = tint)
-    }
-}
-
-@Composable
-private fun Action(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, style = RtType.caption, color = Color.White)
     }
 }
 

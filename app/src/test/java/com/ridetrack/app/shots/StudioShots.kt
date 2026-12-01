@@ -44,7 +44,7 @@ class StudioShots {
 
     @Composable
     private fun Home(dark: Boolean) = RideTrackTheme(dark = dark) {
-        StudioHomeContent(none, rides, emptySet(), 3, {}, {}, {}, {}, {}, {}, { _, _, _ -> })
+        StudioHomeContent(none, rides, emptySet(), 3, {}, {}, {}, {}, {}, {}, { _, _, _ -> }, ready = 3)
     }
 
     @Test fun home() = captureRoboImage("build/shots/home-dark.png") { Home(true) }
@@ -60,6 +60,15 @@ class StudioShots {
     @Test fun asking() = captureRoboImage("build/shots/home-asking.png") {
         RideTrackTheme(dark = true) {
             StudioHomeContent(none, rides, emptySet(), 3, {}, {}, {}, {}, {}, {}, { _, _, _ -> }, working = mapOf("r1" to "Gemini is writing “15 s, funny, the water”"))
+        }
+    }
+
+    /** All rides: what Studio noticed across them, offered as one compilation. */
+    @Test fun noticed() = captureRoboImage("build/shots/home-noticed.png") {
+        RideTrackTheme(dark = true) {
+            val hits = (1..10).map { com.ridetrack.app.studio.ThemeHit("m$it", "r${it % 8}", 0, 1_500, now - it * day) }
+            // Starts on All rides: the switch is tapped in the app; here the card is drawn on its own state.
+            StudioHomeContent(none, rides, emptySet(), 3, {}, {}, {}, {}, {}, {}, { _, _, _ -> }, ready = 3, noticed = com.ridetrack.app.studio.Theme("ho gaya", true, hits), startEveryRide = true)
         }
     }
 

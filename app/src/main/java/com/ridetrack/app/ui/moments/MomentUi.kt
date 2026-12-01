@@ -106,3 +106,19 @@ fun keywordColor(kind: com.ridetrack.app.moments.MomentKeyword.Kind): androidx.c
     com.ridetrack.app.moments.MomentKeyword.Kind.SCENE -> com.ridetrack.app.ui.theme.RtColors.Ok
     com.ridetrack.app.moments.MomentKeyword.Kind.OWN -> com.ridetrack.app.ui.theme.RtColors.Warning
 }
+
+/**
+ * What the rider said, cleaned for reading: "umm", "aaah", "hmm" and the like go, and a sentence
+ * the next one starts over is dropped. The words as said stay on the moment. Pure.
+ */
+fun cleanSaid(text: String): String {
+    val filler = Regex("(?i)(?<![\\p{L}])(u+m+|u+h+|h+m+|a+h+|e+r+m*|e+h+)(?![\\p{L}])[,.…]*\\s*")
+    val noFillers = text.replace(filler, "")
+        .replace(Regex("\\s{2,}"), " ").trim()
+    val sentences = noFillers.split(Regex("(?<=[.!?…])\\s+")).filter { it.isNotBlank() }
+    val kept = sentences.filterIndexed { i, sn ->
+        val next = sentences.getOrNull(i + 1) ?: return@filterIndexed true
+        !com.ridetrack.app.studio.JumpCuts.falseStart(sn.trimEnd('.', '!', '?', '…', ','), next)
+    }
+    return kept.joinToString(" ").replaceFirstChar { it.uppercase() }
+}
