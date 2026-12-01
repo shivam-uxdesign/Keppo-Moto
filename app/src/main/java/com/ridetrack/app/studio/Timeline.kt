@@ -93,6 +93,28 @@ object TimelineEdits {
         return normalize(plan.copy(segments = plan.segments.toMutableList().also { it.removeAt(i); it.addAll(i, parts) }))
     }
 
+    /** Cuts [fromMs]..[toMs] (its own time) out of clip [i]: a jump cut, the two sides kept as two pieces. */
+    fun cutOut(plan: StudioPlan, i: Int, fromMs: Long, toMs: Long): StudioPlan {
+        val s = clip(plan, i) ?: return plan
+        if (s.still != null) return plan
+        val a = fromMs.coerceIn(0, s.durMs)
+        val b = toMs.coerceIn(a, s.durMs)
+        if (b - a < 100) return plan
+        val spans = listOf(0L to a, b to s.durMs).filter { (x, y) -> y - x >= MIN_MS }
+        if (spans.isEmpty()) return plan
+        val f = Speed.outPerSource(s.speed, s.steps)
+        val parts = spans.mapIndexed { k, (x, y) ->
+            s.copy(
+                inMs = s.inMs + (x / f).toLong(),
+                durMs = y - x,
+                lines = s.lines.filter { it.endMs > x && it.startMs < y }.map { it.copy(startMs = (it.startMs - x).coerceAtLeast(0), endMs = (it.endMs - x).coerceAtMost(y - x)) },
+                transition = if (k == 0) s.transition else null,
+                curve = VolumeCurve.cut(s.curve, x, y),
+            )
+        }
+        return normalize(plan.copy(segments = plan.segments.toMutableList().also { it.removeAt(i); it.addAll(i, parts) }))
+    }
+
     /** The whole recording back in the clip ("Use all"): from its first frame to its last. */
     fun useAll(plan: StudioPlan, i: Int): StudioPlan {
         val s = clip(plan, i) ?: return plan

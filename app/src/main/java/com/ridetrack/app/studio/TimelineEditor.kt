@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.BorderOuter
 import androidx.compose.material.icons.rounded.ClearAll
@@ -271,6 +272,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var addOpen by remember { mutableStateOf(false) }
     var soundOpen by remember { mutableStateOf(false) }
     var ideasOpen by remember { mutableStateOf(false) }
+    // Studio's suggestions (jump cuts it left in), and the ones the rider said to keep.
+    var moreOpen by remember { mutableStateOf(false) }
+    var cutsOpen by remember { mutableStateOf(false) }
+    var keptCuts by remember { mutableStateOf(setOf<String>()) }
     // The cut whose transition is being picked (the clip after it); the clips part around it.
     var cutAt by remember { mutableStateOf<Int?>(null) }
     // A word popping up on the video (the style's name after a swipe), and holding to see the made one.
@@ -291,7 +296,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var toolPath by remember { mutableStateOf(emptyList<Int>()) }
     LaunchedEffect(s.pick) { toolPath = emptyList() }
     // With nothing selected: the tab shown at the bottom (Edit · Sound · Text · Look · Add).
-    var toolTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<ToolTab?>(null) }
+    var toolTab by remember { mutableStateOf<ToolTab?>(null) }
     var micAllowed by remember {
         mutableStateOf(androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
     }
@@ -485,31 +490,37 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
 
     Box(modifier.fingerTaps { fingers -> if (fingers == 2) undoBanner(vm.undo(), false) else if (fingers == 3) undoBanner(vm.redo(), true) }) {
     Column(Modifier.fillMaxSize()) {
-        // ---- top bar: close, Ideas, Next
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // ---- top bar: close, Studio's suggestions, more, Post
+        val cuts = remember(plan) { EditSuggestions.cuts(plan) }.filter { it.key !in keptCuts }
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoundIcon(Icons.Rounded.KeyboardArrowDown, "Close the editor") { close() }
             Spacer(Modifier.weight(1f))
-            Row(
-                Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(RtColors.SurfaceRaised)
-                    .clickable(role = Role.Button, onClickLabel = "Other ideas") { ideasOpen = true }.padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(16.dp))
-                Text("Ideas", style = RtType.button, color = RtColors.TextPrimary)
+            if (cuts.isNotEmpty()) {
+                Row(
+                    Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(RtColors.PrimaryContainer)
+                        .clickable(role = Role.Button, onClickLabel = "Studio's suggestions") { active.pause(); cutsOpen = true }.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(16.dp))
+                    Text(if (cuts.size == 1) "1 suggestion" else "${cuts.size} suggestions", style = RtType.button, color = RtColors.Primary)
+                }
             }
             Spacer(Modifier.weight(1f))
-            // The quality, in sight: tap for size, frame rate and quality, with how big the file will be.
-            Row(
-                Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(RtColors.SurfaceRaised)
-                    .clickable(role = Role.Button, onClickLabel = "Video quality") { qualityOpen = true }.padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(s.quality.label, style = RtType.button, color = RtColors.TextPrimary)
-                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = RtColors.TextSecondary, modifier = Modifier.size(18.dp))
+            Box {
+                RoundIcon(Icons.Rounded.MoreHoriz, "More") { moreOpen = true }
+                androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Try another idea") }, onClick = { moreOpen = false; ideasOpen = true })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Quality · ${s.quality.label}") }, onClick = { moreOpen = false; qualityOpen = true })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("History") }, enabled = s.steps.isNotEmpty(), onClick = { moreOpen = false; historyOpen = true })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(if (safe) "Hide safe zones" else "Show safe zones") }, onClick = { moreOpen = false; safe = !safe })
+                }
             }
-            Spacer(Modifier.width(8.dp))
-            RoundIcon(Icons.AutoMirrored.Rounded.ArrowForward, "Next: make and share", primary = true) { active.pause(); vm.saveEdit() }
+            Text(
+                "Post", style = RtType.button, color = RtColors.OnPrimary,
+                modifier = Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(RtColors.Primary)
+                    .clickable(role = Role.Button, onClickLabel = "Make it and post") { active.pause(); vm.saveEdit() }.padding(horizontal = 18.dp, vertical = 10.dp),
+            )
         }
 
         // ---- preview: tap plays, swipe sideways for another style, hold to see it before, swipe down to close
@@ -874,7 +885,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             SmallIcon(Icons.Rounded.ContentCut, "Split at the playhead") { vm.change("Split") { TimelineEdits.split(it, pos) } }
             SmallIcon(Icons.AutoMirrored.Rounded.Undo, "Undo", enabled = s.canUndo) { undoBanner(vm.undo(), false) }
             SmallIcon(Icons.AutoMirrored.Rounded.Redo, "Redo", enabled = s.canRedo) { undoBanner(vm.redo(), true) }
-            SmallIcon(Icons.Rounded.History, "History", enabled = s.steps.isNotEmpty()) { historyOpen = true }
             SmallIcon(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (full) "Show the timeline" else "Bigger video") { full = !full }
         }
 
@@ -1323,21 +1333,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 vm.pick(TimelinePick.Clip(k))
             }
             fun tabTree(tab: ToolTab): List<TNode> = when (tab) {
-                ToolTab.EDIT -> listOf(
-                    leaf(Icons.Rounded.ContentCut, "Split") { vm.change("Split") { TimelineEdits.split(it, pos) } },
-                    leaf(Icons.Rounded.Speed, "Speed") { openOnClip(ClipTab.SPEED) },
-                    leaf(Icons.Rounded.Crop, "Crop") { openOnClip(ClipTab.FRAME) },
-                    leaf(Icons.Rounded.Animation, "Transition", enabled = plan.segments.size > 1) {
-                        val k = (clipHere() ?: 1).coerceAtLeast(1).coerceAtMost(plan.segments.size - 1)
-                        cutAt = k; loopAt = plan.startOf(k)
-                    },
-                    parent(Icons.Rounded.MoreVert, "More", listOfNotNull(
-                        clipHere()?.let { k -> (plan.segments[k] as? ClipSegment)?.takeIf { it.lines.isNotEmpty() && it.still == null }?.let { leaf(Icons.Rounded.Compress, "Remove pauses") { vm.change("Remove pauses") { TimelineEdits.removePauses(it, k) }; flash = "Pauses removed" } } },
-                        leaf(Icons.Rounded.Flag, "Marker") { vm.addMarker() },
-                        if (plan.vibe.spec.redline) leaf(Icons.Rounded.Speed, "Tag redline") { vm.tagRedline() } else null,
-                        leaf(Icons.Rounded.CropFree, "Safe zones", on = safe) { safe = !safe },
-                    )),
-                )
                 ToolTab.SOUND -> listOf(
                     leaf(Icons.Rounded.Tune, "Mixer") { mixer = true },
                     leaf(Icons.Rounded.Mic, "Voice-over") { voiceOn = true },
@@ -1358,13 +1353,26 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     leaf(if (s.options.captions) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (s.options.captions) "Hide captions" else "Show captions", on = !s.options.captions) { vm.setOptions { o -> o.copy(captions = !o.captions) } },
                     leaf(Icons.Rounded.EmojiEmotions, "Sticker") { addSticker = true },
                 )
-                ToolTab.LOOK -> listOf(
-                    leaf(Icons.Rounded.Palette, "Styles") { styleOpen = true },
-                    leaf(Icons.Rounded.Gradient, if (s.options.filter == RideFilter.NONE) "Filter" else s.options.filter.label, on = s.options.filter != RideFilter.NONE) { filterOpen = true },
-                    leaf(Icons.Rounded.Contrast, "Colour") { openOnClip(ClipTab.LOOK) },
-                    leaf(Icons.Rounded.Animation, "Transitions", enabled = plan.segments.size > 1) { cutAt = 1; loopAt = plan.startOf(1) },
-                    leaf(Icons.Rounded.CropFree, "Safe zones", on = safe) { safe = !safe },
-                )
+                ToolTab.STYLE -> {
+                    // Every cut plain, or back to what Studio chose.
+                    val plain = plan.segments.drop(1).filterIsInstance<ClipSegment>().filter { !it.tail && it.still == null }.let { cs -> cs.isNotEmpty() && cs.all { it.transition?.kind == TransitionKind.CUT } }
+                    listOf(
+                        leaf(Icons.Rounded.Palette, "Styles") { styleOpen = true },
+                        leaf(Icons.Rounded.Gradient, if (s.options.filter == RideFilter.NONE) "Filter" else s.options.filter.label, on = s.options.filter != RideFilter.NONE) { filterOpen = true },
+                        parent(Icons.Rounded.Animation, "Transitions", listOf(
+                            leaf(Icons.Rounded.Animation, "Choose", enabled = plan.segments.size > 1) { cutAt = 1; loopAt = plan.startOf(1) },
+                            leaf(Icons.Rounded.ContentCut, "None", on = plain, enabled = plan.segments.size > 1) {
+                                vm.change(if (plain) "Transitions back" else "No transitions") { ClipTools.transitionAll(it, if (plain) null else Transition(TransitionKind.CUT)) }
+                                flash = if (plain) "Studio's transitions are back" else "Plain cuts everywhere"
+                            },
+                        )),
+                        parent(Icons.Rounded.Layers, "On the video", listOf(
+                            leaf(if (s.options.captions) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, "Captions", on = s.options.captions) { vm.setOptions { o -> o.copy(captions = !o.captions) } },
+                            leaf(Icons.Rounded.Speed, "Speed", on = s.options.speedBadge) { vm.setOptions { o -> o.copy(speedBadge = !o.speedBadge) } },
+                            leaf(Icons.Rounded.CropFree, "Safe zones", on = safe) { safe = !safe },
+                        )),
+                    )
+                }
                 ToolTab.ADD -> listOf(
                     leaf(Icons.Rounded.VideoLibrary, "Clip") { adding = AddWhat.CLIP },
                     leaf(Icons.Rounded.PictureInPicture, "Video on top") { adding = AddWhat.LAYER },
@@ -1801,6 +1809,35 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             onDeleteMark = { id -> vm.change("Delete marker") { TrackEdits.deleteMarker(it, id) } },
             onDismiss = { historyOpen = false },
         )
+        // Studio's suggestions: each jump cut it left in, to watch, cut or keep; or all at once.
+        StudioSheet(cutsOpen, { cutsOpen = false }, title = "Studio suggests") {
+            val all = EditSuggestions.cuts(plan).filter { it.key !in keptCuts }
+            if (all.isEmpty()) {
+                Text("Nothing left to suggest.", style = RtType.body, color = RtColors.TextSecondary, modifier = Modifier.padding(vertical = 8.dp))
+            } else {
+                Text("Jump cuts: pauses, “umm”s and things said twice. Nothing is cut until you say so.", style = RtType.caption, color = RtColors.TextSecondary)
+                Text(
+                    if (all.size == 1) "Cut it" else "Cut all ${all.size}", style = RtType.button, color = RtColors.OnPrimary,
+                    modifier = Modifier.padding(vertical = 6.dp).clip(RoundedCornerShape(20.dp)).background(RtColors.Primary)
+                        .clickable(role = Role.Button) { vm.change("Jump cuts") { p -> EditSuggestions.applyAll(p, EditSuggestions.cuts(p).filter { it.key !in keptCuts }) }; flash = "Cut ${all.size}"; cutsOpen = false }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                )
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    all.forEach { c ->
+                        val at = plan.startOf(c.index) + c.fromMs
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(c.why, style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                                Text("At ${clock(at)} · clip ${c.index + 1}", style = RtType.caption, color = RtColors.TextSecondary)
+                            }
+                            Text("Play", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Play around it") { cutsOpen = false; seekTo((at - 1_200).coerceAtLeast(0)); active.play() }.padding(8.dp))
+                            Text("Keep", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { keptCuts = keptCuts + c.key }.padding(8.dp))
+                            Text("Cut", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { vm.change("Jump cut") { p -> EditSuggestions.cuts(p).firstOrNull { it.key == c.key }?.let { x -> EditSuggestions.apply(p, x) } ?: p } }.padding(8.dp))
+                        }
+                    }
+                }
+            }
+        }
         if (typing) {
             val editingText = typingId?.let { id -> plan.texts.firstOrNull { it.id == id } }
             TextComposer(editingText, plan.vibe, onCancel = { typing = false }) { d ->
@@ -2764,11 +2801,10 @@ private fun PanelActions(onCancel: () -> Unit, onApplyAll: (() -> Unit)?, onDone
 
 /** The five areas of the editor, always at the bottom while nothing is selected. */
 private enum class ToolTab(val label: String, val icon: ImageVector) {
-    ADD("Add", Icons.Rounded.Add),
-    EDIT("Edit", Icons.Rounded.ContentCut),
-    SOUND("Sound", Icons.Rounded.Tune),
+    STYLE("Style", Icons.Rounded.Palette),
     TEXT("Text", Icons.Rounded.TextFields),
-    LOOK("Look", Icons.Rounded.Palette),
+    SOUND("Sound", Icons.Rounded.Tune),
+    ADD("Add", Icons.Rounded.Add),
 }
 
 @Composable

@@ -48,6 +48,30 @@ data class ScriptShot(
 /** One section: its [form] ("sound", "monologue", "loop", "stats"…), shots, on-screen text and why. */
 data class Section(val kind: SectionKind, val form: String, val shots: List<ScriptShot>, val text: String? = null, val why: String? = null)
 
+/**
+ * How a piece is cut, which Gemini picks from what was filmed: One take (one moment, left whole:
+ * no reordering, no flourishes, only dead air cut), Story (a few clips: plain cuts, a transition
+ * only where the story turns, at most two), Montage (many short clips on the beat).
+ */
+enum class EditStyle(val label: String, val blurb: String) {
+    ONE_TAKE("One take", "One moment, left whole"),
+    STORY("Story", "A few clips, plain cuts"),
+    MONTAGE("Montage", "Many short clips on the beat");
+
+    companion object {
+        fun of(name: String?): EditStyle? = name?.trim()?.replace(' ', '_')?.replace('-', '_')?.uppercase()?.let { n -> entries.firstOrNull { it.name == n } }
+
+        /** When Gemini didn't say: one clip → One take; six or more short shots → Montage; else Story. */
+        fun guess(sections: List<Section>): EditStyle {
+            val shots = sections.flatMap { it.shots }
+            if (shots.isEmpty()) return STORY
+            if (shots.map { it.clip }.distinct().size == 1) return ONE_TAKE
+            val avg = shots.sumOf { it.outMs - it.inMs } / shots.size
+            return if (shots.size >= 6 && avg < 3_500) MONTAGE else STORY
+        }
+    }
+}
+
 /** A piece's script, as Gemini (or the app's own fallback) wrote it. */
 data class Script(
     val format: PieceFormat,
@@ -78,6 +102,8 @@ data class Script(
     val texts: List<com.ridetrack.app.studio.storyboard.OnScreenText> = emptyList(),
     /** Storyboard: what the music should do ("a dark build, the drop on the entry"). */
     val musicNote: String? = null,
+    /** How it's cut, as Gemini chose; null = guessed from its shots ([editStyle]). */
+    val edit: EditStyle? = null,
 ) {
     val totalMs: Long get() = sections.sumOf { s -> s.shots.sumOf { it.durMs } }
 
@@ -180,6 +206,10 @@ object ScriptWriter {
         - Use the rider's exact words; on-screen text is max 6 words, in their language (Hinglish in English letters is fine).
         - The length is a budget, not a target: if the footage can't fill it well, make it shorter.
         - Don't use the same seconds of a clip twice (except a "flash" hook).
+        EDIT STYLE: pick "edit" for each piece from what was filmed, not a habit:
+        - one_take: one continuous moment worth watching whole (one clip). It stays in order, with no transitions or effects; only dead air is cut.
+        - story: a few clips telling one thing. Plain cuts; a transition only where the story turns (at most two).
+        - montage: many short clips (6+), fast, on the beat of music.
     """.trimIndent()
 
     private fun footageText(footage: List<Footage>): String = buildString {
@@ -215,7 +245,7 @@ object ScriptWriter {
             "relatable lines about riding (falling, loving the bike, fuel prices, mom asking where you are; Hinglish is fine), shown one after another. " +
             "The text is the joke: don't just describe the shot."
 
-    private const val SCHEMA = "{\"pieces\":[{\"format\":\"reel|short|story|long|caption\",\"vibe\":\"hype|cine|chill|vlog|film|editorial|native|speedtrap\",\"style\":\"a style id from the list, or empty\",\"title\":\"max 5 words\",\"why\":\"one line: why this piece works\",\"story\":\"2–4 sentences: the story it tells, start to end\",\"onScreen\":[\"caption clips only: 1–3 short lines shown in turn, else empty\"]," +
+    private const val SCHEMA = "{\"pieces\":[{\"format\":\"reel|short|story|long|caption\",\"edit\":\"one_take|story|montage\",\"vibe\":\"hype|cine|chill|vlog|film|editorial|native|speedtrap\",\"style\":\"a style id from the list, or empty\",\"title\":\"max 5 words\",\"why\":\"one line: why this piece works\",\"story\":\"2–4 sentences: the story it tells, start to end\",\"onScreen\":[\"caption clips only: 1–3 short lines shown in turn, else empty\"]," +
         "\"lengthSec\":30,\"shape\":\"story\",\"hookLine\":\"max 6 words for the first frame or empty\",\"caption\":\"post caption, 1–2 lines + 3–5 hashtags\"," +
         "\"sections\":[{\"kind\":\"hook\",\"form\":\"sound\",\"text\":\"on-screen text or empty\",\"why\":\"short\",\"shots\":[{\"clip\":\"c3\",\"in\":12.4,\"out\":13.2}]}]}]}"
 
@@ -375,6 +405,7 @@ object ScriptWriter {
                 style = p.optString("style").trim().takeIf { it.startsWith("st-") || it in setOf("hype", "cine", "chill", "vlog") },
                 story = p.optString("story").trim().takeIf { it.isNotEmpty() }?.take(600),
                 onScreen = p.optJSONArray("onScreen")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).trim().takeIf { t -> t.isNotEmpty() && !t.startsWith("caption clips only") }?.take(80) } }.orEmpty().take(3),
+                edit = EditStyle.of(p.optString("edit")),
             ).let { sc -> if (sc.format == PieceFormat.CAPTION) sc.copy(hookLine = null) else sc }
         }
     }.getOrDefault(emptyList())
@@ -515,9 +546,11 @@ object ScriptWriter {
             }
         }
         if (placed.isEmpty()) return Planned(StudioPlan(emptyList(), vibe), fixes)
+        val style = script.edit ?: EditStyle.guess(script.sections)
         val ending = script.sections.lastOrNull { it.kind == SectionKind.ENDING }?.form
         val stats = options.outro && (ending == "stats")
-        val loop = options.loopEnd && (ending == null || ending == "loop")
+        // One take: no loop flash unless the script ends on one.
+        val loop = options.loopEnd && (ending == "loop" || (ending == null && style != EditStyle.ONE_TAKE))
         // Fit the length: shorten long silent shots, then drop build/setup/turn shots, then the last shots.
         val budget = script.lengthSec * 1000L + 1_000 - (if (stats) StudioPlanner.OUTRO_MS else 0) - (if (loop) StudioPlanner.TAIL_MS else 0)
         fun total() = placed.sumOf { it.outMs - it.inMs }
@@ -552,9 +585,10 @@ object ScriptWriter {
             fixes += "filled ${p.f.key}"
         }
         // Jump cuts: talking shots lose their long pauses, "umm"s and false starts (one shot, several pieces).
+        // One take: only dead air (the rest is offered in the editor, one by one).
         if (options.jumpCuts) {
             val cut = placed.flatMap { p ->
-                val r = JumpCuts.ranges(p.inMs, p.outMs, p.f.lines)
+                val r = if (style == EditStyle.ONE_TAKE) JumpCuts.ranges(p.inMs, p.outMs, p.f.lines, pauseMs = JumpCuts.DEAD_AIR_MS, fillers = false) else JumpCuts.ranges(p.inMs, p.outMs, p.f.lines)
                 if (r.size > 1) fixes += "jump cuts ${p.f.key}"
                 r.mapIndexed { k, x -> p.copy(inMs = x.first, outMs = x.last, text = p.text.takeIf { k == 0 }) }
             }
@@ -562,6 +596,11 @@ object ScriptWriter {
             placed += cut
         }
         val segs = ArrayList<Segment>()
+        // Story: a transition only where the story turns, at most two, the peak and the ending first.
+        val turns = if (style == EditStyle.STORY) {
+            val at = (1..placed.lastIndex).filter { placed[it].section != placed[it - 1].section && placed[it].f.momentId != placed[it - 1].f.momentId }
+            at.sortedBy { k -> when (placed[k].kind) { SectionKind.PEAK -> 0; SectionKind.PAYOFF, SectionKind.TURN -> 1; SectionKind.ENDING -> 2; else -> 3 } }.take(2).toSet()
+        } else null
         placed.forEachIndexed { i, p ->
             val bit = bits.firstOrNull { it.momentId == p.f.momentId }
             val lines = p.f.lines.filter { it.endMs > p.inMs && it.startMs < p.outMs }
@@ -589,7 +628,13 @@ object ScriptWriter {
                 source = bit?.source,
                 camera = bit?.camera,
             )
-            segs += ClipSegment(b, p.inMs, p.outMs - p.inMs, lines, hook = i == 0, section = p.section, text = p.text.takeIf { i > 0 })
+            val plain = when {
+                i == 0 -> false
+                style == EditStyle.ONE_TAKE -> true
+                turns != null -> i !in turns
+                else -> false
+            }
+            segs += ClipSegment(b, p.inMs, p.outMs - p.inMs, lines, hook = i == 0, section = p.section, text = p.text.takeIf { i > 0 }, transition = if (plain) Transition(TransitionKind.CUT) else null)
         }
         if (options.introOn) segs.add(0, TitleSegment(StudioPlanner.INTRO_MS))
         if (stats) segs += StatsSegment(StudioPlanner.OUTRO_MS)
@@ -760,6 +805,7 @@ object ScriptJson {
         .apply {
             if (s.texts.isNotEmpty()) put("texts", com.ridetrack.app.studio.storyboard.StoryboardJson.writeTexts(s.texts))
             s.musicNote?.let { put("musicNote", it) }
+            s.edit?.let { put("edit", it.name) }
         }
         .put("sections", JSONArray().apply {
             s.sections.forEach { sec ->
@@ -804,6 +850,7 @@ object ScriptJson {
                 captions = o.optJSONObject("captions")?.let { c -> c.keys().asSequence().associateWith { k -> c.optString(k) } }.orEmpty(),
                 texts = com.ridetrack.app.studio.storyboard.StoryboardJson.readTexts(o.optJSONArray("texts")),
                 musicNote = o.optStringOrNull("musicNote"),
+                edit = EditStyle.of(o.optStringOrNull("edit")),
                 sections = o.getJSONArray("sections").let { a ->
                     (0 until a.length()).mapNotNull { i ->
                         val so = a.getJSONObject(i)
