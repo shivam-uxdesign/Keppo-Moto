@@ -31,6 +31,9 @@ class JournalSource(
     private val settings: SettingsRepository,
     private val routeImages: RouteImages,
     private val reels: ReelStore,
+    private val picks: JournalPicks,
+    /** Gemini may write ride notes (Pro, the rider's OK, Gemini in this build). */
+    private val geminiMay: () -> Boolean = { false },
 ) {
     @Volatile private var lastReadRecorded = 0L
 
@@ -45,10 +48,14 @@ class JournalSource(
 
     private suspend fun shareDemo() = settings.settings.first().journalShareDemo
 
-    /** Moment files present on the phone for [rideId] (clips, photos, thumbnails), then the Reels sent to the journal. */
+    /**
+     * Moment files present on the phone for [rideId]: photos, and only the clips the rider sent to
+     * the journal (with their thumbnails); the rest of a ride is its notes, linking back here. Then
+     * the Reels sent to the journal.
+     */
     suspend fun momentFiles(rideId: String): List<File> {
         val dir = momentsDir(rideId)
-        return db.momentDao().forRide(rideId).flatMap { listOfNotNull(it.file, it.thumbFile) }
+        return db.momentDao().forRide(rideId).filter { it.kind != "CLIP" || picks.has(it.id) }.flatMap { listOfNotNull(it.file, it.thumbFile) }
             .map { File(dir, it) }.filter { it.isFile } +
             journalReels(rideId).flatMap { listOf(reels.video(it.id), reels.cover(it.id)) }.filter { it.isFile }
     }
@@ -83,13 +90,47 @@ class JournalSource(
         MomentRepository(context, db.momentDao()).fillTopSpeeds(ride.id, db.rideDao().samples(ride.id).map { it.toModel() })
         val moments = db.momentDao().forRide(ride.id)
         val bike = db.bikeDao().get(ride.bikeId)
-        val text = withReels(
-            BackupFormat.rideJson(RideBundle(ride, db.rideDao().events(ride.id), moments), bike?.let { "${it.make} ${it.model}".trim() }),
-            journalReels(ride.id),
+        val text = withNotes(
+            withReels(
+                BackupFormat.rideJson(RideBundle(ride, db.rideDao().events(ride.id), moments), bike?.let { "${it.make} ${it.model}".trim() }),
+                journalReels(ride.id),
+            ),
+            ride,
         )
         val f = File(cacheDir(ride.id), JournalTree.RIDE_JSON)
         if (!f.exists() || f.readText() != text) f.writeText(text)
         return f
+    }
+
+    /** The ride's talking clips with their timed words, for its notes. */
+    suspend fun talkClips(rideId: String): List<TalkClip> {
+        val dir = momentsDir(rideId)
+        return db.momentDao().forRide(rideId).filter { it.kind == "CLIP" && it.deletedAtMillis == null }.sortedBy { it.timeMillis }.mapNotNull { m ->
+            val f = File(dir, m.file).takeIf { it.isFile } ?: return@mapNotNull null
+            val dur = m.durationMillis ?: 0
+            val lines = com.ridetrack.app.studio.StudioText.load(f)
+                ?: m.transcript?.takeIf { it.isNotBlank() }?.let { listOf(com.ridetrack.app.studio.CaptionLine(0, minOf(dur, 4_000), it)) }
+                ?: return@mapNotNull null
+            if (lines.isEmpty()) return@mapNotNull null
+            TalkClip(m.id, m.clipStartMillis ?: (m.timeMillis - 10_000), dur, lines)
+        }
+    }
+
+    /**
+     * The ride's notes (`notes[]`: what the rider said, in their words, each with its moment and
+     * second, so the journal can open it here) and which clips the rider sent (`moments[].journal`).
+     * `notes` is always written (empty when nothing was said): a journal that reads it shows the
+     * notes and only the sent clips.
+     */
+    private suspend fun withNotes(json: String, ride: RideEntity): String {
+        val o = JSONObject(json)
+        val saved = RideNotes.current(context, ride.id, talkClips(ride.id), geminiMay())
+        o.put("notes", JSONArray().apply { saved.notes.forEach { put(RideNotes.json(it)) } })
+        o.put("notesBy", saved.by)
+        o.optJSONArray("moments")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { m -> if (picks.has(m.optString("id"))) m.put("journal", true) }
+        }
+        return o.toString(1)
     }
 
     /**

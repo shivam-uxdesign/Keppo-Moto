@@ -212,7 +212,9 @@ class AppContainer(context: Context) {
     val continuation = RideContinuation(appContext, rides, bikes, moments, session)
 
     val routeImages = RouteImages(appContext, database)
-    val journal = JournalSource(appContext, database, settings, routeImages, reels)
+    /** Moments the rider sent to Keppo Journal (their clips go in; the rest of a ride is its notes). */
+    val journalPicks = com.ridetrack.app.journal.JournalPicks(appContext)
+    val journal = JournalSource(appContext, database, settings, routeImages, reels, journalPicks) { transcripts.available && aiConsent.isGiven && entitlements.isPro }
     val backup = BackupRepository(appContext, database, settings, journal::routePng, onRidesRestored = { journal.onRideSaved(null) }, onStudioRestored = {
         storyboard.reload()
         style.reload()

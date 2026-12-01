@@ -148,8 +148,9 @@ object Routes {
     fun storyboardFill(reelId: String, shotId: String) = "storyboard-fill/$reelId/$shotId"
     const val STORYBOARD_LINES = "storyboard-lines/{reelId}"
     fun storyboardLines(reelId: String) = "storyboard-lines/$reelId"
-    const val MOMENTS = "moments/{rideId}/{momentId}"
-    fun moments(rideId: String, momentId: String) = "moments/$rideId/$momentId"
+    const val MOMENTS = "moments/{rideId}/{momentId}?t={t}"
+    /** A ride's moments at [momentId]; [atMs] starts its clip there (a note in Keppo Journal). */
+    fun moments(rideId: String, momentId: String, atMs: Long? = null) = "moments/$rideId/$momentId" + (atMs?.let { "?t=$it" } ?: "")
     const val MOMENT_SHARE = "moment-share/{rideId}/{momentId}"
     fun momentShare(rideId: String, momentId: String) = "moment-share/$rideId/$momentId"
 
@@ -255,6 +256,22 @@ fun RideTrackNavHost(
         if (asked.startsWith(com.ridetrack.app.MainActivity.SHARE_PREFIX)) {
             val ride = asked.removePrefix(com.ridetrack.app.MainActivity.SHARE_PREFIX)
             if (container.rides.lookup(ride) == RideLookup.LIVE) nav.navigate(Routes.share(ride))
+            return@LaunchedEffect
+        }
+        // A note in Keppo Journal: that moment, from the second it was said.
+        if (asked.startsWith(com.ridetrack.app.MainActivity.MOMENT_PREFIX)) {
+            val rest = asked.removePrefix(com.ridetrack.app.MainActivity.MOMENT_PREFIX)
+            val ride = rest.substringBefore('#')
+            val moment = rest.substringAfter('#', "").substringBefore('.')
+            val at = rest.substringAfter('#', "").substringAfter('.', "").toLongOrNull()
+            when (container.rides.lookup(ride)) {
+                RideLookup.LIVE -> nav.navigate(if (moment.isNotEmpty()) Routes.moments(ride, moment, at) else Routes.detail(ride))
+                RideLookup.DELETED -> nav.navigate(Routes.recentlyDeleted(ride))
+                RideLookup.MISSING -> {
+                    nav.navigate(Routes.RIDES) { popUpTo(Routes.HOME); launchSingleTop = true }
+                    Toast.makeText(context, "That ride isn't on this phone", Toast.LENGTH_SHORT).show()
+                }
+            }
             return@LaunchedEffect
         }
         val studio = asked.startsWith(com.ridetrack.app.MainActivity.STUDIO_PREFIX)
@@ -481,6 +498,7 @@ fun RideTrackNavHost(
                     arguments = listOf(
                         navArgument("rideId") { type = NavType.StringType },
                         navArgument("momentId") { type = NavType.StringType },
+                        navArgument("t") { type = NavType.LongType; defaultValue = -1L },
                     ),
                 ) { entry ->
                     val rideId = entry.arguments?.getString("rideId").orEmpty()
@@ -488,6 +506,7 @@ fun RideTrackNavHost(
                         MomentViewerScreen(
                             rideId = rideId,
                             startId = entry.arguments?.getString("momentId"),
+                            startAtMs = entry.arguments?.getLong("t")?.takeIf { it >= 0 },
                             onBack = { nav.popBackStack() },
                             onShareMoment = { nav.navigate(Routes.momentShare(rideId, it)) },
                         )

@@ -94,6 +94,10 @@ class StudioGemini(private val preferred: () -> String?, private val onWorking: 
     suspend fun askFilter(prompt: String): String =
         call(json = true, temperature = 0.2f) { m -> m.generateContent(prompt).text.orEmpty() }
 
+    /** A ride's notes for Keppo Journal (JSON, see RideNotes): one small text request, lite models first. */
+    suspend fun rideNotes(prompt: String): String =
+        call(json = true, models = FirebaseTranscriber.LITE + FirebaseTranscriber.MODELS, temperature = 0.3f) { m -> m.generateContent(prompt).text.orEmpty() }
+
     suspend fun storyboard(prompt: String): String =
         call(json = true, temperature = 0.7f, timeoutMs = 150_000) { m -> m.generateContent(prompt).text.orEmpty() }
 

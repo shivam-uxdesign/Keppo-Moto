@@ -89,6 +89,11 @@ class MainActivity : ComponentActivity() {
         if (intent?.action != ACTION_OPEN_RIDE) return null
         intent.getStringExtra(EXTRA_REVIEW)?.let { return REVIEW_PREFIX + it }
         val ride = intent.getStringExtra("rideId").orEmpty()
+        // A note in Keppo Journal: one moment, from the second it was said ("moment:<ride>#<moment>.<ms>").
+        intent.getStringExtra(EXTRA_MOMENT)?.takeIf { ride.isNotBlank() }?.let { m ->
+            val at = intent.getLongExtra(EXTRA_AT_MS, -1L).takeIf { it >= 0 }
+            return MOMENT_PREFIX + ride + "#" + m + (at?.let { ".$it" } ?: "")
+        }
         val reel = intent.getStringExtra(EXTRA_REEL)
         if (reel != null) return STUDIO_PREFIX + ride + "#" + reel
         return ride.takeIf { it.isNotBlank() }?.let {
@@ -112,5 +117,9 @@ class MainActivity : ComponentActivity() {
         /** Opens the ride's Share page (the home-screen widgets' Share). */
         const val EXTRA_SHARE = "share"
         const val SHARE_PREFIX = "share:"
+        /** With OPEN_RIDE: open this moment of the ride, from [EXTRA_AT_MS] into its clip (Keppo Journal's ride notes). */
+        const val EXTRA_MOMENT = "momentId"
+        const val EXTRA_AT_MS = "atMs"
+        const val MOMENT_PREFIX = "moment:"
     }
 }

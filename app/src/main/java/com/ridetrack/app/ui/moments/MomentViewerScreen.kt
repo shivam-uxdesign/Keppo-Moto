@@ -184,7 +184,9 @@ class MomentViewerViewModel(private val c: AppContainer, rideId: String) : ViewM
 
 /** Full-screen moments of one ride; swipe between them. Clips loop, photos sit still. */
 @Composable
-fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onShareMoment: (String) -> Unit) {
+fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onShareMoment: (String) -> Unit, startAtMs: Long? = null) {
+    // Opened at a second of the clip (a note in Keppo Journal): only the first time it loads.
+    var startAt by remember { mutableStateOf(startAtMs) }
     val vm = appViewModel(key = "moments-$rideId") { MomentViewerViewModel(it, rideId) }
     val s by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -254,6 +256,7 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
             if (clip) {
                 player.setMediaItem(MediaItem.fromUri(Uri.fromFile(current.file)))
                 player.prepare()
+                startAt?.takeIf { current.id == startId }?.let { player.seekTo((it - 1_000).coerceAtLeast(0)); startAt = null }
                 player.playWhenReady = true
             } else {
                 player.stop()
@@ -442,6 +445,18 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                             menu = false
                             scope.launch { toast = if (saveToGallery(context, current)) "Saved to your gallery" else "Couldn't save" }
                         })
+                        if (clip) {
+                            // Only clips sent here go into Keppo Journal; the rest of the ride is its notes there.
+                            val picks = com.ridetrack.app.ui.appContainer().journalPicks
+                            val sent = picks.picked.collectAsStateWithLifecycle().value.contains(current.id)
+                            val c = com.ridetrack.app.ui.appContainer()
+                            androidx.compose.material3.DropdownMenuItem(text = { Text(if (sent) "Take out of Keppo Journal" else "Send to Keppo Journal") }, onClick = {
+                                menu = false
+                                picks.set(current.id, !sent)
+                                scope.launch { c.journal.onRideSaved(current.rideId) }
+                                toast = if (sent) "Taken out of Keppo Journal" else "Sent to Keppo Journal"
+                            })
+                        }
                         androidx.compose.material3.DropdownMenuItem(text = { Text("Delete", color = RtColors.Error) }, onClick = { menu = false; confirmDelete = current })
                     }
                 }
