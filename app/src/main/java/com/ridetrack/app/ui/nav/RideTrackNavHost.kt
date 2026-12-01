@@ -130,6 +130,9 @@ object Routes {
     fun series(id: String) = "studio-series/$id"
     /** Studio › Search: what was said or seen in every clip. */
     const val STUDIO_SEARCH = "studio-search"
+    /** One search for rides, moments, what was said and Reels; [scope] picks the kind shown first. */
+    const val SEARCH = "search?scope={scope}"
+    fun search(scope: com.ridetrack.app.search.Found? = null) = "search" + (scope?.let { "?scope=${it.name}" } ?: "")
     /** Keppo Moto Pro: the paywall. */
     const val PAYWALL = "pro"
     /** Studio with videos from the phone only (no ride). */
@@ -342,6 +345,7 @@ fun RideTrackNavHost(
                         onStartRide = { nav.switchTab(Routes.HOME) },
                         onOpenMap = { nav.navigate(Routes.RIDES_MAP) },
                         onOpenYourRiding = { nav.navigate(Routes.profilePage(ProfilePage.STATISTICS)) },
+                        onSearch = { nav.navigate(Routes.search(com.ridetrack.app.search.Found.RIDE)) },
                     )
                 }
                 composable(Routes.STUDIO) {
@@ -535,14 +539,20 @@ fun RideTrackNavHost(
                             onOpenPhone = { reel, edit -> nav.navigate(Routes.studioPhone(reel, edit)) },
                             onStyle = { nav.navigate(Routes.STUDIO_STYLE) },
                             onSeries = { nav.navigate(Routes.series(it)) },
+                            onSearch = { nav.navigate(Routes.search(com.ridetrack.app.search.Found.REEL)) },
                         )
                     }
                 }
                 composable(Routes.MAKE_MORE, arguments = listOf(navArgument("rideId") { type = NavType.StringType })) { entry ->
                     DarkRoute { com.ridetrack.app.studio.MakeMoreScreen(rideId = entry.arguments?.getString("rideId").orEmpty(), onBack = { nav.popBackStack() }) }
                 }
+                // Studio's "Search your clips" is the one search, on what was said.
                 composable(Routes.STUDIO_SEARCH) {
-                    DarkRoute { com.ridetrack.app.studio.StudioSearchScreen(onBack = { nav.popBackStack() }, onOpenRide = { nav.navigate(Routes.detail(it)) }, onOpenStudio = { nav.navigate(Routes.studioFor(it)) }) }
+                    DarkRoute { SearchRoute(nav, com.ridetrack.app.search.Found.SAID) }
+                }
+                composable(Routes.SEARCH, arguments = listOf(navArgument("scope") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                    val scope = entry.arguments?.getString("scope")?.let { n -> com.ridetrack.app.search.Found.entries.firstOrNull { it.name == n } }
+                    SearchRoute(nav, scope)
                 }
                 composable(
                     Routes.REVIEW,
@@ -690,6 +700,17 @@ fun RideTrackNavHost(
             }
         }
     }
+}
+
+@Composable
+private fun SearchRoute(nav: NavHostController, scope: com.ridetrack.app.search.Found?) {
+    com.ridetrack.app.search.SearchScreen(
+        scope = scope,
+        onBack = { nav.popBackStack() },
+        onOpenRide = { nav.navigate(Routes.detail(it)) },
+        onOpenMoment = { ride, moment, at -> nav.navigate(Routes.moments(ride, moment, at)) },
+        onOpenReel = { reel, ride -> nav.navigate(Routes.review(reel, ride)) },
+    )
 }
 
 private fun NavHostController.switchTab(route: String) {

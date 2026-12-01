@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import com.ridetrack.app.ui.moments.Thumb
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -111,7 +112,7 @@ private fun formatClock(ms: Long): String = "%d:%02d".format(ms / 60_000, ms / 1
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String, edit: Boolean) -> Unit, onOpenPhone: (reelId: String, edit: Boolean) -> Unit, onStyle: () -> Unit, onSeries: (String) -> Unit = {}) {
+fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String, edit: Boolean) -> Unit, onOpenPhone: (reelId: String, edit: Boolean) -> Unit, onStyle: () -> Unit, onSeries: (String) -> Unit = {}, onSearch: () -> Unit = {}) {
     val c = appContainer()
     val store = c.reels
     val all by store.reels.collectAsStateWithLifecycle()
@@ -194,6 +195,19 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                 },
                 style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.padding(vertical = 6.dp),
             )
+            // Search: every Reel, ride, moment and what was said.
+            if (!selecting && tab == ReelsTab.REELS) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(24.dp)).background(RtColors.Surface)
+                        .border(1.dp, RtColors.Outline, RoundedCornerShape(24.dp)).clickable(role = Role.Button, onClickLabel = "Search", onClick = onSearch)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Search, contentDescription = null, tint = RtColors.TextSecondary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Search Reels, rides, what you said", style = RtType.body, color = RtColors.TextTertiary, maxLines = 1)
+                }
+            }
             // Made by Studio and not watched yet: one tap to watch them, one after another.
             val waiting = remember(all) { c.postPlan.queue(all).size }
             if (!selecting && tab == ReelsTab.REELS && waiting > 0) {

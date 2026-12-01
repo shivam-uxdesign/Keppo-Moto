@@ -668,7 +668,7 @@ internal fun StudioHomeContent(
         }
         StudioSheet(more, { more = false }) {
             SheetRow("New Reel", "From your phone's videos, saved clips, or a ride your own way") { more = false; newReel = true }
-            SheetRow("Search your clips", "What was said or seen in every clip") { more = false; onOpenSearch() }
+            SheetRow("Search", "Rides, moments, what you said and Reels") { more = false; onOpenSearch() }
             SheetRow("Styles", "Your looks, the brand kit") { more = false; onOpenStyles() }
             val shown = list?.firstOrNull { it.id == picked } ?: list?.firstOrNull { visible(it).isNotEmpty() } ?: list?.firstOrNull()
             shown?.takeIf { visible(it).any { i -> !i.made && !i.fromClips } }?.let { r ->

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,7 +54,7 @@ import com.ridetrack.app.ui.theme.RtDimens
 import com.ridetrack.app.ui.theme.RtType
 
 @Composable
-fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap: () -> Unit, onOpenYourRiding: () -> Unit = {}) {
+fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap: () -> Unit, onOpenYourRiding: () -> Unit = {}, onSearch: () -> Unit = {}) {
     val vm = appViewModel { RidesViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     var showFilters by remember { mutableStateOf(false) }
@@ -68,6 +69,9 @@ fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap
     ) {
         ScreenHeader("Rides", Modifier.padding(horizontal = RtDimens.screenPadding)) {
             if (s.totalRides > 0) {
+                IconButton(onClick = onSearch) {
+                    Icon(Icons.Outlined.Search, contentDescription = "Search rides, places and what you said", tint = RtColors.TextPrimary)
+                }
                 IconButton(onClick = onOpenMap) {
                     Icon(Icons.Outlined.Map, contentDescription = "Map of all rides", tint = RtColors.TextPrimary)
                 }
