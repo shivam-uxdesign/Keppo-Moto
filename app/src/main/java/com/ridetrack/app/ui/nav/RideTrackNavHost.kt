@@ -113,7 +113,7 @@ object Routes {
     fun idea(rideId: String, title: String, make: Boolean = false) = "studio/$rideId?idea=${android.net.Uri.encode(title)}" + if (make) "&make=true" else ""
     /** A saved Reel, opened in its ride's Studio. */
     fun savedReel(rideId: String, reelId: String, edit: Boolean = false) = "studio/$rideId?reel=$reelId" + if (edit) "&edit=true" else ""
-    /** Studio › Your Reels. */
+    /** Studio › Library. */
     const val REELS = "reels"
     /** Studio › Your style. */
     const val STUDIO_STYLE = "studio-style"

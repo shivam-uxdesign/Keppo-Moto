@@ -176,7 +176,7 @@ class MomentViewerViewModel(private val c: AppContainer, rideId: String) : ViewM
                     camera = m.camera, topKmh = m.topSpeedMps?.let { (it * 3.6).roundToInt() },
                 )
             }.onFailure { c.errors.record("Studio saved clips", "Couldn't save the clip", it) }.isSuccess
-            done(if (ok) "Saved · Studio › Your Reels › Saved clips" else "Couldn't save the clip")
+            done(if (ok) "Saved · Studio › Library › Saved clips" else "Couldn't save the clip")
         }
     }
 }

@@ -451,7 +451,7 @@ private fun StudioHomeBody(
         noticed = themes.firstOrNull(),
         onMakeTheme = { t ->
             scope.launch {
-                themeNote = if (Compilations.make(c, t)) "Making \u201c${t.title}\u201d: it'll be in Your Reels when it's done" else "Its clips couldn't be found"
+                themeNote = if (Compilations.make(c, t)) "Making \u201c${t.title}\u201d: it'll be in the Library when it's done" else "Its clips couldn't be found"
                 Compilations.dismiss(c.appContext, t.label); themesSeen++
             }
         },

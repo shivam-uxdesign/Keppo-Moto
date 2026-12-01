@@ -82,7 +82,7 @@ sealed interface MakerEvent {
  * Makes pieces one after another, away from the Studio screen: a foreground service keeps the app
  * running while it works (switching apps or swiping it away doesn't stop it), the queue is kept on
  * disk so pieces left when the app was closed are made the next time it starts, and a
- * notification shows progress. Pieces land in Your Reels as they finish.
+ * notification shows progress. Pieces land in the Library as they finish.
  */
 @OptIn(UnstableApi::class)
 class ReelMaker(
@@ -128,7 +128,7 @@ class ReelMaker(
 
     /**
      * Makes saved Reels again as they are now (e.g. in a series' new look): each keeps its id, so
-     * it's replaced in Your Reels when done. How many could be queued (their clips still there).
+     * it's replaced in the Library when done. How many could be queued (their clips still there).
      */
     suspend fun remake(projects: List<ReelProject>): Int {
         val jobs = projects.mapNotNull { p ->
@@ -327,7 +327,7 @@ class ReelMaker(
         if (made == 0 && failed == 0) return
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_ride)
-            .setContentTitle(if (made == 1) "1 piece ready in Your Reels" else "$made pieces ready in Your Reels")
+            .setContentTitle(if (made == 1) "1 piece ready in the Library" else "$made pieces ready in the Library")
             .apply { if (failed > 0) setContentText("$failed couldn't be made: see You › About and diagnostics › Error log") }
             .setContentIntent(openApp())
             .setAutoCancel(true)

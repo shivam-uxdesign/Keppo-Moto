@@ -35,7 +35,10 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -78,13 +81,32 @@ import kotlin.math.abs
 
 private enum class ReelsTab(val label: String) { REELS("Reels"), SAVED("Saved clips"), DELETED("Deleted") }
 
-private enum class ReelFilter(val label: String) { ALL("All"), DRAFTS("Not posted"), RIDES("From rides"), PHONE("Your videos"), TEMPLATES("Templates"), JOURNAL("In Journal") }
+internal enum class ReelFilter(val label: String) { ALL("All"), NEW("New"), READY("Ready"), POSTED("Posted"), DRAFTS("Drafts") }
+
+/**
+ * Which Reels a Library filter shows: New (made, not watched yet), Ready (made, not posted), Posted,
+ * Drafts (no video yet: a plan not filmed, an edit not finished). [madeBy] null: anyone. Pure, unit-tested.
+ */
+internal object LibraryFilter {
+    fun shows(p: ReelProject, f: ReelFilter, madeBy: ReelSource?, hasVideo: Boolean, seen: Boolean): Boolean {
+        if (p.deletedAt != null) return false
+        if (madeBy != null && p.source != madeBy) return false
+        return when (f) {
+            ReelFilter.ALL -> true
+            ReelFilter.NEW -> !p.posted && hasVideo && !seen
+            ReelFilter.READY -> !p.posted && hasVideo
+            ReelFilter.POSTED -> p.posted
+            ReelFilter.DRAFTS -> !p.posted && !hasVideo
+        }
+    }
+}
 
 /** 48000 → "0:48". */
 private fun formatClock(ms: Long): String = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
 
 /**
- * Your Reels, like Photos: Reels | Saved clips | Deleted. Hold a Reel for its menu (it lifts, the
+ * The Library: every Reel, filtered (All · New · Ready · Posted · Drafts) and by who made it; Saved
+ * clips and Deleted are under More. Hold a Reel for its menu (it lifts, the
  * rest dims); Select, then tap or swipe across tiles to pick several and act on them together.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -97,6 +119,10 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
     val context = androidx.compose.ui.platform.LocalContext.current
     var tab by rememberSaveable { mutableStateOf(ReelsTab.REELS) }
     var filter by rememberSaveable { mutableStateOf(ReelFilter.ALL) }
+    var madeBy by rememberSaveable { mutableStateOf<ReelSource?>(null) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var madeByOpen by remember { mutableStateOf(false) }
+    val seen by c.reelsSeen.seen.collectAsStateWithLifecycle()
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var confirm by remember { mutableStateOf<Set<String>?>(null) }
@@ -105,23 +131,11 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
     LaunchedEffect(note) { if (note != null && !note!!.endsWith("…")) { kotlinx.coroutines.delay(3_000); note = null } }
     var bytes by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(all.size) { bytes = withContext(Dispatchers.IO) { store.bytes() } }
-    val seriesList by c.series.series.collectAsStateWithLifecycle()
-    // Episodes live in their series' folder, not in the grid.
-    val inFolders = seriesList.map { it.id }.toSet()
     var dismissed by remember { mutableStateOf(c.series.dismissed()) }
     val alike = remember(all, dismissed) { SeriesText.alike(all).firstOrNull { g -> g.none { it.id in dismissed } } }
     var naming by remember { mutableStateOf<List<ReelProject>?>(null) }
     val lesson = remember(all) { Posting.lesson(Posting.boosts(all)) }
-    val live = all.filter { it.deletedAt == null && it.seriesId !in inFolders }.filter {
-        when (filter) {
-            ReelFilter.ALL -> true
-            ReelFilter.DRAFTS -> !it.posted
-            ReelFilter.RIDES -> it.rideId != null
-            ReelFilter.PHONE -> it.rideId == null && it.template == null
-            ReelFilter.TEMPLATES -> it.template != null
-            ReelFilter.JOURNAL -> it.inJournal
-        }
-    }
+    val live = remember(all, filter, madeBy, seen) { all.filter { LibraryFilter.shows(it, filter, madeBy, store.video(it.id).isFile, it.id in seen) } }
     val deleted = all.filter { it.deletedAt != null }
     fun open(p: ReelProject, edit: Boolean = false) = if (p.rideId != null) onOpenReel(p.rideId, p.id, edit) else onOpenPhone(p.id, edit || p.template != null)
     fun stopSelecting() { selecting = false; selected = emptySet() }
@@ -137,11 +151,17 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
         scope.launch { ids.forEach { id -> store.markPosted(id) } }
     }
     if (selecting) BackHandler { stopSelecting() }
+    if (!selecting && tab != ReelsTab.REELS) BackHandler { tab = ReelsTab.REELS }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = RtDimens.screenPadding)) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("‹ Studio", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onBack).padding(vertical = 8.dp, horizontal = 4.dp))
+                Text(
+                    if (tab == ReelsTab.REELS) "‹ Studio" else "‹ Library",
+                    style = RtType.button,
+                    color = RtColors.Primary,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { if (tab == ReelsTab.REELS) onBack() else tab = ReelsTab.REELS }.padding(vertical = 8.dp, horizontal = 4.dp),
+                )
                 Spacer(Modifier.weight(1f))
                 if (tab == ReelsTab.REELS) {
                     Text(
@@ -153,11 +173,30 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                 } else if (tab == ReelsTab.SAVED) {
                     Text("Your style", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button, onClick = onStyle).padding(8.dp))
                 }
+                if (!selecting) Box {
+                    Icon(
+                        Icons.Rounded.MoreHoriz, contentDescription = "More",
+                        tint = RtColors.TextPrimary,
+                        modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { moreOpen = true }.padding(10.dp),
+                    )
+                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                        DropdownMenuItem(text = { Text("Saved clips") }, onClick = { moreOpen = false; tab = ReelsTab.SAVED })
+                        DropdownMenuItem(text = { Text(if (deleted.isEmpty()) "Deleted" else "Deleted · ${deleted.size}") }, onClick = { moreOpen = false; tab = ReelsTab.DELETED })
+                        DropdownMenuItem(text = { Text("Your style") }, onClick = { moreOpen = false; onStyle() })
+                    }
+                }
             }
-            Text(if (selecting) "${selected.size} selected" else "Your Reels", style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.padding(vertical = 6.dp))
+            Text(
+                when {
+                    selecting -> "${selected.size} selected"
+                    tab == ReelsTab.REELS -> "Library"
+                    else -> tab.label
+                },
+                style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.padding(vertical = 6.dp),
+            )
             // Made by Studio and not watched yet: one tap to watch them, one after another.
             val waiting = remember(all) { c.postPlan.queue(all).size }
-            if (!selecting && waiting > 0) {
+            if (!selecting && tab == ReelsTab.REELS && waiting > 0) {
                 val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Primary.copy(alpha = 0.16f))
@@ -175,30 +214,27 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                     Text("›", style = RtType.title, color = RtColors.Primary)
                 }
             }
-            // Reels | Saved clips | Deleted
-            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised).padding(3.dp)) {
-                ReelsTab.entries.forEach { t ->
-                    val on = t == tab
-                    Text(
-                        when {
-                            t == ReelsTab.REELS -> "${t.label} · ${all.count { it.deletedAt == null }}"
-                            t == ReelsTab.DELETED && deleted.isNotEmpty() -> "${t.label} · ${deleted.size}"
-                            else -> t.label
-                        },
-                        style = RtType.button,
-                        color = RtColors.TextPrimary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) RtColors.Surface else Color.Transparent)
-                            .clickable(role = Role.Tab) { tab = t; stopSelecting() }.padding(vertical = 8.dp),
-                    )
-                }
-            }
             note?.let { Text(it, style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(bottom = 6.dp)) }
             when (tab) {
                 ReelsTab.SAVED -> SavedClipsGrid()
                 ReelsTab.DELETED -> DeletedList(deleted, onRestore = { id -> scope.launch { store.restore(id) } }, onPurge = { id -> scope.launch { store.purge(id) } })
                 ReelsTab.REELS -> {
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            FilterChip(
+                                selected = madeBy != null,
+                                onClick = { madeByOpen = true },
+                                label = { Text(madeBy?.let { "Made by · ${it.label}" } ?: "Made by ▾") },
+                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = RtColors.Primary.copy(alpha = 0.18f), selectedLabelColor = RtColors.Primary, labelColor = RtColors.TextSecondary),
+                            )
+                            DropdownMenu(expanded = madeByOpen, onDismissRequest = { madeByOpen = false }) {
+                                DropdownMenuItem(text = { Text("Anyone") }, onClick = { madeByOpen = false; madeBy = null })
+                                ReelSource.entries.forEach { src ->
+                                    val n = all.count { it.deletedAt == null && it.source == src }
+                                    if (n > 0 || madeBy == src) DropdownMenuItem(text = { Text("${src.label} · $n") }, onClick = { madeByOpen = false; madeBy = src })
+                                }
+                            }
+                        }
                         ReelFilter.entries.forEach { f ->
                             FilterChip(
                                 selected = filter == f,
@@ -209,30 +245,6 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                         }
                     }
                     if (!selecting) {
-                        // Series: one row each (episodes, what's next), and starting one.
-                        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("SERIES", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
-                            Text("New series", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { onSeries(com.ridetrack.app.ui.nav.Routes.NEW_SERIES) }.padding(6.dp))
-                        }
-                        seriesList.forEach { se ->
-                            val eps = all.filter { it.seriesId == se.id && it.deletedAt == null }.sortedBy { it.episode }
-                            val next = eps.firstOrNull { !it.posted }
-                            Row(
-                                Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)
-                                    .clickable(role = Role.Button) { onSeries(se.id) }.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val cover = (next ?: eps.lastOrNull())?.let { store.cover(it.id).takeIf { f -> f.isFile } }
-                                Thumb(cover, Modifier.size(width = 40.dp, height = 56.dp).clip(RoundedCornerShape(8.dp)).background(RtColors.SurfaceRaised), maxEdge = 200)
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(se.name, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1)
-                                    Text(if (eps.size == 1) "1 episode" else "${eps.size} episodes", style = RtType.caption, color = RtColors.TextSecondary)
-                                    next?.let { Text("Next: Ep ${it.episode}, ${it.title.ifBlank { "Untitled" }} · draft", style = RtType.caption, color = RtColors.Warning, maxLines = 1) }
-                                }
-                                Text("›", style = RtType.title, color = RtColors.TextSecondary)
-                            }
-                        }
                         lesson?.let { Text("What works: $it Studio suggests more of them first.", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.padding(bottom = 8.dp)) }
                         alike?.let { g ->
                             Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -285,7 +297,8 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                     ) {
                         if (live.isEmpty()) {
                             item(span = { GridItemSpan(3) }) {
-                                EmptyState(title = "Nothing here yet", message = "Reels you make in Studio are kept here, with everything they were made with.", icon = Icons.Outlined.Movie)
+                                if (filter == ReelFilter.ALL && madeBy == null) EmptyState(title = "Nothing here yet", message = "Every Reel is kept here: Studio's, the ones you ask for, your plans and your own videos.", icon = Icons.Outlined.Movie)
+                                else EmptyState(title = "None here", message = "No Reels match. Try All, or Made by · Anyone.", icon = Icons.Outlined.Movie)
                             }
                         }
                         items(live, key = { it.id }) { p ->
@@ -299,7 +312,7 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                                         onLongClick = { if (!selecting) menu = p },
                                     ) { if (selecting) selected = if (on) selected - p.id else selected + p.id else open(p) },
                             ) {
-                                ReelTile(p, Modifier.fillMaxWidth(), clickable = false) {}
+                                ReelTile(p, Modifier.fillMaxWidth(), clickable = false, isNew = p.id !in seen && !p.posted && store.video(p.id).isFile) {}
                                 if (selecting) {
                                     Box(
                                         Modifier.align(Alignment.TopEnd).padding(6.dp).width(22.dp).aspectRatio(1f).clip(RoundedCornerShape(11.dp))

@@ -42,7 +42,7 @@ object StudioBatch {
 
 /**
  * Overnight, while the phone charges: every idea from the last few days' rides that isn't made
- * yet is made, so they're waiting in Your Reels in the morning. On in Studio › Settings.
+ * yet is made, so they're waiting in the Library in the morning. On in Studio › Settings.
  */
 class OvernightMakeWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {

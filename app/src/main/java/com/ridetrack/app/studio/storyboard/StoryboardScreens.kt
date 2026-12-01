@@ -211,7 +211,7 @@ fun StoryboardListScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onGear: (
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete “${ch.title}”?") },
-            text = { Text("Its board, versions and chat are deleted. Templates made from it stay in Your Reels.") },
+            text = { Text("Its board, versions and chat are deleted. Templates made from it stay in the Library.") },
             confirmButton = { TextButton(onClick = { c.storyboard.delete(ch.id); deleting = null }) { Text("Delete", color = RtColors.Error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Keep") } },
         )

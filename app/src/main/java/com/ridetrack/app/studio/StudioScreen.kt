@@ -868,7 +868,9 @@ private fun ScriptAddClip(vm: StudioViewModel, s: StudioState, onPick: (Bit) -> 
 
 /** A saved Reel as a cover tile with its length and vibe. */
 @Composable
-internal fun ReelTile(p: ReelProject, modifier: Modifier, clickable: Boolean = true, onClick: () -> Unit) {
+internal fun ReelTile(p: ReelProject, modifier: Modifier, clickable: Boolean = true, isNew: Boolean? = null, onClick: () -> Unit) {
+    // isNew set: the Library's tile (who made it, Posted or a new dot); null: the plain tile.
+    val library = isNew != null
     val store = com.ridetrack.app.ui.appContainer().reels
     Column(modifier.then(if (clickable) Modifier.clickable(role = Role.Button, onClickLabel = "Open Reel", onClick = onClick) else Modifier)) {
         Box(Modifier.fillMaxWidth().aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)).background(RtColors.Surface)) {
@@ -886,17 +888,21 @@ internal fun ReelTile(p: ReelProject, modifier: Modifier, clickable: Boolean = t
             p.views?.let { v ->
                 Text("▶ ${shortCount(v.toLong())}", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.BottomStart).padding(start = 4.dp, bottom = 22.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 4.dp))
             }
-            if (!p.posted) {
+            if (library) {
+                if (p.posted) Text("Posted", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 4.dp))
+                else if (isNew == true) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(RtColors.Primary))
+                SourceTag(p.source, Modifier.align(Alignment.TopStart).padding(4.dp), p.fromRides)
+            } else if (!p.posted) {
                 Text("Draft", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 4.dp))
             }
-            if (p.seriesId != null) {
+            if (library) Unit else if (p.seriesId != null) {
                 Text("Ep ${p.episode}", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(RtColors.Primary.copy(alpha = 0.85f)).padding(horizontal = 4.dp))
             } else if (p.inJournal) {
                 Text("Journal", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 4.dp))
             }
         }
         Text(p.title, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
-        Text(listOfNotNull(p.vibe.label, p.views?.let { "%,d views".format(it) }).joinToString(" · "), style = RtType.caption, color = RtColors.TextTertiary, maxLines = 1)
+        Text(listOfNotNull(if (library && p.seriesId != null) "Ep ${p.episode}" else null, p.vibe.label, p.views?.let { "%,d views".format(it) }).joinToString(" · "), style = RtType.caption, color = RtColors.TextTertiary, maxLines = 1)
     }
 }
 

@@ -146,7 +146,7 @@ class StudioSearchViewModel(private val c: AppContainer) : ViewModel() {
             val ok = runCatching {
                 c.savedClips.save(Uri.fromFile(m.file), start, end, lines[m.id].orEmpty(), from = h.rideName, rideId = m.rideId, atMillis = m.videoStartMillis, camera = m.camera, topKmh = m.topSpeedMps?.let { (it * 3.6).toInt() })
             }.onFailure { c.errors.record("Studio saved clips", "Couldn't save the clip", it) }.isSuccess
-            _state.update { it.copy(toast = if (ok) "Saved · Your Reels › Saved clips" else "Couldn't save it") }
+            _state.update { it.copy(toast = if (ok) "Saved · Library › Saved clips" else "Couldn't save it") }
         }
     }
 }

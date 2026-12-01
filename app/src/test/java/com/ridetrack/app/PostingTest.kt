@@ -72,5 +72,8 @@ class PostingTest {
         assertEquals(com.ridetrack.app.studio.ReelSource.VIDEOS, studio.copy(rideId = null).source)
         assertEquals(com.ridetrack.app.studio.ReelSource.YOURS, studio.copy(idea = null).source)
         assertTrue("asked" !in ReelJson.write(studio))
+        val acrossRides = asked.copy(fromRides = 3)
+        assertEquals(acrossRides, ReelJson.read(ReelJson.write(acrossRides)))
+        assertTrue("fromRides" !in ReelJson.write(asked))
     }
 }

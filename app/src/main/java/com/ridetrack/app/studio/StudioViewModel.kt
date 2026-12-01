@@ -628,7 +628,7 @@ class StudioViewModel(
         val s = _state.value
         val jobs = toMake(engine.madeIdeas()).filter { it.script.title !in waiting }.mapNotNull { engine.job(it, s) }
         c.reelMaker.enqueue(jobs)
-        say(if (jobs.isEmpty()) "All suggestions are made already" else "Making ${jobs.size} in the background. They'll be in Your Reels.")
+        say(if (jobs.isEmpty()) "All suggestions are made already" else "Making ${jobs.size} in the background. They'll be in the Library.")
     }
 
 
@@ -1289,7 +1289,7 @@ class StudioViewModel(
 
     fun setTitle(t: String) = _state.update { it.copy(title = t) }
 
-    /** A new title for this Reel, kept with it in Your Reels. */
+    /** A new title for this Reel, kept with it in the Library. */
     fun rename(t: String) {
         val title = t.trim().ifEmpty { return }
         setTitle(title)
@@ -1755,7 +1755,7 @@ class StudioViewModel(
                     from = card?.let { "${it.title} · ${it.subtitle.substringBefore(" · ")}" }, rideId = rideId.takeIf { !phoneOnly },
                     atMillis = f?.startMillis ?: moment?.videoStartMillis ?: System.currentTimeMillis(), camera = moment?.camera, topKmh = f?.kmhMax,
                 )
-            }.onSuccess { say("Saved · Your Reels › Saved clips") }
+            }.onSuccess { say("Saved · Library › Saved clips") }
                 .onFailure { e -> c.errors.record("Studio saved clips", "Couldn't save the clip", e); say("Couldn't save the clip") }
         }
     }

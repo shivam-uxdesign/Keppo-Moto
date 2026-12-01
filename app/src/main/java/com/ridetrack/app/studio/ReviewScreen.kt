@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,9 +59,10 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Ready videos full screen, one after another, playing by themselves: swipe up for the next, Share
- * (the caption is copied), Edit, or swipe left to skip it today. All that's waiting to be posted,
- * from [start] on; or only [rideId]'s.
+ * The player: ready Reels full screen, one after another, playing by themselves. Post (to Instagram,
+ * the caption copied; back here it asks "Did it go up?"), Edit, or Not this one (to Deleted for 30
+ * days). Swipe up for the next, left to skip it today. All that's waiting to be posted, from [start]
+ * on; or only [rideId]'s. A Reel shown here counts as watched (no longer new).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -77,6 +79,17 @@ fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (R
         (listOfNotNull(first) + line.filter { it.id != first?.id }).filter { c.reels.video(it.id).isFile }
     }
     var done by remember { mutableStateOf(mapOf<String, String>()) }
+    // Posted to Instagram and not confirmed yet: asked "Did it go up?" when back here.
+    var posting by remember { mutableStateOf<String?>(null) }
+    var askPosted by remember { mutableStateOf<String?>(null) }
+    var away by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (posting != null) away = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (away) { askPosted = posting; posting = null; away = false } }
+    // Each ride's name, for the top line ("2 of 4 · Today · Sector 62 → Uttam Nagar").
+    var rideNames by remember { mutableStateOf(mapOf<String, String>()) }
+    LaunchedEffect(Unit) {
+        rideNames = list.mapNotNull { it.rideId }.distinct().mapNotNull { id -> c.rides.get(id)?.let { r -> id to rideLabel(r.name, r.startTimeMillis) } }.toMap()
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (list.isEmpty()) {
             Column(Modifier.fillMaxSize().statusBarsPadding().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -87,6 +100,7 @@ fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (R
             return@Box
         }
         val pager = rememberPagerState { list.size }
+        LaunchedEffect(pager.settledPage) { list.getOrNull(pager.settledPage)?.let { c.reelsSeen.mark(it.id) } }
         VerticalPager(pager, Modifier.fillMaxSize(), key = { list[it].id }) { page ->
             val p = all.firstOrNull { it.id == list[page].id } ?: list[page]
             val skipPx = with(LocalDensity.current) { 110.dp.toPx() }
@@ -123,23 +137,67 @@ fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (R
                     done[p.id]?.let { Text(it, style = RtType.caption, color = RtColors.Primary) }
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button("Share", primary = true, modifier = Modifier.weight(1f)) {
-                            scope.launch { if (sharePost(context, c, p)) done = done + (p.id to "Shared · caption copied") }
+                        val gone = p.deletedAt != null
+                        if (gone) {
+                            Button("Undo", primary = false, modifier = Modifier.weight(1f)) {
+                                scope.launch { c.reels.restore(p.id)?.let { c.reelsChanged(it) }; done = done - p.id }
+                            }
+                        } else {
+                            Button("Not this one", primary = false, modifier = Modifier.weight(1f)) {
+                                scope.launch {
+                                    c.reels.delete(p.id)?.let { c.reelsChanged(it) }
+                                    done = done + (p.id to "In Deleted for 30 days")
+                                    if (page < list.lastIndex) pager.animateScrollToPage(page + 1)
+                                }
+                            }
+                            Button("Edit", primary = false, modifier = Modifier.weight(0.8f)) { onEdit(p) }
+                            Button(if (p.posted) "Post again" else "Post", primary = true, modifier = Modifier.weight(1.1f)) {
+                                if (postToInstagram(context, c, p) != null) {
+                                    posting = p.id
+                                    done = done + (p.id to if (p.postCaption.isNotBlank()) "Caption copied" else "Opened")
+                                }
+                            }
                         }
-                        Button("Edit", primary = false, modifier = Modifier.width(96.dp)) { onEdit(p) }
                     }
                     Text(
                         if (page < list.lastIndex) "Swipe up for the next · swipe left to skip it today" else "That's all that's waiting",
                         style = RtType.caption,
                         color = Color.White.copy(alpha = 0.55f),
                     )
+                    if (!p.posted && p.deletedAt == null) {
+                        Text("No Instagram on this phone? Post opens Save to phone and the other apps.", style = RtType.caption, color = Color.White.copy(alpha = 0.4f))
+                    }
                 }
             }
         }
         Row(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("‹", style = RtType.title, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = "Back", onClick = onBack).padding(horizontal = 12.dp, vertical = 4.dp))
-            Spacer(Modifier.weight(1f))
-            Text("${pager.currentPage + 1} of ${list.size}", style = RtType.caption, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.4f)).padding(horizontal = 10.dp, vertical = 4.dp))
+            val cur = list.getOrNull(pager.currentPage)?.let { l -> all.firstOrNull { it.id == l.id } ?: l }
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text(
+                    listOfNotNull("${pager.currentPage + 1} of ${list.size}", cur?.rideId?.let { rideNames[it] }).joinToString(" · "),
+                    style = RtType.bodyStrong, color = Color.White, maxLines = 1,
+                )
+                cur?.let { Text("${madeByLine(it)} · ${com.ridetrack.app.ui.format.Format.clock(it.durationMs)}", style = RtType.caption, color = Color.White.copy(alpha = 0.8f), maxLines = 1) }
+            }
+        }
+        askPosted?.let { id ->
+            val p = all.firstOrNull { it.id == id }
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(16.dp)
+                    .clip(RoundedCornerShape(24.dp)).background(RtColors.Surface).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Back from Instagram. Did it go up?", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                Text("Marking it posted takes it out of what's waiting, and Studio asks tomorrow how it did.", style = RtType.caption, color = RtColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button("Not yet", primary = false, modifier = Modifier.weight(1f)) { askPosted = null }
+                    Button("Yes, posted", primary = true, modifier = Modifier.weight(1.3f)) {
+                        askPosted = null
+                        if (p != null) scope.launch { markPostedNow(context, c, p); done = done + (p.id to "Posted") }
+                    }
+                }
+            }
         }
     }
 }
@@ -173,14 +231,38 @@ private fun FullPlayer(file: File) {
  */
 internal suspend fun sharePost(context: Context, c: AppContainer, p: ReelProject): Boolean {
     val file = c.reels.video(p.id).takeIf { it.isFile } ?: return false
-    if (p.postCaption.isNotBlank()) {
-        context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Caption", p.postCaption))
-    }
+    copyCaption(context, p)
     ShareImages.share(context, ShareImages.uriFor(context, file), "video/mp4")
+    markPostedNow(context, c, p)
+    return true
+}
+
+private fun copyCaption(context: Context, p: ReelProject) {
+    if (p.postCaption.isBlank()) return
+    context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Caption", p.postCaption))
+}
+
+/** Opens Instagram with [p]'s video, its caption copied (the chooser when there's no Instagram). Null if its video is gone; else whether Instagram opened. */
+internal fun postToInstagram(context: Context, c: AppContainer, p: ReelProject): Boolean? {
+    val file = c.reels.video(p.id).takeIf { it.isFile } ?: return null
+    copyCaption(context, p)
+    return ShareImages.shareTo(context, ShareImages.uriFor(context, file), "video/mp4", "com.instagram.android")
+}
+
+/** [p] went up: no longer waiting, "How did it do?" tomorrow, and a series episode counts as used. */
+internal suspend fun markPostedNow(context: Context, c: AppContainer, p: ReelProject) {
     if (!p.posted) PostedReminderWorker.schedule(context, p.id)
     c.reels.markPosted(p.id)
     p.seriesId?.let { c.series.used(it, p.episode) }
-    return true
+}
+
+/** Who made it, for the player: "Studio made it", "You asked for it"… */
+internal fun madeByLine(p: ReelProject): String = when (p.source) {
+    ReelSource.STUDIO -> "Studio made it"
+    ReelSource.ASKED -> if (p.fromRides > 1) "You asked · from ${p.fromRides} rides" else "You asked for it"
+    ReelSource.PLAN -> "From your plan"
+    ReelSource.VIDEOS -> "From your videos"
+    ReelSource.YOURS -> "Your edit"
 }
 
 /** Home, below the bike card: today's post, to share or swap for the next one. */

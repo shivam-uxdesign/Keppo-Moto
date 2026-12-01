@@ -114,7 +114,7 @@ fun StyleScreen(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { fresh = false },
             title = { Text("Start fresh?") },
-            text = { Text("Studio forgets every habit here. Your Reels and styles stay.") },
+            text = { Text("Studio forgets every habit here. The Library and styles stay.") },
             confirmButton = { TextButton(onClick = { store.setRules(emptyList()); fresh = false }) { Text("Forget all", color = RtColors.Error) } },
             dismissButton = { TextButton(onClick = { fresh = false }) { Text("Keep") } },
         )

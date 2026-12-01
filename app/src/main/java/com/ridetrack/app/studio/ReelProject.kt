@@ -60,6 +60,8 @@ data class ReelProject(
     val template: TemplateInfo? = null,
     /** Made from something the rider asked for in Studio's chat (not one of Studio's own ideas). */
     val asked: Boolean = false,
+    /** Asked across every ride: how many rides its clips come from (0: one ride, as usual). */
+    val fromRides: Int = 0,
 ) {
     val vibe: Vibe get() = options.vibe
 
@@ -148,6 +150,7 @@ object ReelJson {
         put("seriesId", p.seriesId ?: JSONObject.NULL)
         put("postedAt", p.postedAt ?: JSONObject.NULL)
         if (p.asked) put("asked", true)
+        if (p.fromRides > 1) put("fromRides", p.fromRides)
         p.template?.let { t -> put("template", JSONObject().put("chat", t.chatId).put("version", t.version).put("shots", t.shots).put("suggested", org.json.JSONArray(t.suggested.toList())).put("filled", JSONObject(t.filled)).put("clips", t.clips.name).put("captions", t.captions.name)) }
     }.toString()
 
@@ -216,6 +219,7 @@ object ReelJson {
             seriesId = o.optStringOrNull("seriesId"),
             postedAt = o.optLongOrNull("postedAt"),
             asked = o.optBoolean("asked"),
+            fromRides = o.optInt("fromRides"),
             template = o.optJSONObject("template")?.let { t ->
                 TemplateInfo(t.optString("chat"), t.optInt("version", 1), t.optInt("shots"), t.optJSONArray("suggested")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty(),
                     t.optJSONObject("filled")?.let { f -> f.keys().asSequence().associateWith { f.getString(it) } }.orEmpty(),

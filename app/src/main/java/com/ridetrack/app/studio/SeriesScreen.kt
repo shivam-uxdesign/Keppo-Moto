@@ -174,7 +174,7 @@ fun SeriesScreen(id: String, onBack: () -> Unit, onOpenReel: (rideId: String, re
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete “${s.name}”?") },
-            text = { Text("Its episodes stay in Your Reels as ordinary Reels.") },
+            text = { Text("Its episodes stay in the Library as ordinary Reels.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
@@ -276,7 +276,7 @@ private fun Tag(text: String) = Text(
     modifier = Modifier.clip(RoundedCornerShape(50)).background(RtColors.Surface).border(1.dp, RtColors.Hairline, RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp),
 )
 
-/** A folder tile in Your Reels: the newest episode's cover, the name and how many. */
+/** A folder tile in the Library: the newest episode's cover, the name and how many. */
 @Composable
 internal fun SeriesFolder(s: Series, episodes: List<ReelProject>, modifier: Modifier, onClick: () -> Unit) {
     Column(modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClickLabel = "Open series", onClick = onClick)) {

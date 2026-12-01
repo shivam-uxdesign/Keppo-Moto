@@ -60,7 +60,7 @@ class StudioPrefs(context: Context) {
         get() = prefs.getBoolean(AUTO_SUGGEST, true)
         set(v) = prefs.edit().putBoolean(AUTO_SUGGEST, v).apply()
 
-    /** The first suggestion is also made, so it's waiting in Your Reels. */
+    /** The first suggestion is also made, so it's waiting in the Library. */
     var autoMakeTop: Boolean
         get() = prefs.getBoolean(AUTO_MAKE, true)
         set(v) = prefs.edit().putBoolean(AUTO_MAKE, v).apply()

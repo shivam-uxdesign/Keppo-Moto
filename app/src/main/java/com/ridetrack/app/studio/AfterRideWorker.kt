@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * After a ride: reads what was said, asks Gemini what to make, says so in a notification and
- * makes the top suggestion, so it's waiting in Your Reels. Runs as soon as the ride ends when the
+ * makes the top suggestion, so it's waiting in the Library. Runs as soon as the ride ends when the
  * battery is above half; below that it waits for Wi-Fi (or any network, if the rider allows).
  */
 class AfterRideWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {

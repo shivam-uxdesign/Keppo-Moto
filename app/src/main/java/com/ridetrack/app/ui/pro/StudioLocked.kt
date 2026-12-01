@@ -86,7 +86,7 @@ fun StudioLocked(nextAt: Long?, onUnlock: () -> Unit, modifier: Modifier = Modif
             note?.let { Text(it, style = RtType.caption, color = RtColors.TextTertiary, textAlign = TextAlign.Center) }
             // The Reels already made stay free to watch and share.
             onOpenReels?.let { open ->
-                Text("Your Reels ›", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button, onClick = open).padding(8.dp))
+                Text("Library ›", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button, onClick = open).padding(8.dp))
             }
         }
     }

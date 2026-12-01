@@ -47,6 +47,22 @@ object ShareImages {
         runCatching { context.startActivity(Intent.createChooser(send, "Share ride")) }
     }
 
+    /**
+     * Opens [pkg] (e.g. Instagram) with the file, straight to its share screen. False when that app
+     * isn't on the phone: then the usual chooser opens instead (Save to phone and the other apps).
+     */
+    fun shareTo(context: Context, uri: Uri, mime: String, pkg: String): Boolean {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(mime)
+            .setPackage(pkg)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri("", uri)
+        val ok = runCatching { context.startActivity(send) }.isSuccess
+        if (!ok) share(context, uri, mime)
+        return ok
+    }
+
     /** Shares several files at once (e.g. Reels to WhatsApp or Instagram). */
     fun shareMany(context: Context, uris: List<Uri>, mime: String) {
         if (uris.size == 1) return share(context, uris[0], mime)

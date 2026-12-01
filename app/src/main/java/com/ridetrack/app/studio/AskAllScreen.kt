@@ -221,7 +221,7 @@ class AskAllViewModel(private val c: AppContainer) : ViewModel() {
         c.reelMaker.enqueue(listOf(job))
         val t = _state.value?.title.orEmpty()
         _state.value = null
-        say("Making “$t” in the background. It’ll be in Your Reels.")
+        say("Making “$t” in the background. It’ll be in the Library.")
     }
 
     private fun prepare(then: suspend (StudioEngine, MakeJob, String) -> Unit) {
@@ -234,7 +234,8 @@ class AskAllViewModel(private val c: AppContainer) : ViewModel() {
             val engine = Compilations.hosted(c, host, hits.map { it.momentId })
             val pc = engine?.pieces(listOf(AskSearch.script(s.title, hits)))?.firstOrNull()
             val st = StudioState(title = s.title, options = c.studio.options, musicUri = c.studio.music?.first?.let(android.net.Uri::parse), musicName = c.studio.music?.second)
-            val job = pc?.let { engine.job(it, st) }
+            val rides = hits.map { it.rideId }.distinct().size
+            val job = pc?.let { engine.job(it, st) }?.let { j -> j.copy(project = j.project.copy(asked = true, fromRides = rides)) }
             if (engine == null || job == null) return@launch update { it.copy(working = null, problem = "Those clips couldn't be put together. Some may have been deleted.") }
             then(engine, job, host)
         }

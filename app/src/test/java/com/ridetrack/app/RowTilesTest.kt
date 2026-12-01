@@ -1,6 +1,8 @@
 package com.ridetrack.app
 
 import com.ridetrack.app.studio.FailedPiece
+import com.ridetrack.app.studio.LibraryFilter
+import com.ridetrack.app.studio.ReelFilter
 import com.ridetrack.app.studio.MakerState
 import com.ridetrack.app.studio.PieceInfo
 import com.ridetrack.app.studio.ReelProject
@@ -40,5 +42,33 @@ class RowTilesTest {
     fun `a failed piece being made again shows once, as being made`() {
         val maker = MakerState(pieces = mapOf("n" to PieceInfo("Flyover", "r", false)), failedPieces = listOf(FailedPiece("f1", "Flyover", "r", "Flyover", false, "x")))
         assertEquals(listOf(TileState.QUEUED), RowTiles.build("r", emptyList(), maker, emptySet()).map { it.state })
+    }
+
+    @Test
+    fun `a Reel asked across rides says how many rides it's from`() {
+        val r = reel("9", "r", 9, asked = true).copy(fromRides = 4)
+        val row = RowTiles.build("r", listOf(r), MakerState(), seen = emptySet())
+        assertEquals(4, row.single().fromRides)
+        assertEquals(ReelSource.ASKED, row.single().source)
+    }
+
+    @Test
+    fun `the Library filters by state and by who made it`() {
+        val fresh = reel("1", "r", 1)
+        val watched = reel("2", "r", 2)
+        val posted = reel("3", "r", 3, posted = true)
+        val draft = reel("4", "r", 4, asked = true)
+        val gone = reel("5", "r", 5).copy(deletedAt = 1)
+        val video = setOf("1", "2", "3", "5")
+        val seen = setOf("2", "3")
+        fun shown(f: ReelFilter, by: ReelSource? = null) =
+            listOf(fresh, watched, posted, draft, gone).filter { LibraryFilter.shows(it, f, by, it.id in video, it.id in seen) }.map { it.id }
+        assertEquals(listOf("1", "2", "3", "4"), shown(ReelFilter.ALL))
+        assertEquals(listOf("1"), shown(ReelFilter.NEW))
+        assertEquals(listOf("1", "2"), shown(ReelFilter.READY))
+        assertEquals(listOf("3"), shown(ReelFilter.POSTED))
+        assertEquals(listOf("4"), shown(ReelFilter.DRAFTS))
+        assertEquals(listOf("4"), shown(ReelFilter.ALL, ReelSource.ASKED))
+        assertEquals(listOf("1", "2", "3"), shown(ReelFilter.ALL, ReelSource.STUDIO))
     }
 }

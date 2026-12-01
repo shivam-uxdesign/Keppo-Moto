@@ -97,6 +97,8 @@ data class RowTile(
     /** Failed: the idea to make again, and why it failed. */
     val idea: String? = null,
     val why: String? = null,
+    /** Asked across every ride: how many rides it's from. */
+    val fromRides: Int = 0,
 )
 
 /**
@@ -120,7 +122,7 @@ object RowTiles {
                     p.id !in seen -> TileState.NEW
                     else -> TileState.READY
                 },
-                thumb = cover(p.id), durationMs = p.durationMs,
+                thumb = cover(p.id), durationMs = p.durationMs, fromRides = p.fromRides,
             )
         }
         return making + failed + made
@@ -170,14 +172,16 @@ internal fun ReelsPlanSwitch(plan: Boolean, onPick: (Boolean) -> Unit) {
 }
 
 /** The ride's name for Studio: "Today · Uttam Nagar → Bhagwati Garden". */
-internal fun rideLabel(r: StudioRide, now: LocalDate = LocalDate.now()): String {
-    val day = Instant.ofEpochMilli(r.startMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+internal fun rideLabel(r: StudioRide, now: LocalDate = LocalDate.now()): String = rideLabel(r.name, r.startMillis, now)
+
+internal fun rideLabel(name: String, startMillis: Long, now: LocalDate = LocalDate.now()): String {
+    val day = Instant.ofEpochMilli(startMillis).atZone(ZoneId.systemDefault()).toLocalDate()
     val d = when (day) {
         now -> "Today"
         now.minusDays(1) -> "Yesterday"
         else -> DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()).format(day)
     }
-    return "$d · ${RidePlaceNames.listTitle(r.name, r.startMillis)}"
+    return "$d · ${RidePlaceNames.listTitle(name, startMillis)}"
 }
 
 /**
@@ -318,7 +322,7 @@ private fun ReelTile(t: RowTile, rideThumb: File?, onOpen: () -> Unit, onRetry: 
     ) {
         Thumb(t.thumb ?: rideThumb, Modifier.fillMaxSize().alpha(if (ready) 1f else 0.3f))
         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, Color.Black.copy(alpha = 0.8f)))))
-        SourceTag(t.source, Modifier.align(Alignment.TopStart).padding(8.dp))
+        SourceTag(t.source, Modifier.align(Alignment.TopStart).padding(8.dp), t.fromRides)
         if (t.state == TileState.NEW) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(9.dp).clip(CircleShape).background(RtColors.Primary).semantics { contentDescription = "New" })
         when (t.state) {
             TileState.MAKING, TileState.QUEUED -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -352,16 +356,16 @@ private fun ReelTile(t: RowTile, rideThumb: File?, onOpen: () -> Unit, onRetry: 
     }
 }
 
-/** Who made a Reel, as a small tag. */
+/** Who made a Reel, as a small tag; [fromRides] > 1 adds "From N rides" (asked across every ride). */
 @Composable
-internal fun SourceTag(s: ReelSource, modifier: Modifier = Modifier) {
+internal fun SourceTag(s: ReelSource, modifier: Modifier = Modifier, fromRides: Int = 0) {
     val (bg, fg) = when (s) {
         ReelSource.STUDIO -> RtColors.Primary to RtColors.OnPrimary
         ReelSource.ASKED -> Color(0xFFF4F4F5) to Color(0xFF0A0A0B)
         ReelSource.PLAN -> RtColors.PrimaryContainer to RtColors.Primary
         ReelSource.VIDEOS, ReelSource.YOURS -> Color.Black.copy(alpha = 0.65f) to Color.White
     }
-    Text(s.label, style = RtType.caption, color = fg, maxLines = 1, modifier = modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 6.dp, vertical = 1.dp))
+    Text(if (fromRides > 1) "From $fromRides rides" else s.label, style = RtType.caption, color = fg, maxLines = 1, modifier = modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 6.dp, vertical = 1.dp))
 }
 
 /** The bar at the bottom: ask for a Reel from this ride (opens the chat). */
