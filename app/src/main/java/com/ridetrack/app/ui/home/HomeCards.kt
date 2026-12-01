@@ -38,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import com.ridetrack.app.ui.components.Label
 import com.ridetrack.app.ui.components.PrimaryButton
@@ -112,14 +114,38 @@ fun ReadinessCard(checks: List<ReadyCheck>, onFix: (ReadyFix) -> Unit, modifier:
                 }
             }
         }
+        // The rest folds into one line: the problem stays the only thing that needs reading.
         val rest = checks - problems.toSet()
         if (rest.isNotEmpty()) {
+            var all by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
             Spacer(Modifier.height(10.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                rest.forEach { CheckChip(it) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = RtColors.Ok, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(restSummary(rest), style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (all) "Hide" else "See all",
+                    style = RtType.button,
+                    color = RtColors.Primary,
+                    modifier = Modifier.minimumInteractiveComponentSize().clickable(role = Role.Button) { all = !all }.padding(horizontal = 4.dp),
+                )
+            }
+            if (all) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    rest.forEach { CheckChip(it) }
+                }
             }
         }
     }
+}
+
+/** "Everything else is ready · 7 checks", or how many still wait for the ride. */
+internal fun restSummary(rest: List<ReadyCheck>): String {
+    val waiting = rest.count { it.state != CheckState.OK }
+    val n = rest.size
+    return if (waiting == 0) "Everything else is ready · $n ${if (n == 1) "check" else "checks"}"
+    else "${n - waiting} ready · $waiting sorted on the ride"
 }
 
 @Composable
