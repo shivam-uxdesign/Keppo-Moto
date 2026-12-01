@@ -194,9 +194,16 @@ class AppContainer(context: Context) {
     val obd = com.ridetrack.app.obd.ObdManager(appContext, settings, session, moments, errors, appScope)
     /** Keep moving, step 0: Google's traffic to a destination logged during rides (test builds). */
     val trafficLog = com.ridetrack.app.keepmoving.TrafficLogger(appContext, session, moments, appScope)
+    /** Keep moving's directions and rerouting (test builds). */
+    val keepMoving = com.ridetrack.app.keepmoving.KeepMovingGuide(appContext as android.app.Application, session, trafficLog, appScope) { trafficMemory.snapshot() }
+    val keepMovingPrefs = com.ridetrack.app.keepmoving.KeepMovingPrefs(appContext)
+    val savedPlaces = com.ridetrack.app.keepmoving.SavedPlaces(appContext)
+    /** Step 4: how you usually move on each road at each hour, learned from your rides (on the phone only). */
+    val trafficMemory = com.ridetrack.app.keepmoving.TrafficMemory(appContext, rides, moments, appScope)
+    val planner = com.ridetrack.app.keepmoving.Planner(appContext, trafficLog, trafficMemory::snapshot)
 
     /** The rider's routines: when a ride starts, ends or arrives somewhere, do these. */
-    val routines = com.ridetrack.app.routines.RoutineRunner(appContext, settings, session, errors)
+    val routines = com.ridetrack.app.routines.RoutineRunner(appContext, settings, session, errors, keepMovingDirections = { keepMoving.directionsThisRide }, note = { hud.showNote(it) })
 
     /** Unfinished rides: carry on, or save; and why the app last stopped. */
     val continuation = RideContinuation(appContext, rides, bikes, moments, session)

@@ -80,6 +80,8 @@ android {
         buildConfigField("String", "APPCHECK_DEBUG_TOKEN", "\"\"")
         buildConfigField("Boolean", "APPCHECK_DEBUG", "false")
         buildConfigField("String", "GOOGLE_ROUTES_KEY", "\"\"")
+        // Google's map (Keep moving) reads its key from the manifest: test builds only, like the Routes key.
+        manifestPlaceholders["googleMapsKey"] = ""
         // Test builds (debug, releaseTest) show testing tools such as "Act as a free rider".
         buildConfigField("Boolean", "TEST_BUILD", "false")
         // Optional: `-PabiFilter=arm64-v8a` builds a smaller APK for modern phones only.
@@ -119,6 +121,7 @@ android {
         debug {
             buildConfigField("String", "APPCHECK_DEBUG_TOKEN", "\"$appCheckDebugToken\"")
             buildConfigField("String", "GOOGLE_ROUTES_KEY", "\"$googleRoutesKey\"")
+            manifestPlaceholders["googleMapsKey"] = googleRoutesKey
             buildConfigField("Boolean", "APPCHECK_DEBUG", "true")
             buildConfigField("Boolean", "TEST_BUILD", "true")
         }
@@ -138,12 +141,18 @@ android {
             matchingFallbacks += listOf("release")
             buildConfigField("String", "APPCHECK_DEBUG_TOKEN", "\"$appCheckDebugToken\"")
             buildConfigField("String", "GOOGLE_ROUTES_KEY", "\"$googleRoutesKey\"")
+            manifestPlaceholders["googleMapsKey"] = googleRoutesKey
             buildConfigField("Boolean", "APPCHECK_DEBUG", "true")
             buildConfigField("Boolean", "TEST_BUILD", "true")
+            // `-PunlockData=true`: lets `adb shell run-as` read the app's rides and clips over USB
+            // (for the case study's numbers). Same key, so it installs over a test build keeping data.
+            if (providers.gradleProperty("unlockData").orNull == "true") isDebuggable = true
         }
     }
 
     compileOptions {
+        // The Navigation SDK needs Java 8+ library desugaring.
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -195,6 +204,9 @@ dependencies {
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.maplibre.android)
+    implementation(libs.google.maps.compose)
+    implementation(libs.google.navigation)
+    coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
     implementation(libs.androidx.camera.core)
     // Gemini transcripts through Firebase AI Logic, guarded by App Check.
     implementation(platform(libs.firebase.bom))
@@ -239,4 +251,9 @@ dependencies {
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// The Navigation SDK bundles the Google Maps SDK: exclude the separate copy (maps-compose would pull it in).
+configurations.configureEach {
+    exclude(group = "com.google.android.gms", module = "play-services-maps")
 }

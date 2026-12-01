@@ -13,13 +13,13 @@ the short version: how we work, what's open, and what's next.
 - Log every question, bug, idea and build as a new row in `studio-feature-plan.md`.
 - "Plan only", "don't build", "don't make changes" mean exactly that.
 - Before every commit: `./gradlew :core:telemetry:test :app:testDebugUnitTest :app:lintDebug`
-  (0 errors; 141 warnings is the baseline). It takes about 10 minutes: run it in the background.
+  (0 errors; 276 warnings is the baseline since 25 Nov: AGP 8.13.2's newer lint adds checks such as UseKtx, 271, plus 5 from Keep moving; it was 141 on AGP 8.7.3). It takes about 10 minutes: run it in the background.
 - Maven Central sometimes answers 429 (Too Many Requests): stop the Gradle daemon (`./gradlew --stop`)
   and retry with `--max-workers=2`. Robolectric's Android jars download on the first test run.
 
 ## Builds
 
-- `git fetch --unshallow` first: the version code counts commits (last sent: 442, a2c5e9c).
+- `git fetch --unshallow` first: the version code counts commits (last sent: 484, unlocked case-study build from 8c55ae6).
 - `./gradlew :app:assembleReleaseTest -PabiFilter=arm64-v8a`
 - Verify before sending: versionCode above the last; signing cert SHA-256 starts `140f5eab`
   (test builds use the committed `app/signing/debug.keystore`; its SHA-1 is
