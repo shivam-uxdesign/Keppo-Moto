@@ -88,7 +88,7 @@ fun HudCard(data: HudData, settings: HudSettings, modifier: Modifier = Modifier)
     ) {
         StatusRow(data, c)
         if (data.voiceOn) VoiceMeter(data, c)
-        data.twoMics?.let { TwoMicMeter(it, c) }
+        data.twoMics?.let { TwoMicMeter(it, c, data.triggers) }
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 Format.speedValue(data.speedMps),
@@ -236,7 +236,7 @@ private fun VoiceMeter(data: HudData, c: HudColors) {
  * an amber line says how to fix it.
  */
 @Composable
-private fun TwoMicMeter(m: com.ridetrack.app.moments.TwoMicLevels, c: HudColors) {
+private fun TwoMicMeter(m: com.ridetrack.app.moments.TwoMicLevels, c: HudColors, triggers: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet()) {
     val mono = m.kind == com.ridetrack.app.moments.TwoMicKind.MONO
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -244,17 +244,21 @@ private fun TwoMicMeter(m: com.ridetrack.app.moments.TwoMicLevels, c: HudColors)
             contentDescription = "Voice mic ${m.voiceDb.toInt()} dB, engine mic ${m.engineDb.toInt()} dB" + if (mono) ". One mic on both sides (receiver on Mono or Safety Track): set it to Stereo" else ""
         },
     ) {
-        LevelRow("VOICE", m.voiceDb, DarkPalette.primary, c)
-        LevelRow("ENGINE", m.engineDb, if (mono) c.muted.copy(alpha = 0.45f) else ENGINE_ORANGE, c)
+        // The mic that set off the recording lights up in its colour.
+        LevelRow("VOICE", m.voiceDb, DarkPalette.primary, c, lit = com.ridetrack.telemetry.model.RideEventType.VOICE in triggers)
+        LevelRow("ENGINE", m.engineDb, if (mono) c.muted.copy(alpha = 0.45f) else ENGINE_ORANGE, c, lit = com.ridetrack.telemetry.model.RideEventType.ENGINE_REV in triggers)
         if (mono) Text("One mic on both sides · set receiver to Stereo", style = hudLabel, color = DarkPalette.warning, maxLines = 2)
     }
 }
 
 @Composable
-private fun LevelRow(label: String, db: Float, color: Color, c: HudColors) {
+private fun LevelRow(label: String, db: Float, color: Color, c: HudColors, lit: Boolean = false) {
     val fill = ((db - DBFS_MIN) / -DBFS_MIN).coerceIn(0f, 1f)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = hudLabel, color = c.muted, modifier = Modifier.width(48.dp), maxLines = 1, softWrap = false)
+        Text(
+            label, style = hudLabel, color = if (lit) Color.Black else c.muted, maxLines = 1, softWrap = false,
+            modifier = Modifier.width(48.dp).then(if (lit) Modifier.background(color, RoundedCornerShape(3.dp)).padding(horizontal = 3.dp) else Modifier),
+        )
         Box(Modifier.weight(1f).height(4.dp).background(c.muted.copy(alpha = 0.2f), RoundedCornerShape(2.dp))) {
             Box(Modifier.fillMaxWidth(fill).height(4.dp).background(color, RoundedCornerShape(2.dp)))
         }

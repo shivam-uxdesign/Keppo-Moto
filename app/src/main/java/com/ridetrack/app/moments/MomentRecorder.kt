@@ -632,6 +632,22 @@ class MomentRecorder(
         }
     }
 
+    /**
+     * Each mic's sound check for a clip ([fromMillis]..[toMillis], wall clock): peak and average dBFS,
+     * samples at 0 dBFS and clipping events per second, beside the clip as `<clip>.levels.json` and
+     * one line in the log, to find where a mic clips.
+     */
+    private fun writeLevels(clip: File, fromMillis: Long, toMillis: Long) {
+        val enc = audio ?: return
+        runCatching {
+            val voice = enc.voiceLevels.report(fromMillis, toMillis)
+            val engine = enc.engineLevels.report(fromMillis, toMillis).takeIf { enc.recordingTwo }
+            if (voice == null && engine == null) return
+            SoundCheck.write(clip, SoundCheck(fromMillis, voice, engine))
+            log.log("sound check: voice " + (voice?.summary() ?: "none") + " | engine " + (engine?.summary() ?: "none"))
+        }.onFailure { log.error("sound check couldn't be written", it) }
+    }
+
     /** Charging coming and going, to match against mic drops in the log. */
     private fun watchPower() {
         val r = object : BroadcastReceiver() {
@@ -811,6 +827,7 @@ class MomentRecorder(
         } ?: return
         val clipStartMillis = video.first().wallMicros / 1000
         writeEngine(file, video.first().wallMicros, w.endMillis * 1000)
+        writeLevels(file, video.first().wallMicros / 1000, w.endMillis)
         val thumb = File(dir, file.nameWithoutExtension + ".jpg")
         val hasThumb = ClipWriter.videoThumbnail(file, (w.anchorMillis - clipStartMillis).coerceAtLeast(0), thumb)
         repo.add(
@@ -1085,6 +1102,7 @@ class MomentRecorder(
             ),
         )
         log.log("video saved ($reason): ${file.name} ${length / 1000}s ${file.length() / 1024}KB · mic: ${micNow()} · " + engineNote(l.rec.engineFile.isFile) + " · " + l.rec.soundSummary())
+        writeLevels(file, start, start + length)
         hub.onSaved()
         // Your own videos stay separate; event and voice videos continue the last clip.
         if (req.source != MomentSource.MANUAL) continueLast(req.rideId, start, start + length) else lastClip = null

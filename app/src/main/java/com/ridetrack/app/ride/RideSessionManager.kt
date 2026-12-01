@@ -420,7 +420,7 @@ class RideSessionManager(
                     rec.lastClipEndMillis = maxOf(rec.lastClipEndMillis, w.endMillis)
                 }
             }
-            momentsHub.setEventPending(p.hasPending, p.pendingStartMillis)
+            momentsHub.setEventPending(p.hasPending, p.pendingStartMillis, p.pendingTypes)
         }
         rec.stoppedAt = if (frame.isStopped) rec.stoppedAt ?: frame.timeMillis else null
         // A phone in a pocket, or on a break: losing GPS is expected, and nothing worth filming.

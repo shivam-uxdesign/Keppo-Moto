@@ -322,15 +322,21 @@ private fun MicBars(d: HudData?) {
             if (hears) Teal else RtColors.TextSecondary,
             Modifier.weight(1f),
         )
-        MicBar("VOICE", two?.let { dbfs(it.voiceDb) } ?: 0f, Teal, null, RtColors.TextSecondary, Modifier.weight(1f))
-        MicBar(if (mono) "ENGINE · MONO" else "ENGINE", two?.let { dbfs(it.engineDb) } ?: 0f, if (mono) RtColors.TextTertiary else Engine, null, if (mono) Amber else RtColors.TextSecondary, Modifier.weight(1f))
+        // The mic that set off the recording: its label lights up in its colour.
+        val byVoice = d?.triggers?.contains(com.ridetrack.telemetry.model.RideEventType.VOICE) == true
+        val byEngine = d?.triggers?.contains(com.ridetrack.telemetry.model.RideEventType.ENGINE_REV) == true
+        MicBar("VOICE", two?.let { dbfs(it.voiceDb) } ?: 0f, Teal, null, if (byVoice) Teal else RtColors.TextSecondary, Modifier.weight(1f), lit = byVoice)
+        MicBar(if (mono) "ENGINE · MONO" else "ENGINE", two?.let { dbfs(it.engineDb) } ?: 0f, if (mono) RtColors.TextTertiary else Engine, null, if (byEngine) Engine else if (mono) Amber else RtColors.TextSecondary, Modifier.weight(1f), lit = byEngine)
     }
 }
 
 @Composable
-private fun MicBar(name: String, fill: Float, colour: Color, tick: Float?, labelColour: Color, modifier: Modifier) {
-    Column(modifier.semantics(mergeDescendants = true) { contentDescription = "$name ${(fill * 100).roundToInt()} percent" }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(name, style = label, color = labelColour, maxLines = 1)
+private fun MicBar(name: String, fill: Float, colour: Color, tick: Float?, labelColour: Color, modifier: Modifier, lit: Boolean = false) {
+    Column(modifier.semantics(mergeDescendants = true) { contentDescription = "$name ${(fill * 100).roundToInt()} percent" + if (lit) ", started this recording" else "" }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            name, style = label, color = if (lit) Color.Black else labelColour, maxLines = 1,
+            modifier = if (lit) Modifier.background(labelColour, RoundedCornerShape(3.dp)).padding(horizontal = 3.dp) else Modifier,
+        )
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(8.dp)) {
             Box(Modifier.fillMaxWidth().height(4.dp).offset(y = 2.dp).background(RtColors.TextSecondary.copy(alpha = 0.2f), RoundedCornerShape(2.dp)))
             Box(Modifier.width(maxWidth * fill).height(4.dp).offset(y = 2.dp).background(colour, RoundedCornerShape(2.dp)))

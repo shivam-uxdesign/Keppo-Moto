@@ -92,6 +92,8 @@ data class MomentState(
     val micFallback: String? = null,
     /** The kind of mic recording now; null while no mic is open. */
     val micType: MicType? = null,
+    /** What set off the recording now (voice, a rev, braking…); empty while nothing records. */
+    val triggers: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet(),
 )
 
 /**
@@ -134,6 +136,7 @@ class MomentsHub {
     /** Live-video controls go straight to the recorder; without one (no ride) they're dropped. */
     @Synchronized
     fun submitLive(r: MomentRequest): Boolean {
+        if (r is MomentRequest.LiveEvents) { liveTypes = liveTypes + r.types; publish() }
         val s = sink ?: return false
         s(r)
         return true
@@ -149,6 +152,7 @@ class MomentsHub {
 
     fun setLive(state: LiveState?) {
         _live.value = state
+        if (state == null && liveTypes.isNotEmpty()) { liveTypes = emptySet(); publish() }
     }
 
     fun onLiveSaved(saved: LiveSaved) {
@@ -175,11 +179,16 @@ class MomentsHub {
     @Synchronized
     fun drainQueued(): List<MomentRequest> = queue.toList().also { queue.clear() }
 
-    fun setEventPending(pending: Boolean, clipStartMillis: Long? = null) {
+    fun setEventPending(pending: Boolean, clipStartMillis: Long? = null, types: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet()) {
         eventPending.value = pending
         if (pending && clipStartMillis != null) clipStart = clipStartMillis
+        pendingTypes = if (pending) types else emptySet()
         publish()
     }
+
+    /** What set off the event clip being filmed, and what happened during a video being filmed by hand. */
+    private var pendingTypes: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet()
+    private var liveTypes: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet()
 
     fun setPhotoCountdown(atMillis: Long?) {
         _state.value = _state.value.copy(photoAtMillis = atMillis)
@@ -418,13 +427,16 @@ class MomentsHub {
         _speaking.value = false
         _live.value = null
         _viewfinder.value = null
+        pendingTypes = emptySet()
+        liveTypes = emptySet()
     }
 
     private fun publish() {
         val s = _state.value
         val saving = s.status == MomentStatus.ARMED && (eventPending.value || writing)
         if (!saving) clipStart = null
-        _state.value = s.copy(saving = saving, clipStartMillis = clipStart)
+        val triggers = (if (saving) pendingTypes else emptySet()) + (if (_live.value != null) liveTypes else emptySet())
+        _state.value = s.copy(saving = saving, clipStartMillis = clipStart, triggers = triggers)
     }
 
     /** Kept until the clip is written, so the HUD keeps counting through the save. */

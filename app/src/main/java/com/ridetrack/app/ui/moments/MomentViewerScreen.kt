@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -416,6 +417,9 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                             KeywordChips(current.keywords, own, onRemove = { vm.removeKeyword(current, it) }, onAdd = { vm.addKeyword(current, it) }, kinds = setOf(com.ridetrack.app.moments.MomentKeyword.Kind.SCENE, com.ridetrack.app.moments.MomentKeyword.Kind.OWN), addLabel = "Tag")
                         }
                     }
+                    // Each mic's levels and clipping, to troubleshoot a clip that sounds broken (folded).
+                    val check = androidx.compose.runtime.remember(current.id) { com.ridetrack.app.moments.SoundCheck.read(current.file) }
+                    check?.let { SoundCheckCard(it) }
                 }
                 Spacer(Modifier.height(4.dp))
             }
@@ -616,4 +620,55 @@ private suspend fun saveToGallery(context: Context, m: Moment): Boolean = withCo
         resolver.openOutputStream(uri)?.use { out -> m.file.inputStream().use { it.copyTo(out) } }
         resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
     }.onFailure { resolver.delete(uri, null, null) }.isSuccess
+}
+
+
+/** A clip's sound check, folded: each mic's peak and average dBFS, samples at 0 dBFS, and clipping events across the clip. */
+@Composable
+private fun SoundCheckCard(c: com.ridetrack.app.moments.SoundCheck) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val worst = listOfNotNull(c.voice, c.engine).sumOf { it.clippingEvents }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (open) "Fold" else "Show the sound check") { open = !open }.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("SOUND CHECK", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+            Text(if (worst == 0) "No clipping" else "$worst clipping events", style = RtType.caption, color = if (worst == 0) RtColors.Ok else RtColors.Warning)
+            Text(if (open) "  ▾" else "  ▸", style = RtType.caption, color = RtColors.TextTertiary)
+        }
+        if (open) {
+            listOfNotNull(c.voice?.let { "Voice mic" to it }, c.engine?.let { "Engine mic" to it }).forEach { (name, r) ->
+                Text(name, style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        String.format(java.util.Locale.US, "%.1f", r.peakDbfs) to "Peak dBFS",
+                        String.format(java.util.Locale.US, "%.1f", r.averageDbfs) to "Average dBFS",
+                        String.format(java.util.Locale.US, "%,d", r.atFullScale) to "At 0 dBFS",
+                        r.clippingEvents.toString() to "Clipping events",
+                    ).forEach { (v, k) ->
+                        Column(Modifier.weight(1f)) {
+                            Text(v, style = RtType.bodyStrong, color = if (k != "Average dBFS" && (v.startsWith("-0.0") || v == "0.0" || (k.startsWith("At") && v != "0") || (k.startsWith("Clip") && v != "0"))) RtColors.Warning else RtColors.TextPrimary)
+                            Text(k, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 2)
+                        }
+                    }
+                }
+                // Clipping events over time: one bar per second of the clip.
+                if (r.eventsPerSecond.isNotEmpty()) {
+                    val most = r.eventsPerSecond.maxOrNull()?.coerceAtLeast(1) ?: 1
+                    Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                        r.eventsPerSecond.forEach { e ->
+                            Box(Modifier.weight(1f).fillMaxHeight(if (e == 0) 0.06f else (0.2f + 0.8f * e / most)).background(if (e == 0) RtColors.SurfaceRaised else RtColors.Warning, RoundedCornerShape(1.dp)))
+                        }
+                    }
+                    Row {
+                        Text("0:00", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+                        Text(com.ridetrack.app.ui.format.Format.clock(r.eventsPerSecond.size * 1000L), style = RtType.caption, color = RtColors.TextTertiary)
+                    }
+                }
+            }
+            Text("0 dBFS is as loud as the mic can record: samples there are cut off (clipped). Clipping events are 3 or more samples in a row at the top.", style = RtType.caption, color = RtColors.TextTertiary)
+        }
+    }
 }

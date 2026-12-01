@@ -171,6 +171,11 @@ class AudioEncoder(
                     val read = if (stereo) readStereo(inBuf) else record.read(inBuf, minOf(inBuf.capacity(), 4096))
                     val nowMicros = System.nanoTime() / 1000
                     shortfall.onRead(nowMicros, read.coerceAtLeast(0) / 2)?.let { onSoundLost?.invoke(it) }
+                    if (read > 0) {
+                        val samples = read / 2
+                        val b = inBuf.duplicate().order(java.nio.ByteOrder.nativeOrder())
+                        voiceLevels.feed(nowMicros / 1000 + wallOffsetMillis - samples * 1000L / SAMPLE_RATE, SAMPLE_RATE, samples) { i -> b.getShort(i * 2) }
+                    }
                     if (read > 0) onLevel?.let { report ->
                         val samples = read / 2
                         val at = (nowMicros + offsetMicros) / 1000
@@ -225,6 +230,11 @@ class AudioEncoder(
     }
 
     private val clipWatch = com.ridetrack.telemetry.moments.ClipWatch()
+
+    /** Each mic's peak, average, full-scale samples and clipping events, second by second (for each clip's sound check). */
+    val voiceLevels = com.ridetrack.telemetry.moments.MicLevels()
+    val engineLevels = com.ridetrack.telemetry.moments.MicLevels()
+    private val wallOffsetMillis = System.currentTimeMillis() - System.nanoTime() / 1_000_000
     private val shortfall = com.ridetrack.telemetry.moments.SoundShortfall(SAMPLE_RATE)
     private val pcm = ShortArray(FRAMES * 2)
     private val left = ShortArray(FRAMES)
@@ -249,6 +259,7 @@ class AudioEncoder(
         for (i in 0 until n) vb.putShort(voice[i])
         vb.flip()
         lastEngineHigh = engineHigh.levelDb(n) { i -> engine[i] / 32768.0 }
+        engineLevels.feed(System.currentTimeMillis() - n * 1000L / SAMPLE_RATE, SAMPLE_RATE, n) { i -> engine[i] }
         engineVad?.let { v ->
             var best = -1f
             engineWindows.feed(n, { i -> engine[i] / 32768.0 }) { w -> best = maxOf(best, v.probability(w)) }
