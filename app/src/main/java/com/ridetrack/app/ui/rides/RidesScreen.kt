@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -84,6 +88,13 @@ fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap
                     action = { PrimaryButton("Start ride", onStartRide) },
                 )
             }
+            s.groups.isEmpty() && s.hiddenShort > 0 -> Column(Modifier.padding(RtDimens.screenPadding)) {
+                EmptyState(
+                    title = "Only very short rides",
+                    message = "${s.hiddenShort} ${if (s.hiddenShort == 1) "ride is" else "rides are"} under 100 m, usually a start by mistake.",
+                    action = { SecondaryButton("Show them", { vm.setShowShort(true) }) },
+                )
+            }
             s.groups.isEmpty() -> Column(Modifier.padding(RtDimens.screenPadding)) {
                 EmptyState(
                     title = "No matching rides",
@@ -101,6 +112,24 @@ fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap
                     item(key = "header-${group.name}") { SectionHeader(group.label) }
                     items(rides, key = { it.id }) { ride ->
                         RideRow(ride, bikeNames[ride.bikeId], onClick = { onOpenRide(ride.id) }, route = s.routes[ride.id], map = s.maps[ride.id], moments = s.moments[ride.id], bikeColor = bikeColors[ride.bikeId])
+                    }
+                }
+                // Starts by mistake: out of the way, one tap to see them.
+                if (s.hiddenShort > 0 || s.showShort) {
+                    item(key = "short-rides") {
+                        Row(Modifier.fillMaxWidth().padding(vertical = RtDimens.sm), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(
+                                if (s.showShort) "Short rides shown · " else "${s.hiddenShort} ${if (s.hiddenShort == 1) "ride" else "rides"} under 100 m hidden · ",
+                                style = RtType.caption,
+                                color = RtColors.TextTertiary,
+                            )
+                            Text(
+                                if (s.showShort) "Hide" else "Show",
+                                style = RtType.button,
+                                color = RtColors.Primary,
+                                modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { vm.setShowShort(!s.showShort) }.padding(vertical = 8.dp, horizontal = 4.dp),
+                            )
+                        }
                     }
                 }
             }

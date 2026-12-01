@@ -200,6 +200,94 @@ fun AchievementsPage() {
     open?.let { a -> BadgeSheet(a, onClose = { open = null }) }
 }
 
+/**
+ * Rides › Your riding: the level, all-time and this month's totals, the riding year, and the
+ * three badges closest to done ("All badges" opens the full Achievements page).
+ */
+@Composable
+fun YourRidingPage(t: com.ridetrack.app.ui.common.RideTotals?, loading: Boolean, onAllBadges: () -> Unit) {
+    val d = rememberAchievementData()
+    var open by remember { mutableStateOf<Achievement?>(null) }
+    val u = com.ridetrack.app.ui.format.Units
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (d != null) {
+            val now = System.currentTimeMillis()
+            LevelCard(d.level, d.list.count { it.earned }, d.list.size, d.list.count { (it.earnedAt ?: 0L) > now - 30L * 86_400_000L })
+        }
+        if (t == null) {
+            if (!loading) Text("Your totals appear after your first ride. Demo rides aren't counted.", style = RtType.body, color = RtColors.TextSecondary)
+        } else {
+            Section("All time")
+            TileRow(
+                Triple(t.rideCount.toString(), null, "Rides"),
+                Triple(Format.distanceValue(t.distanceM), u.distanceUnit, "Distance"),
+                Triple(Format.duration(t.movingMillis), null, "Riding time"),
+            )
+            TileRow(
+                Triple(t.longestRideM?.let(Format::distanceValue) ?: Format.DASH, u.distanceUnit, "Longest ride"),
+                Triple(t.totalStops.toString(), null, "Stops"),
+                Triple(Format.speedValue(t.maxSpeedMps), u.speedUnit, "Top speed"),
+            )
+            Section("This month")
+            RtCard {
+                Row {
+                    MonthValue("${Format.distanceValue(t.distanceThisMonthM)} ${u.distanceUnit}", Modifier.weight(1f))
+                    MonthValue("${t.ridesThisMonth} ${if (t.ridesThisMonth == 1) "ride" else "rides"}", Modifier.weight(1f))
+                    MonthValue(if (t.ridesThisMonth > 0) "${Format.distanceValue(t.distanceThisMonthM / t.ridesThisMonth)} ${u.distanceUnit} avg ride" else Format.DASH, Modifier.weight(1.3f))
+                }
+            }
+        }
+        if (d != null) {
+            Section("Your riding year")
+            RtCard { YearGrid(d.year, d.streak) }
+            val next = Achievements.nextUp(d.list).take(3)
+            if (next.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Section("Close to next badge") }
+                    Text(
+                        "All ${d.list.size} badges",
+                        style = RtType.button,
+                        color = RtColors.Primary,
+                        modifier = Modifier.clickable(role = Role.Button, onClick = onAllBadges).padding(vertical = 6.dp, horizontal = 4.dp),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    next.forEach { a ->
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(RtColors.Surface).clickable(role = Role.Button) { open = a }.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            BadgeMedallion(a, 44.dp)
+                            Text(a.title, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 2)
+                            Text(a.left().orEmpty(), style = RtType.caption, color = RtColors.TextSecondary, maxLines = 2)
+                        }
+                    }
+                    repeat(3 - next.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+    open?.let { a -> BadgeSheet(a, onClose = { open = null }) }
+}
+
+@Composable
+private fun TileRow(vararg tiles: Triple<String, String?, String>) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        tiles.forEach { (value, unit, label) ->
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(RtColors.Surface).padding(12.dp)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(value, style = RtType.metricM, color = RtColors.TextPrimary, maxLines = 1)
+                    unit?.let { Text(" $it", style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1) }
+                }
+                Text(label, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthValue(text: String, modifier: Modifier) = Text(text, style = RtType.bodyStrong, color = RtColors.TextPrimary, modifier = modifier, maxLines = 2)
+
 private fun km(m: Double) = "${amount(com.ridetrack.app.ui.format.Units.distance(m))} ${com.ridetrack.app.ui.format.Units.distanceUnit}"
 
 @Composable

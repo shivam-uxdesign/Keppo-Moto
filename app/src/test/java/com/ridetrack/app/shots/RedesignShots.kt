@@ -49,6 +49,28 @@ class RedesignShots {
         RideTrackTheme(dark = true) { Column(Modifier.background(RtColors.Background)) { YouContent(YouData(proSummary = "Free plan · one Reel a week"), {}, {}) } }
     }
 
+    private fun ride(id: String, name: String, daysAgo: Int, km: Double, min: Int, maxKmh: Double): com.ridetrack.telemetry.model.Ride {
+        val start = java.time.LocalDate.now().minusDays(daysAgo.toLong()).atTime(18, 22).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        return com.ridetrack.telemetry.model.Ride(
+            id, "b", name, com.ridetrack.telemetry.model.RideStatus.COMPLETED, com.ridetrack.telemetry.model.DataSourceKind.PHONE,
+            start, start + min * 60_000L,
+            com.ridetrack.telemetry.model.RideStats(distanceM = km * 1000, movingMillis = (km / (km / min * 60.0 / 1.25) * 3_600_000).toLong(), maxSpeedMps = maxKmh / 3.6),
+        )
+    }
+
+    @Test fun ridesList() = captureRoboImage("build/shots/redesign-rides.png") {
+        val day = java.time.format.DateTimeFormatter.ofPattern("d MMMM")
+        fun named(daysAgo: Int, where: String) = day.format(java.time.LocalDate.now().minusDays(daysAgo.toLong())) + " | " + where
+        val wiggle = (0..20).map { com.ridetrack.app.ui.components.GeoPoint(28.6 + it * 0.004, 77.3 + kotlin.math.sin(it / 3.0) * 0.01) }
+        RideTrackTheme(dark = true) {
+            Column(Modifier.background(RtColors.Background).padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                com.ridetrack.app.ui.common.RideRow(ride("1", named(2, "Sector 62 to Dwarka"), 2, 23.7, 54, 92.0), "Bajaj Pulsar NS 200", {}, route = wiggle, moments = com.ridetrack.app.moments.RideMoments(19, emptyList()))
+                com.ridetrack.app.ui.common.RideRow(ride("2", named(2, "Around Sector 62"), 2, 1.1, 8, 56.0), "Bajaj Pulsar NS 200", {}, route = wiggle.take(8), moments = com.ridetrack.app.moments.RideMoments(4, emptyList()))
+                com.ridetrack.app.ui.common.RideRow(ride("3", "Tuesday Night Ride", 4, 30.7, 55, 109.0), "Bajaj Pulsar NS 200", {}, route = wiggle)
+            }
+        }
+    }
+
     @Test fun homeReadiness() = captureRoboImage("build/shots/redesign-home-readiness.png") {
         RideTrackTheme(dark = true) {
             Column(Modifier.background(RtColors.Background).padding(16.dp)) {

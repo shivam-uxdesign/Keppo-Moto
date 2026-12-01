@@ -33,7 +33,6 @@ import androidx.compose.material.icons.outlined.AutoMode
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PictureInPicture
-import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.TwoWheeler
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Settings as SettingsIcon
@@ -68,13 +67,10 @@ import com.ridetrack.app.data.LiveMetric
 import com.ridetrack.app.data.PhotoInterval
 import com.ridetrack.app.data.Settings
 import com.ridetrack.app.ui.appViewModel
-import com.ridetrack.app.ui.components.EmptyState
 import com.ridetrack.app.ui.components.InfoRow
 import com.ridetrack.app.ui.components.RtCard
 import com.ridetrack.app.ui.components.ScreenHeader
 import com.ridetrack.app.ui.components.SectionHeader
-import com.ridetrack.app.ui.components.StatTile
-import com.ridetrack.app.ui.components.TwoColumn
 import com.ridetrack.app.ui.format.Format
 import com.ridetrack.app.ui.theme.RtColors
 import com.ridetrack.app.ui.theme.RtDimens
@@ -336,11 +332,7 @@ fun ProfilePageScreen(
         )
         when (page) {
             // Your riding: the totals, then the badges (one page; it was Profile's card and Achievements).
-            ProfilePage.STATISTICS -> {
-                StatisticsPage(s)
-                Spacer(Modifier.height(RtDimens.md))
-                AchievementsPage()
-            }
+            ProfilePage.STATISTICS -> YourRidingPage(s.totals, s.loading) { onOpenPage(ProfilePage.ACHIEVEMENTS) }
             ProfilePage.ACHIEVEMENTS -> AchievementsPage()
             ProfilePage.SETTINGS -> SettingsPage(s.settings, onOpenPage, onOpenHudSettings)
             ProfilePage.PRO -> ProSection(onUnlock = onOpenPaywall)
@@ -427,43 +419,6 @@ internal fun syncSummary(s: Settings): String = listOf(
 ).joinToString(" · ")
 
 // ---- Pages ---------------------------------------------------------------------------------
-
-@Composable
-private fun StatisticsPage(s: ProfileUiState) {
-    val t = s.totals
-    if (t == null) {
-        if (!s.loading) {
-            EmptyState(
-                "No statistics yet",
-                "Your totals will appear here after your first recorded ride. Demo rides are not counted.",
-                icon = Icons.Outlined.QueryStats,
-            )
-        }
-        return
-    }
-    TwoColumn(
-        left = { StatTile("Total rides", t.rideCount.toString(), it) },
-        right = { StatTile("Total distance", Format.distanceValue(t.distanceM), it, unit = Units.distanceUnit) },
-    )
-    Spacer(Modifier.height(RtDimens.cardSpacing))
-    TwoColumn(
-        left = { StatTile("Riding time", Format.duration(t.movingMillis), it) },
-        right = { StatTile("Longest ride", t.longestRideM?.let(Format::distanceValue) ?: Format.DASH, it, unit = Units.distanceUnit) },
-    )
-    Spacer(Modifier.height(RtDimens.cardSpacing))
-    TwoColumn(
-        left = { StatTile("Max speed", Format.speedValue(t.maxSpeedMps), it, unit = Units.speedUnit) },
-        right = { StatTile("Total stops", t.totalStops.toString(), it) },
-    )
-    Spacer(Modifier.height(RtDimens.cardSpacing))
-    RtCard {
-        InfoRow("Distance this month", Format.distance(t.distanceThisMonthM))
-        Line()
-        InfoRow("Rides this month", t.ridesThisMonth.toString())
-        Line()
-        InfoRow("Average ride distance", Format.distanceOrDash(t.averageRideM))
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
