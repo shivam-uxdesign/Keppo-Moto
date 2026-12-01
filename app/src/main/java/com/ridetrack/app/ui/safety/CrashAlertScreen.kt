@@ -154,7 +154,7 @@ private fun Countdown(s: CrashAlertState.Countdown, onCancel: () -> Unit, onSend
             }
             Spacer(Modifier.height(18.dp))
             Text(
-                if (s.contacts.isEmpty()) "No emergency contacts are set, so nothing will be sent. Add them in Profile › Safety."
+                if (s.contacts.isEmpty()) "No emergency contacts are set, so nothing will be sent. Add them in You › Safety."
                 else "Then your location goes to ${names(s.contacts)} by SMS.",
                 fontSize = 14.sp, color = Color.White.copy(alpha = 0.85f), textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 14.dp),

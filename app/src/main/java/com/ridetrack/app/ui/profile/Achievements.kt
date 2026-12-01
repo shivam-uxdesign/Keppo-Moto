@@ -211,7 +211,7 @@ object Achievements {
 
         // The bike.
         out += stepped("fills", "The bike", "Fill-ups logged", "Your mileage gets more exact with each", BadgeArt.FUEL, listOf(10.0, 50.0, 100.0), "fill-ups", i.fillTimes.sorted().map { Triple(it, 1.0, null) })
-        out += Achievement("care", "The bike", "First service reminder", "Chain, oil or service, on the Bike tab", BadgeArt.WRENCH, listOf(1.0), minOf(i.careReminders.toDouble(), 1.0), "")
+        out += Achievement("care", "The bike", "First service reminder", "Chain, oil or service, in You › Your bike", BadgeArt.WRENCH, listOf(1.0), minOf(i.careReminders.toDouble(), 1.0), "")
 
         // Moments and Studio.
         val clips = i.moments.sortedBy { it.atMillis }

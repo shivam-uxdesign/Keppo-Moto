@@ -58,7 +58,7 @@ import com.ridetrack.telemetry.model.Bike
 import java.util.Locale
 
 @Composable
-fun BikeScreen(onAddBike: () -> Unit, onEditBike: (String) -> Unit, onCalibrate: (String) -> Unit) {
+fun BikeScreen(onBack: () -> Unit, onAddBike: () -> Unit, onEditBike: (String) -> Unit, onCalibrate: (String) -> Unit) {
     val vm = appViewModel { BikesViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf<Bike?>(null) }
@@ -70,7 +70,7 @@ fun BikeScreen(onAddBike: () -> Unit, onEditBike: (String) -> Unit, onCalibrate:
             .verticalScroll(rememberScrollState())
             .padding(horizontal = RtDimens.screenPadding),
     ) {
-        ScreenHeader("My bikes")
+        ScreenHeader(if (s.bikes.size > 1) "Your bikes" else "Your bike", onBack = onBack)
         if (!s.loading && s.bikes.isEmpty()) {
             EmptyState(
                 title = "No bikes yet",
@@ -135,7 +135,7 @@ fun BikeScreen(onAddBike: () -> Unit, onEditBike: (String) -> Unit, onCalibrate:
             Spacer(Modifier.height(RtDimens.sm))
             Text(
                 "Bluetooth OBD support is planned: RPM and gear (rev meter), temperatures, fuel, fault codes. " +
-                    "The rev meter and gear readout appear automatically once an adapter reports them. Try it now with Demo mode in Profile.",
+                    "The rev meter and gear readout appear automatically once an adapter reports them. Try it now with Demo mode in You › Settings › Developer.",
                 style = RtType.caption,
                 color = RtColors.TextSecondary,
             )

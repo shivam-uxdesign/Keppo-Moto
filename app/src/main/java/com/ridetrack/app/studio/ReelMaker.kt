@@ -270,7 +270,7 @@ class ReelMaker(
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_ride)
             .setContentTitle(if (made == 1) "1 piece ready in Your Reels" else "$made pieces ready in Your Reels")
-            .apply { if (failed > 0) setContentText("$failed couldn't be made: see Profile › Error log") }
+            .apply { if (failed > 0) setContentText("$failed couldn't be made: see You › About and diagnostics › Error log") }
             .setContentIntent(openApp())
             .setAutoCancel(true)
             .build()

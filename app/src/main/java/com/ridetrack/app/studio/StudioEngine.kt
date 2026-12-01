@@ -226,7 +226,7 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
                 if (GeminiNet.isUnreachable(e)) unreachable = e
                 note = when {
                     GeminiNet.isUnreachable(e) -> "Captions were skipped. " + GeminiNet.message(e)
-                    AppCheckSetup.isRejected(e) -> "Captions: Firebase didn't accept this phone (App Check). Add the debug token from Profile › Moments in Firebase."
+                    AppCheckSetup.isRejected(e) -> "Captions: Firebase didn't accept this phone (App Check). Add the debug token from You › Settings › Moments in Firebase."
                     e is FirebaseTranscriber.Busy -> "Captions were skipped: Gemini's free limit is used up. Remix once it's free again."
                     else -> "Captions: couldn't read $missed clip${if (missed > 1) "s" else ""} (${e.message?.take(80)})."
                 }

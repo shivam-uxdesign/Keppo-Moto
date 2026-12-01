@@ -32,7 +32,6 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.TwoWheeler
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -160,8 +159,8 @@ private val tabs = listOf(
     Tab(Routes.HOME, "Home", Icons.Outlined.Home),
     Tab(Routes.RIDES, "Rides", Icons.Outlined.History),
     Tab(Routes.STUDIO, "Studio", Icons.Outlined.Movie),
-    Tab(Routes.BIKE, "Bike", Icons.Outlined.TwoWheeler),
-    Tab(Routes.PROFILE, "Profile", Icons.Outlined.Person),
+    // You holds the bike, safety and settings (Bike and Profile were two tabs).
+    Tab(Routes.PROFILE, "You", Icons.Outlined.Person),
 )
 
 /** Opens a route from deep inside a screen (e.g. Studio › Your style). */
@@ -200,7 +199,7 @@ fun RideTrackNavHost(
             if (fresh.isNotEmpty()) {
                 seen.markShown(fresh)
                 val a = fresh.first()
-                Toast.makeText(context, "New badge: ${a.title}${a.tier?.let { " · ${it.label}" } ?: ""}${if (fresh.size > 1) " and ${fresh.size - 1} more" else ""} · Profile › Achievements", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "New badge: ${a.title}${a.tier?.let { " · ${it.label}" } ?: ""}${if (fresh.size > 1) " and ${fresh.size - 1} more" else ""} · Rides › Your riding", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -280,7 +279,7 @@ fun RideTrackNavHost(
                         onOpenRide = { nav.navigate(Routes.detail(it)) },
                         onShareRide = { nav.navigate(Routes.share(it)) },
                         onMakeReel = { nav.navigate(Routes.studioFor(it)) },
-                        onOpenBike = { nav.switchTab(Routes.BIKE) },
+                        onOpenBike = { nav.navigate(Routes.BIKE) { launchSingleTop = true } },
                     )
                 }
                 composable(Routes.RIDES) {
@@ -288,6 +287,7 @@ fun RideTrackNavHost(
                         onOpenRide = { nav.navigate(Routes.detail(it)) },
                         onStartRide = { nav.switchTab(Routes.HOME) },
                         onOpenMap = { nav.navigate(Routes.RIDES_MAP) },
+                        onOpenYourRiding = { nav.navigate(Routes.profilePage(ProfilePage.STATISTICS)) },
                     )
                 }
                 composable(Routes.STUDIO) {
@@ -326,6 +326,7 @@ fun RideTrackNavHost(
                 }
                 composable(Routes.BIKE) {
                     BikeScreen(
+                        onBack = { nav.popBackStack() },
                         onAddBike = { nav.navigate(Routes.bikeEdit()) },
                         onEditBike = { nav.navigate(Routes.bikeEdit(it)) },
                         onCalibrate = { nav.navigate(Routes.calibrate(it)) },
@@ -334,9 +335,7 @@ fun RideTrackNavHost(
                 composable(Routes.PROFILE) {
                     ProfileScreen(
                         onOpenPage = { nav.navigate(Routes.profilePage(it)) },
-                        onOpenHudSettings = { nav.navigate(Routes.HUD_SETTINGS) },
-                        onOpenRecentlyDeleted = { nav.navigate(Routes.recentlyDeleted()) },
-                        onOpenPaywall = { nav.navigate(Routes.PAYWALL) },
+                        onOpenBike = { nav.navigate(Routes.BIKE) { launchSingleTop = true } },
                     )
                 }
                 composable(Routes.PAYWALL) {
@@ -354,7 +353,14 @@ fun RideTrackNavHost(
                     if (page == null) {
                         LaunchedEffect(Unit) { nav.popBackStack() }
                     } else {
-                        ProfilePageScreen(page, onBack = { nav.popBackStack() })
+                        ProfilePageScreen(
+                            page,
+                            onBack = { nav.popBackStack() },
+                            onOpenPage = { nav.navigate(Routes.profilePage(it)) },
+                            onOpenHudSettings = { nav.navigate(Routes.HUD_SETTINGS) },
+                            onOpenRecentlyDeleted = { nav.navigate(Routes.recentlyDeleted()) },
+                            onOpenPaywall = { nav.navigate(Routes.PAYWALL) },
+                        )
                     }
                 }
                 composable(

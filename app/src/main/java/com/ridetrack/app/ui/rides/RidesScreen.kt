@@ -49,7 +49,7 @@ import com.ridetrack.app.ui.theme.RtDimens
 import com.ridetrack.app.ui.theme.RtType
 
 @Composable
-fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap: () -> Unit) {
+fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap: () -> Unit, onOpenYourRiding: () -> Unit = {}) {
     val vm = appViewModel { RidesViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     var showFilters by remember { mutableStateOf(false) }
@@ -95,6 +95,8 @@ fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap
                 contentPadding = PaddingValues(start = RtDimens.screenPadding, end = RtDimens.screenPadding, bottom = RtDimens.lg),
                 verticalArrangement = Arrangement.spacedBy(RtDimens.cardSpacing),
             ) {
+                // Your totals and badges, one tap from the list (they were on Profile).
+                item(key = "your-riding") { YourRidingCard(onOpenYourRiding) }
                 s.groups.forEach { (group, rides) ->
                     item(key = "header-${group.name}") { SectionHeader(group.label) }
                     items(rides, key = { it.id }) { ride ->
@@ -107,6 +109,30 @@ fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap
 
     if (showFilters) {
         FilterSheet(s, onApply = { vm.setFilter(it); showFilters = false }, onDismiss = { showFilters = false })
+    }
+}
+
+/** "49 rides · 536 km · 12 of 28 badges · Your riding ›" over the list. */
+@Composable
+private fun YourRidingCard(onClick: () -> Unit) {
+    val profile = com.ridetrack.app.ui.appViewModel { com.ridetrack.app.ui.profile.ProfileViewModel(it) }
+    val t = profile.state.collectAsStateWithLifecycle().value.totals ?: return
+    val badges = com.ridetrack.app.ui.profile.rememberAchievements()
+    com.ridetrack.app.ui.components.RtCard(onClick = onClick) {
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Total(t.rideCount.toString(), "rides", Modifier.weight(1f))
+            Total(com.ridetrack.app.ui.format.Format.distanceValue(t.distanceM), com.ridetrack.app.ui.format.Units.distanceUnit, Modifier.weight(1f))
+            Total(badges?.count { it.earned }?.toString() ?: " ", badges?.let { "of ${it.size} badges" } ?: "badges", Modifier.weight(1f))
+            Text("Your riding ›", style = RtType.button, color = RtColors.Primary)
+        }
+    }
+}
+
+@Composable
+private fun Total(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(value, style = RtType.metricM, color = RtColors.TextPrimary, maxLines = 1)
+        Text(label, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1)
     }
 }
 

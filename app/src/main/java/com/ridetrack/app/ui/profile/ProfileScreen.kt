@@ -25,20 +25,23 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.AutoMode
-import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PictureInPicture
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.TwoWheeler
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.Settings as SettingsIcon
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -77,18 +80,20 @@ import com.ridetrack.app.ui.theme.RtColors
 import com.ridetrack.app.ui.theme.RtDimens
 import com.ridetrack.app.ui.theme.RtType
 
-/** The pages behind Profile's rows. */
+/** The pages behind the rows on You (and Settings, Rides › Your riding). */
 enum class ProfilePage(val route: String, val title: String) {
-    STATISTICS("statistics", "Statistics"),
+    STATISTICS("statistics", "Your riding"),
     ACHIEVEMENTS("achievements", "Achievements"),
+    SETTINGS("settings", "Settings"),
     RIDING("riding", "Riding"),
     MOMENTS("moments", "Moments"),
     SAFETY("safety", "Safety"),
     ROUTINES("routines", "Routines"),
-    SYNC("sync", "Journal & backup"),
+    PRO("pro-plan", "Keppo Moto Pro"),
+    SYNC("sync", "Your data"),
     APPEARANCE("appearance", "Appearance"),
     DEVELOPER("developer", "Developer"),
-    ABOUT("about", "About & privacy"),
+    ABOUT("about", "About and diagnostics"),
     ERRORS("errors", "Error log"),
     ;
 
@@ -98,15 +103,65 @@ enum class ProfilePage(val route: String, val title: String) {
 }
 
 /**
- * Profile: your totals at a glance, then one row per area, each with a line saying how
- * it's set. The settings themselves live on the page each row opens.
+ * You (was Profile and Bike): the bike, then safety, then everything else behind four rows.
+ * Totals and badges moved to Rides › Your riding; the settings live on Settings.
  */
 @Composable
-fun ProfileScreen(onOpenPage: (ProfilePage) -> Unit, onOpenHudSettings: () -> Unit, onOpenRecentlyDeleted: () -> Unit, onOpenPaywall: () -> Unit = {}) {
+fun ProfileScreen(onOpenPage: (ProfilePage) -> Unit, onOpenBike: () -> Unit) {
     val vm = appViewModel { ProfileViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     val st = s.settings
+    val bikesVm = appViewModel { com.ridetrack.app.ui.bike.BikesViewModel(it) }
+    val bikes by bikesVm.state.collectAsStateWithLifecycle()
+    val fuel by bikesVm.fuel.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bike = bikes.bikes.firstOrNull { it.id == bikes.selectedId }
+    val due = bike?.let { b -> bikes.care[b.id].orEmpty().count { it.due } } ?: 0
+    YouContent(
+        YouData(
+            loading = bikes.loading,
+            bikeName = bike?.displayName,
+            bikePhoto = bike?.photoFile,
+            bikeLine = bike?.let { b ->
+                listOfNotNull(
+                    bikes.odometers[b.id]?.let { "${Format.odometer(it)} ${Units.distanceUnit}" },
+                    fuel.mileage[b.id]?.kmPerLitre?.let { "${String.format(java.util.Locale.US, "%.1f", Units.economy(it))} ${Units.economyUnit}" },
+                ).joinToString(" · ").ifEmpty { null }
+            },
+            careDue = due,
+            bikeCount = bikes.bikes.size,
+            crashAlertsOn = st.safety.crashDetection,
+            contactNames = st.safety.contacts.map { it.name },
+            fullScreenOff = android.os.Build.VERSION.SDK_INT >= 34 &&
+                context.getSystemService(android.app.NotificationManager::class.java)?.canUseFullScreenIntent() == false,
+            proSummary = proSummary(),
+            dataSummary = syncSummary(st),
+            aboutSummary = aboutSummary(),
+        ),
+        onOpenPage = onOpenPage,
+        onOpenBike = onOpenBike,
+    )
+}
 
+/** Everything You shows, worked out (so the page can be drawn in screenshot tests). */
+data class YouData(
+    val loading: Boolean = false,
+    val bikeName: String? = null,
+    val bikePhoto: String? = null,
+    /** "33,551 km · 15.5 km/l". */
+    val bikeLine: String? = null,
+    val careDue: Int = 0,
+    val bikeCount: Int = 0,
+    val crashAlertsOn: Boolean = false,
+    val contactNames: List<String> = emptyList(),
+    val fullScreenOff: Boolean = false,
+    val proSummary: String = "",
+    val dataSummary: String = "",
+    val aboutSummary: String = "",
+)
+
+@Composable
+fun YouContent(d: YouData, onOpenPage: (ProfilePage) -> Unit, onOpenBike: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
@@ -114,76 +169,146 @@ fun ProfileScreen(onOpenPage: (ProfilePage) -> Unit, onOpenHudSettings: () -> Un
             .verticalScroll(rememberScrollState())
             .padding(horizontal = RtDimens.screenPadding),
     ) {
-        ScreenHeader("Profile")
+        ScreenHeader("You")
 
-        val t = s.totals
-        RtCard(onClick = { onOpenPage(ProfilePage.STATISTICS) }) {
-            if (t == null) {
-                Text(if (s.loading) " " else "Your totals appear after your first ride", style = RtType.body, color = RtColors.TextSecondary)
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Total(t.rideCount.toString(), "rides", Modifier.weight(1f))
-                    Total(Format.distanceValue(t.distanceM), Units.distanceUnit, Modifier.weight(1f))
-                    Total(Format.duration(t.movingMillis), "riding", Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "All statistics", tint = RtColors.TextSecondary)
+        SectionHeader("Your bike")
+        RtCard(onClick = onOpenBike) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                com.ridetrack.app.ui.components.BikeImage(
+                    d.bikePhoto,
+                    Modifier.size(width = 72.dp, height = 54.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised),
+                    maxEdge = 300,
+                    iconSize = 22.dp,
+                )
+                Spacer(Modifier.width(RtDimens.sm))
+                Column(Modifier.weight(1f)) {
+                    if (d.bikeName == null) {
+                        Text(if (d.loading) " " else "Add your bike", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                        Text("Every ride is saved against a bike", style = RtType.caption, color = RtColors.TextSecondary)
+                    } else {
+                        Text(d.bikeName, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1)
+                        d.bikeLine?.let { Text(it, style = RtType.caption, color = RtColors.TextSecondary) }
+                        if (d.careDue > 0) Text(if (d.careDue == 1) "1 care item due" else "${d.careDue} care items due", style = RtType.caption, color = RtColors.Warning)
+                        if (d.bikeCount > 1) Text("${d.bikeCount} bikes", style = RtType.caption, color = RtColors.TextTertiary)
+                    }
                 }
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = RtColors.TextSecondary)
             }
         }
 
-        Spacer(Modifier.height(RtDimens.sm))
-        RtCard {
-            NavRow(Icons.Rounded.EmojiEvents, "Achievements", achievementsSummary(rememberAchievements())) { onOpenPage(ProfilePage.ACHIEVEMENTS) }
-        }
+        SectionHeader("Safety")
+        SafetyCard(d, onClick = { onOpenPage(ProfilePage.SAFETY) })
 
-        Spacer(Modifier.height(RtDimens.md))
-        ProSection(onUnlock = onOpenPaywall)
-
-        Group("Ride") {
-            NavRow(Icons.Outlined.TwoWheeler, "Riding", ridingSummary(st)) { onOpenPage(ProfilePage.RIDING) }
+        Group("Everything else") {
+            NavRow(Icons.Outlined.SettingsIcon, "Settings", "Riding, pop-up HUD, Moments, routines, appearance") { onOpenPage(ProfilePage.SETTINGS) }
             Line()
-            NavRow(Icons.Outlined.PictureInPicture, "Pop-up HUD", if (st.hud.enabled) "On · ${st.hud.layout.label}" else "Off", onOpenHudSettings)
+            NavRow(Icons.Outlined.StarOutline, "Keppo Moto Pro", d.proSummary) { onOpenPage(ProfilePage.PRO) }
             Line()
-            NavRow(Icons.Outlined.Videocam, "Moments", momentsSummary(st)) { onOpenPage(ProfilePage.MOMENTS) }
+            NavRow(Icons.Outlined.Storage, "Your data", d.dataSummary) { onOpenPage(ProfilePage.SYNC) }
             Line()
-            NavRow(Icons.Outlined.HealthAndSafety, "Safety", safetySummary(st)) { onOpenPage(ProfilePage.SAFETY) }
-            Line()
-            NavRow(Icons.Outlined.AutoMode, "Routines", routinesSummary(st.routines)) { onOpenPage(ProfilePage.ROUTINES) }
-        }
-
-        Group("Your data") {
-            NavRow(Icons.Outlined.CloudSync, "Journal & backup", syncSummary(st)) { onOpenPage(ProfilePage.SYNC) }
-            Line()
-            NavRow(Icons.Outlined.DeleteOutline, "Recently deleted", "Kept for 30 days", onOpenRecentlyDeleted)
-        }
-
-        Group("App") {
-            NavRow(Icons.Outlined.Palette, "Appearance", st.appTheme.label + " · " + com.ridetrack.app.ui.format.Units.distanceUnit) { onOpenPage(ProfilePage.APPEARANCE) }
-            Line()
-            NavRow(Icons.Outlined.Code, "Developer", if (st.demoMode) "Demo mode on" else "Demo mode, testing") { onOpenPage(ProfilePage.DEVELOPER) }
-            Line()
-            NavRow(Icons.Outlined.Info, "About & privacy", "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TAG})") { onOpenPage(ProfilePage.ABOUT) }
-            Line()
-            val errors = com.ridetrack.app.ui.appContainer().errors
-            val logged = errors.entries.collectAsStateWithLifecycle().value
-            val seenAt = errors.seenAt.collectAsStateWithLifecycle().value
-            val fresh = logged.count { it.timeMillis > seenAt }
-            NavRow(
-                Icons.Outlined.BugReport,
-                "Error log",
-                when {
-                    logged.isEmpty() -> "No errors"
-                    fresh > 0 -> "$fresh new · ${logged.size} recorded"
-                    else -> "${logged.size} recorded · tap to send"
-                },
-            ) { onOpenPage(ProfilePage.ERRORS) }
+            NavRow(Icons.Outlined.Info, "About and diagnostics", d.aboutSummary) { onOpenPage(ProfilePage.ABOUT) }
         }
         Spacer(Modifier.height(RtDimens.lg))
     }
 }
 
-/** One of Profile's pages. */
+/** You › Safety: whether alerts are on and who gets the text, with the lock-screen warning when it applies. */
 @Composable
-fun ProfilePageScreen(page: ProfilePage, onBack: () -> Unit) {
+private fun SafetyCard(d: YouData, onClick: () -> Unit) {
+    val on = d.crashAlertsOn
+    RtCard(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(34.dp).background((if (on) RtColors.Primary else RtColors.Warning).copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Outlined.Shield, contentDescription = null, tint = if (on) RtColors.Primary else RtColors.Warning, modifier = Modifier.size(18.dp)) }
+            Spacer(Modifier.width(RtDimens.sm))
+            Column(Modifier.weight(1f)) {
+                Text(if (on) "Crash alerts on" else "Crash alerts off", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                Text(safetyWho(d.contactNames, on), style = RtType.caption, color = RtColors.TextSecondary)
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = RtColors.TextSecondary)
+        }
+        if (on && d.fullScreenOff) {
+            Spacer(Modifier.height(RtDimens.sm))
+            Row(
+                Modifier.fillMaxWidth().background(RtColors.Warning.copy(alpha = 0.12f), RoundedCornerShape(10.dp)).padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = RtColors.Warning, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Allow full-screen alerts so the countdown shows on a locked phone", style = RtType.caption, color = RtColors.Warning)
+            }
+        }
+    }
+}
+
+/** "Reema and Aayush get a text with where you are". */
+internal fun safetyWho(names: List<String>, on: Boolean): String {
+    val who = names.map { it.trim().substringBefore(' ').ifEmpty { "Your contact" } }
+    return when {
+        who.isEmpty() -> if (on) "No one gets a text yet: add a contact" else "Add who gets the text, then turn it on. Free, no account"
+        !on -> "Turned off: ${who.size} ${if (who.size == 1) "contact" else "contacts"} set"
+        who.size == 1 -> "${who[0]} gets a text with where you are"
+        else -> "${who.dropLast(1).joinToString(", ")} and ${who.last()} get a text with where you are"
+    }
+}
+
+@Composable
+private fun proSummary(): String {
+    val c = com.ridetrack.app.ui.appContainer()
+    val pro by c.entitlements.pro.collectAsStateWithLifecycle()
+    return when {
+        c.entitlements.subscribed && pro -> "Active"
+        pro -> "Free in the beta"
+        else -> "Free plan · one Reel a week"
+    }
+}
+
+@Composable
+private fun aboutSummary(): String {
+    val errors = com.ridetrack.app.ui.appContainer().errors
+    val logged = errors.entries.collectAsStateWithLifecycle().value
+    val seenAt = errors.seenAt.collectAsStateWithLifecycle().value
+    val fresh = logged.count { it.timeMillis > seenAt }
+    return "Version ${BuildConfig.VERSION_NAME} · " + if (fresh > 0) "$fresh new in the error log" else "error log"
+}
+
+/** You › Settings: what happens while you ride, then the app itself. */
+@Composable
+private fun SettingsPage(st: Settings, onOpenPage: (ProfilePage) -> Unit, onOpenHudSettings: () -> Unit) {
+    Group("While you ride") {
+        NavRow(Icons.Outlined.TwoWheeler, "Riding", ridingSummary(st)) { onOpenPage(ProfilePage.RIDING) }
+        Line()
+        NavRow(Icons.Outlined.PictureInPicture, "Pop-up HUD", if (st.hud.enabled) "On · ${st.hud.layout.label}" else "Off", onOpenHudSettings)
+        Line()
+        NavRow(Icons.Outlined.Videocam, "Moments", momentsSummary(st)) { onOpenPage(ProfilePage.MOMENTS) }
+        Line()
+        NavRow(Icons.Outlined.AutoMode, "Routines", routinesSummary(st.routines)) { onOpenPage(ProfilePage.ROUTINES) }
+    }
+    Group("App") {
+        NavRow(Icons.Outlined.Palette, "Appearance", st.appTheme.label + " · " + Units.distanceUnit) { onOpenPage(ProfilePage.APPEARANCE) }
+        Line()
+        NavRow(Icons.Outlined.Code, "Developer", if (st.demoMode) "Demo mode on" else "Demo mode, testing") { onOpenPage(ProfilePage.DEVELOPER) }
+    }
+    Text(
+        "Safety and your bike have their own place on You. Diagnostics and the error log are under About.",
+        style = RtType.caption,
+        color = RtColors.TextTertiary,
+        modifier = Modifier.padding(top = RtDimens.sm, start = 4.dp, end = 4.dp),
+    )
+}
+
+/** One of the pages behind You (and Rides › Your riding). */
+@Composable
+fun ProfilePageScreen(
+    page: ProfilePage,
+    onBack: () -> Unit,
+    onOpenPage: (ProfilePage) -> Unit = {},
+    onOpenHudSettings: () -> Unit = {},
+    onOpenRecentlyDeleted: () -> Unit = {},
+    onOpenPaywall: () -> Unit = {},
+) {
     val vm = appViewModel { ProfileViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     Column(
@@ -210,8 +335,15 @@ fun ProfilePageScreen(page: ProfilePage, onBack: () -> Unit) {
             },
         )
         when (page) {
-            ProfilePage.STATISTICS -> StatisticsPage(s)
+            // Your riding: the totals, then the badges (one page; it was Profile's card and Achievements).
+            ProfilePage.STATISTICS -> {
+                StatisticsPage(s)
+                Spacer(Modifier.height(RtDimens.md))
+                AchievementsPage()
+            }
             ProfilePage.ACHIEVEMENTS -> AchievementsPage()
+            ProfilePage.SETTINGS -> SettingsPage(s.settings, onOpenPage, onOpenHudSettings)
+            ProfilePage.PRO -> ProSection(onUnlock = onOpenPaywall)
             ProfilePage.RIDING -> RidingPage(s, vm)
             ProfilePage.MOMENTS -> MomentsSection(s, vm, showHeader = false, sub = momentsSub, onSub = { momentsSub = it }, showHow = how, onHowDismiss = { how = false })
             ProfilePage.SAFETY -> SafetySection(s, vm, showHeader = false)
@@ -219,10 +351,20 @@ fun ProfilePageScreen(page: ProfilePage, onBack: () -> Unit) {
             ProfilePage.SYNC -> {
                 JournalSection(s, vm)
                 BackupSection(s, vm)
+                Spacer(Modifier.height(RtDimens.md))
+                RtCard(contentPadding = PaddingValues(horizontal = RtDimens.cardPadding, vertical = 4.dp)) {
+                    NavRow(Icons.Outlined.DeleteOutline, "Recently deleted", "Kept for 30 days", onOpenRecentlyDeleted)
+                }
             }
             ProfilePage.APPEARANCE -> AppearancePage(s, vm)
             ProfilePage.DEVELOPER -> DeveloperPage(s, vm)
-            ProfilePage.ABOUT -> AboutPage()
+            ProfilePage.ABOUT -> {
+                RtCard(contentPadding = PaddingValues(horizontal = RtDimens.cardPadding, vertical = 4.dp)) {
+                    NavRow(Icons.Outlined.BugReport, "Error log", errorLogSummary()) { onOpenPage(ProfilePage.ERRORS) }
+                }
+                Spacer(Modifier.height(RtDimens.md))
+                AboutPage()
+            }
             ProfilePage.ERRORS -> ErrorLogPage()
         }
         Spacer(Modifier.height(RtDimens.lg))
@@ -230,6 +372,19 @@ fun ProfilePageScreen(page: ProfilePage, onBack: () -> Unit) {
 }
 
 // ---- Summaries (one line under each row) ---------------------------------------------------
+
+@Composable
+private fun errorLogSummary(): String {
+    val errors = com.ridetrack.app.ui.appContainer().errors
+    val logged = errors.entries.collectAsStateWithLifecycle().value
+    val seenAt = errors.seenAt.collectAsStateWithLifecycle().value
+    val fresh = logged.count { it.timeMillis > seenAt }
+    return when {
+        logged.isEmpty() -> "No errors"
+        fresh > 0 -> "$fresh new · ${logged.size} recorded"
+        else -> "${logged.size} recorded · tap to send"
+    }
+}
 
 internal fun ridingSummary(s: Settings): String = listOf(
     if (s.autoPause) "Auto pause on" else "Auto pause off",
@@ -401,7 +556,7 @@ private fun AppearancePage(s: ProfileUiState, vm: ProfileViewModel) {
     RtCard {
         ToggleRow(
             "Match the app to my bike",
-            "Buttons, tabs and the pop-up take the colour of the bike you ride. Change a bike's colour in Bike › Edit.",
+            "Buttons, tabs and the pop-up take the colour of the bike you ride. Change a bike's colour in You › Your bike › Edit.",
             s.settings.matchAppToBike,
             vm::setMatchAppToBike,
         )
@@ -519,14 +674,6 @@ private fun AboutPage() {
 // ---- Building blocks -----------------------------------------------------------------------
 
 @Composable
-private fun Total(value: String, label: String, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(value, style = RtType.metricM, color = RtColors.TextPrimary, maxLines = 1)
-        Text(label, style = RtType.caption, color = RtColors.TextSecondary)
-    }
-}
-
-@Composable
 private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
     SectionHeader(title)
     RtCard(contentPadding = PaddingValues(horizontal = RtDimens.cardPadding, vertical = 4.dp), content = content)
@@ -550,7 +697,7 @@ private fun NavRow(icon: ImageVector, title: String, summary: String, onClick: (
         Spacer(Modifier.width(RtDimens.sm))
         Column(Modifier.weight(1f)) {
             Text(title, style = RtType.bodyStrong, color = RtColors.TextPrimary)
-            Text(summary, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1)
+            Text(summary, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 2)
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = RtColors.TextSecondary)
     }

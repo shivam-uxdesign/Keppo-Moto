@@ -318,7 +318,7 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { permissionDenied = false },
             title = { Text("Location is needed to record") },
-            text = { Text("Keppo Moto uses GPS for speed, distance and your route. Allow location in Settings, or try Demo mode in Profile.") },
+            text = { Text("Keppo Moto uses GPS for speed, distance and your route. Allow location in Settings, or try Demo mode in You › Settings › Developer.") },
             confirmButton = {
                 TextButton(onClick = {
                     permissionDenied = false
@@ -383,7 +383,7 @@ private fun CrashReportsCard(onChoose: (Boolean) -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Help fix crashes?", style = RtType.bodyStrong, color = RtColors.TextPrimary)
             Text(
-                "If Keppo Moto crashes, it can send a crash report: what the app was doing and your phone model. Never your rides, places, videos or messages. You can change this in Profile › About & privacy.",
+                "If Keppo Moto crashes, it can send a crash report: what the app was doing and your phone model. Never your rides, places, videos or messages. You can change this in You › About and diagnostics.",
                 style = RtType.caption,
                 color = RtColors.TextSecondary,
             )

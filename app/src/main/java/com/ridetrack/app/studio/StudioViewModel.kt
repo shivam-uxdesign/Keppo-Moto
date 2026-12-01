@@ -977,7 +977,7 @@ class StudioViewModel(
         }
         c.journal.onRideSaved(rideId)
         say(
-            if (!c.journal.enabled()) "Saved for Keppo Journal. Turn on sharing in Profile › Keppo Journal to see it there."
+            if (!c.journal.enabled()) "Saved for Keppo Journal. Turn on sharing in You › Your data to see it there."
             else if (ids.size > 1) "${ids.size} Reels sent to Keppo Journal" else "Sent to Keppo Journal · its cover is the entry's cover",
         )
     }
