@@ -1,0 +1,587 @@
+package com.ridetrack.app.studio
+
+import androidx.core.content.edit
+import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.ridetrack.app.ride.RidePlaceNames
+import com.ridetrack.app.ui.format.Format
+import com.ridetrack.app.ui.moments.Thumb
+import com.ridetrack.app.ui.theme.RtColors
+import com.ridetrack.app.ui.theme.RtDimens
+import com.ridetrack.app.ui.theme.RtType
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+// ---- The ride's row: what it holds ------------------------------------------------------------
+
+/** Where a tile in a ride's row is: waiting to be made, being made, made, or failed. */
+enum class TileState { QUEUED, MAKING, NEW, READY, POSTED, FAILED }
+
+/** One tile in a ride's row: a Reel made from it, or one being made (or that failed). */
+data class RowTile(
+    val id: String,
+    val title: String,
+    val source: ReelSource,
+    val state: TileState,
+    val thumb: File? = null,
+    val durationMs: Long = 0,
+    /** Making: how far, 0–100. */
+    val progress: Int? = null,
+    /** Failed: the idea to make again, and why it failed. */
+    val idea: String? = null,
+    val why: String? = null,
+)
+
+/**
+ * A ride's row, newest first: what's being made and waiting (the rider's asks among them), what
+ * failed (to try again), then its Reels. Pure, unit-tested.
+ */
+object RowTiles {
+    fun build(rideId: String, reels: List<ReelProject>, maker: MakerState, seen: Set<String>, cover: (String) -> File? = { null }): List<RowTile> {
+        val making = maker.pieces.filter { (_, p) -> p.rideId == rideId }.map { (id, p) ->
+            val now = id == maker.currentId
+            RowTile(id, p.title, if (p.asked) ReelSource.ASKED else ReelSource.STUDIO, if (now) TileState.MAKING else TileState.QUEUED, progress = if (now) maker.progress else null)
+        }.sortedBy { if (it.state == TileState.MAKING) 0 else 1 }
+        val failed = maker.failedPieces.filter { it.rideId == rideId && maker.pieces.values.none { p -> p.title == it.title && p.rideId == rideId } }.map {
+            RowTile(it.id, it.title, if (it.asked) ReelSource.ASKED else ReelSource.STUDIO, TileState.FAILED, idea = it.idea ?: it.title, why = it.why)
+        }
+        val made = reels.filter { it.rideId == rideId && it.deletedAt == null }.sortedByDescending { it.createdAt }.map { p ->
+            RowTile(
+                p.id, p.title, p.source,
+                when {
+                    p.posted -> TileState.POSTED
+                    p.id !in seen -> TileState.NEW
+                    else -> TileState.READY
+                },
+                thumb = cover(p.id), durationMs = p.durationMs,
+            )
+        }
+        return making + failed + made
+    }
+}
+
+/** Reels the rider has watched (opened), so the rest show as new. Kept on the phone. */
+class ReelsSeen(context: Context) {
+    private val prefs = context.getSharedPreferences("reels-seen", Context.MODE_PRIVATE)
+    private val _seen = MutableStateFlow(prefs.getStringSet(KEY, emptySet()).orEmpty())
+    val seen: StateFlow<Set<String>> = _seen.asStateFlow()
+
+    fun mark(id: String) {
+        if (id in _seen.value) return
+        _seen.value = _seen.value + id
+        prefs.edit { putStringSet(KEY, _seen.value) }
+    }
+
+    private companion object {
+        const val KEY = "ids"
+    }
+}
+
+/** A line in a ride's chat: the rider's ask, or Studio's answer (with the Reel it's making). */
+data class ChatLine(val fromRider: Boolean, val text: String, val reel: String? = null)
+
+// ---- The Reels view ---------------------------------------------------------------------------
+
+/** Reels | Plan, at the top of Studio. */
+@Composable
+internal fun ReelsPlanSwitch(plan: Boolean, onPick: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(RtColors.Surface).padding(4.dp).semantics { contentDescription = "Reels or Plan" },
+    ) {
+        listOf(false to "Reels", true to "Plan").forEach { (p, label) ->
+            val on = plan == p
+            Text(
+                label,
+                style = RtType.button,
+                color = if (on) RtColors.Primary else RtColors.TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (on) RtColors.PrimaryContainer else Color.Transparent)
+                    .clickable(role = Role.Tab) { onPick(p) }.padding(vertical = 10.dp),
+            )
+        }
+    }
+}
+
+/** The ride's name for Studio: "Today · Uttam Nagar → Bhagwati Garden". */
+internal fun rideLabel(r: StudioRide, now: LocalDate = LocalDate.now()): String {
+    val day = Instant.ofEpochMilli(r.startMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+    val d = when (day) {
+        now -> "Today"
+        now.minusDays(1) -> "Yesterday"
+        else -> DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()).format(day)
+    }
+    return "$d · ${RidePlaceNames.listTitle(r.name, r.startMillis)}"
+}
+
+/**
+ * One ride in Studio: its row of Reels (made, being made, failed), its ideas still to make (one tap
+ * makes one), and, right after the ride, what Studio is doing with it.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun RideReels(
+    ride: StudioRide,
+    tiles: List<RowTile>,
+    ideas: List<IdeaCard>,
+    working: String?,
+    onSwitch: () -> Unit,
+    onOpen: (RowTile) -> Unit,
+    onRetry: (RowTile) -> Unit,
+    onMake: (IdeaCard) -> Unit,
+    onHold: (IdeaCard) -> Unit,
+    onFindIdeas: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = RtDimens.screenPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.clip(RoundedCornerShape(50)).background(RtColors.Surface).border(1.dp, RtColors.Outline, RoundedCornerShape(50))
+                .clickable(role = Role.Button, onClickLabel = "Switch ride", onClick = onSwitch).padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(rideLabel(ride), style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = RtColors.TextSecondary, modifier = Modifier.size(18.dp))
+        }
+
+        val made = tiles.count { it.state in setOf(TileState.NEW, TileState.READY, TileState.POSTED) }
+        val busy = tiles.count { it.state == TileState.MAKING || it.state == TileState.QUEUED }
+        // Right after the ride: nothing made yet, and Studio is still on it.
+        val reading = made == 0 && (busy > 0 || working != null || ride.waiting != null || (ride.ideas.isEmpty() && ride.unread > 0))
+        if (reading) ReadingRide(ride, working, busy)
+
+        if (tiles.isNotEmpty()) {
+            val new = tiles.count { it.state == TileState.NEW }
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("THIS RIDE'S REELS · ${tiles.size}", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+                Text(listOfNotNull(new.takeIf { it > 0 }?.let { "$it new" }, busy.takeIf { it > 0 }?.let { "$it making" }).joinToString(" · "), style = RtType.caption, color = RtColors.Primary)
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                tiles.forEach { t -> ReelTile(t, ride.thumbs.firstOrNull(), onOpen = { onOpen(t) }, onRetry = { onRetry(t) }) }
+            }
+        } else if (!reading) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(20.dp)).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(if (ride.talking == 0) "No talking on this ride" else "No Reels from this ride yet", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                Text(
+                    if (ideas.isEmpty()) "${ride.clips} clips. Studio reads them and suggests what to make, or ask for something below."
+                    else "Tap an idea below to make it, or ask for something.",
+                    style = RtType.caption, color = RtColors.TextSecondary,
+                )
+                if (ideas.isEmpty()) {
+                    Text(
+                        "Find ideas", style = RtType.button, color = RtColors.OnPrimary,
+                        modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(RtColors.Primary).clickable(role = Role.Button, onClick = onFindIdeas).padding(horizontal = 18.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+
+        if (ideas.isNotEmpty()) {
+            Text("MORE IDEAS · TAP ONE TO MAKE IT", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.padding(top = 4.dp))
+            ideas.forEach { idea ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RtColors.Surface)
+                        .combinedClickable(role = Role.Button, onClickLabel = "Make it", onLongClickLabel = "More", onLongClick = { onHold(idea) }, onClick = { onMake(idea) })
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Thumb(idea.thumb, Modifier.size(width = 34.dp, height = 48.dp).clip(RoundedCornerShape(8.dp)))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(idea.title, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(idea.format, Format.clock(idea.lengthSec * 1000L)).joinToString(" · "), style = RtType.caption, color = RtColors.TextSecondary)
+                    }
+                    Icon(Icons.Outlined.Add, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Right after a ride: what Studio has done with it, and what it's doing now. */
+@Composable
+private fun ReadingRide(ride: StudioRide, working: String?, busy: Int) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(RtColors.Surface).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Studio is reading your ride", style = RtType.headline, color = RtColors.TextPrimary)
+        Text(ride.waiting ?: "You can leave Studio: you'll get a note when your Reels are ready.", style = RtType.caption, color = if (ride.waiting != null) RtColors.Warning else RtColors.TextSecondary)
+        Step(true, "Ride saved · ${Format.distance(ride.distanceM)}")
+        Step(true, "${ride.clips} moments, ${ride.talking} with your voice")
+        val reading = ride.unread > 0
+        Step(!reading, if (reading) "Writing down what you said · ${ride.unread} left" else "What you said is written down", busy = reading && working != null)
+        Step(false, working?.takeIf { !reading } ?: if (busy > 0) "Making your top Reels · $busy to go" else "Then: your top 3 Reels", busy = busy > 0)
+    }
+}
+
+@Composable
+private fun Step(done: Boolean, text: String, busy: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+            when {
+                done -> Box(Modifier.size(22.dp).clip(CircleShape).background(RtColors.PrimaryContainer), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Check, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(14.dp))
+                }
+                busy -> CircularProgressIndicator(color = RtColors.Primary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                else -> Box(Modifier.size(20.dp).clip(CircleShape).border(2.dp, RtColors.Outline, CircleShape))
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(text, style = RtType.body, color = if (done || busy) RtColors.TextPrimary else RtColors.TextSecondary)
+    }
+}
+
+/** A Reel in the ride's row: its picture and tag; being made shows how far; failed offers Try again. */
+@Composable
+private fun ReelTile(t: RowTile, rideThumb: File?, onOpen: () -> Unit, onRetry: () -> Unit) {
+    val ready = t.state in setOf(TileState.NEW, TileState.READY, TileState.POSTED)
+    Box(
+        Modifier.size(width = 132.dp, height = 234.dp).clip(RoundedCornerShape(20.dp)).background(RtColors.Surface)
+            .then(if (t.state == TileState.MAKING) Modifier.border(1.dp, RtColors.Primary, RoundedCornerShape(20.dp)) else Modifier)
+            .then(
+                when {
+                    ready -> Modifier.clickable(role = Role.Button, onClickLabel = "Watch", onClick = onOpen)
+                    t.state == TileState.FAILED -> Modifier.clickable(role = Role.Button, onClickLabel = "Try again", onClick = onRetry)
+                    else -> Modifier
+                },
+            ),
+    ) {
+        Thumb(t.thumb ?: rideThumb, Modifier.fillMaxSize().alpha(if (ready) 1f else 0.3f))
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, Color.Black.copy(alpha = 0.8f)))))
+        SourceTag(t.source, Modifier.align(Alignment.TopStart).padding(8.dp))
+        if (t.state == TileState.NEW) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(9.dp).clip(CircleShape).background(RtColors.Primary).semantics { contentDescription = "New" })
+        when (t.state) {
+            TileState.MAKING, TileState.QUEUED -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (t.state == TileState.MAKING && t.progress != null && t.progress > 0) {
+                    CircularProgressIndicator(progress = { t.progress / 100f }, color = RtColors.Primary, trackColor = RtColors.Outline, strokeWidth = 3.dp, modifier = Modifier.size(44.dp))
+                } else {
+                    CircularProgressIndicator(color = RtColors.Primary, strokeWidth = 3.dp, modifier = Modifier.size(44.dp))
+                }
+                Text(if (t.state == TileState.MAKING) "Making… ${t.progress?.let { "$it%" } ?: ""}" else "Waiting to make", style = RtType.caption, color = Color.White)
+            }
+            TileState.FAILED -> Column(Modifier.align(Alignment.Center).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Outlined.Refresh, contentDescription = null, tint = RtColors.Warning, modifier = Modifier.size(28.dp))
+                Text("Couldn't make it", style = RtType.caption, color = Color.White, textAlign = TextAlign.Center)
+                Text("Try again", style = RtType.button, color = RtColors.Primary)
+            }
+            else -> Box(Modifier.align(Alignment.Center).size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+            }
+        }
+        Column(Modifier.align(Alignment.BottomStart).padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(t.title, style = RtType.bodyStrong, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (ready) Text(
+                when (t.state) {
+                    TileState.POSTED -> "Posted"
+                    TileState.NEW -> "New · ${Format.clock(t.durationMs)}"
+                    else -> Format.clock(t.durationMs)
+                },
+                style = RtType.caption, color = if (t.state == TileState.POSTED) RtColors.Ok else Color(0xFFD4D4D8),
+            )
+        }
+    }
+}
+
+/** Who made a Reel, as a small tag. */
+@Composable
+internal fun SourceTag(s: ReelSource, modifier: Modifier = Modifier) {
+    val (bg, fg) = when (s) {
+        ReelSource.STUDIO -> RtColors.Primary to RtColors.OnPrimary
+        ReelSource.ASKED -> Color(0xFFF4F4F5) to Color(0xFF0A0A0B)
+        ReelSource.PLAN -> RtColors.PrimaryContainer to RtColors.Primary
+        ReelSource.VIDEOS, ReelSource.YOURS -> Color.Black.copy(alpha = 0.65f) to Color.White
+    }
+    Text(s.label, style = RtType.caption, color = fg, maxLines = 1, modifier = modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 6.dp, vertical = 1.dp))
+}
+
+/** The bar at the bottom: ask for a Reel from this ride (opens the chat). */
+@Composable
+internal fun AskBar(onAsk: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(RtColors.Surface).border(1.dp, RtColors.Outline, RoundedCornerShape(26.dp))
+            .clickable(role = Role.Button, onClickLabel = "Ask Studio", onClick = onAsk).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(18.dp))
+        Text("Ask for a Reel from this ride", style = RtType.body, color = RtColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+// ---- Switch ride, and older rides by month ----------------------------------------------------------
+
+/** Recent rides with search; Older rides opens a month calendar. Picking one shows it in Studio. */
+@Composable
+internal fun RideSwitch(rides: List<StudioRide>, current: String?, newOf: (String) -> Int, onPick: (String) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var calendar by remember { mutableStateOf(false) }
+    if (calendar) {
+        RideCalendar(rides, onPick, onBack = { calendar = false })
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RtColors.SurfaceRaised).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Search, contentDescription = null, tint = RtColors.TextSecondary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        BasicTextField(
+            query, { query = it.take(60) },
+            singleLine = true,
+            textStyle = RtType.body.copy(color = RtColors.TextPrimary),
+            cursorBrush = SolidColor(RtColors.Primary),
+            modifier = Modifier.weight(1f).padding(vertical = 12.dp).semantics { contentDescription = "Search rides by place" },
+            decorationBox = { f -> Box { if (query.isEmpty()) Text("Search rides by place", style = RtType.body, color = RtColors.TextTertiary); f() } },
+        )
+    }
+    val shown = rides.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }.take(if (query.isBlank()) 8 else 30)
+    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(top = 6.dp)) {
+        shown.forEach { r ->
+            val on = r.id == current
+            val n = newOf(r.id)
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) RtColors.PrimaryContainer else Color.Transparent)
+                    .clickable(role = Role.Button) { onPick(r.id) }.padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Thumb(r.thumbs.firstOrNull(), Modifier.size(width = 36.dp, height = 50.dp).clip(RoundedCornerShape(8.dp)))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(RidePlaceNames.listTitle(r.name, r.startMillis), style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOfNotNull(rideLabel(r).substringBefore(" · "), "${r.made} Reels", n.takeIf { it > 0 }?.let { "$it new" }).joinToString(" · "),
+                        style = RtType.caption, color = if (n > 0) RtColors.Primary else RtColors.TextSecondary,
+                    )
+                }
+                if (on) Icon(Icons.Outlined.Check, contentDescription = "Showing now", tint = RtColors.Primary)
+            }
+        }
+        if (shown.isEmpty()) Text("No ride matches", style = RtType.body, color = RtColors.TextSecondary, modifier = Modifier.padding(12.dp))
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(26.dp)).background(RtColors.SurfaceRaised)
+            .clickable(role = Role.Button) { calendar = true }.padding(vertical = 14.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = RtColors.TextPrimary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Older rides · Calendar", style = RtType.button, color = RtColors.TextPrimary)
+    }
+}
+
+/** A month at a time: days you rode are marked; tap one for its rides. */
+@Composable
+private fun RideCalendar(rides: List<StudioRide>, onPick: (String) -> Unit, onBack: () -> Unit) {
+    val zone = ZoneId.systemDefault()
+    val byDay = remember(rides) { rides.groupBy { Instant.ofEpochMilli(it.startMillis).atZone(zone).toLocalDate() } }
+    var month by remember { mutableStateOf(YearMonth.now()) }
+    var day by remember { mutableStateOf<LocalDate?>(null) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Back to recent rides", tint = RtColors.TextPrimary) }
+        Text("Older rides", style = RtType.bodyStrong, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { month = month.minusMonths(1); day = null }) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Month before", tint = RtColors.TextPrimary) }
+        val inMonth = rides.count { YearMonth.from(Instant.ofEpochMilli(it.startMillis).atZone(zone)) == month }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())), style = RtType.bodyStrong, color = RtColors.TextPrimary)
+            Text(if (inMonth == 1) "1 ride" else "$inMonth rides", style = RtType.caption, color = RtColors.TextSecondary)
+        }
+        IconButton(onClick = { month = month.plusMonths(1); day = null }, enabled = month < YearMonth.now()) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Month after", tint = if (month < YearMonth.now()) RtColors.TextPrimary else RtColors.TextTertiary)
+        }
+    }
+    Row { listOf("M", "T", "W", "T", "F", "S", "S").forEach { Text(it, style = RtType.label, color = RtColors.TextTertiary, textAlign = TextAlign.Center, modifier = Modifier.weight(1f)) } }
+    val first = month.atDay(1)
+    val lead = first.dayOfWeek.value - 1
+    val cells = List(lead) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        cells.chunked(7).forEach { week ->
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                week.forEach { d ->
+                    val ridden = d?.let { byDay[it] }.orEmpty()
+                    Box(
+                        Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (ridden.isNotEmpty()) RtColors.SurfaceRaised else Color.Transparent)
+                            .then(if (d != null && d == day) Modifier.border(2.dp, RtColors.Primary, RoundedCornerShape(10.dp)) else Modifier)
+                            .then(if (ridden.isNotEmpty()) Modifier.clickable(role = Role.Button) { if (ridden.size == 1) onPick(ridden.first().id) else day = d } else Modifier),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (ridden.isNotEmpty()) Thumb(ridden.first().thumbs.firstOrNull(), Modifier.fillMaxSize().alpha(0.55f))
+                        d?.let { Text("${it.dayOfMonth}", style = RtType.caption, color = if (ridden.isNotEmpty()) RtColors.TextPrimary else RtColors.TextTertiary) }
+                    }
+                }
+                repeat(7 - week.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+    day?.let { d ->
+        byDay[d].orEmpty().forEach { r ->
+            Text(
+                RidePlaceNames.listTitle(r.name, r.startMillis), style = RtType.body, color = RtColors.TextPrimary,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp)).background(RtColors.SurfaceRaised).clickable(role = Role.Button) { onPick(r.id) }.padding(12.dp),
+            )
+        }
+    }
+}
+
+// ---- The chat -----------------------------------------------------------------------------------
+
+/**
+ * Ask Studio, about one ride (or every ride with the All rides chip). An ask is written by Gemini,
+ * then made straight into the ride's row; its card here opens it once it's made.
+ */
+@Composable
+internal fun AskChat(
+    ride: StudioRide,
+    lines: List<ChatLine>,
+    tiles: List<RowTile>,
+    everyRide: Boolean,
+    onEveryRide: (Boolean) -> Unit,
+    onSend: (String) -> Unit,
+    onOpen: (RowTile) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    Text(if (everyRide) "Across all your rides" else "About ${rideLabel(ride)}", style = RtType.caption, color = RtColors.TextSecondary)
+    Column(Modifier.heightIn(min = 120.dp, max = 380.dp).verticalScroll(rememberScrollState()).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (lines.isEmpty()) {
+            Text("Say what you want: “15 s, funny, the bit where the bus cut in”. It's made into this ride's row.", style = RtType.body, color = RtColors.TextSecondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                listOf("15 s, funny", "Just the downshifts", "With music, no talking").forEach { ex ->
+                    Text(ex, style = RtType.caption, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, RtColors.Primary, RoundedCornerShape(50)).clickable(role = Role.Button) { text = ex }.padding(horizontal = 12.dp, vertical = 7.dp))
+                }
+            }
+        }
+        lines.forEach { l ->
+            if (l.fromRider) {
+                Text(
+                    l.text, style = RtType.body, color = RtColors.TextPrimary,
+                    modifier = Modifier.fillMaxWidth().padding(start = 48.dp).clip(RoundedCornerShape(16.dp)).background(RtColors.PrimaryContainer).padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(l.text, style = RtType.body, color = RtColors.TextPrimary)
+                    val t = l.reel?.let { title -> tiles.firstOrNull { it.title == title && it.source == ReelSource.ASKED } }
+                    if (t != null) {
+                        val ready = t.state in setOf(TileState.NEW, TileState.READY, TileState.POSTED)
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RtColors.SurfaceRaised)
+                                .then(if (ready) Modifier.clickable(role = Role.Button, onClickLabel = "Watch") { onOpen(t) } else Modifier).padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Thumb(t.thumb, Modifier.size(width = 40.dp, height = 70.dp).clip(RoundedCornerShape(8.dp)))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(t.title, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    when (t.state) {
+                                        TileState.MAKING -> "Making… ${t.progress ?: 0}%"
+                                        TileState.QUEUED -> "Waiting to make"
+                                        TileState.FAILED -> "Couldn't make it: Try again in the row"
+                                        else -> "Watch ›"
+                                    },
+                                    style = RtType.caption, color = if (ready) RtColors.Primary else RtColors.TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val send = { val t = text.trim(); if (t.isNotEmpty()) { onSend(t); text = "" } }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(RtColors.Background)
+            .border(1.dp, RtColors.Primary, RoundedCornerShape(26.dp)).padding(start = 16.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            text, { text = it.take(300) },
+            singleLine = true,
+            textStyle = RtType.body.copy(color = RtColors.TextPrimary),
+            cursorBrush = SolidColor(RtColors.Primary),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { send() }),
+            modifier = Modifier.weight(1f).padding(vertical = 12.dp).semantics { contentDescription = "Ask Studio" },
+            decorationBox = { f -> Box { if (text.isEmpty()) Text(if (everyRide) "Ask across all rides" else "Ask for a Reel", style = RtType.body, color = RtColors.TextTertiary, maxLines = 1); f() } },
+        )
+        Text(
+            "All rides", style = RtType.caption, color = if (everyRide) RtColors.Primary else RtColors.TextSecondary,
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (everyRide) RtColors.PrimaryContainer else Color.Transparent)
+                .border(1.dp, if (everyRide) RtColors.Primary else RtColors.Outline, RoundedCornerShape(50))
+                .clickable(role = Role.Switch, onClickLabel = if (everyRide) "Only this ride" else "Ask across all rides") { onEveryRide(!everyRide) }.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+        if (text.isNotBlank()) IconButton(onClick = { send() }) { Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = RtColors.Primary) }
+    }
+}

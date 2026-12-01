@@ -38,6 +38,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
 
+/** A piece being made or waiting: its title, its ride, and whether the rider asked for it in the chat. */
+data class PieceInfo(val title: String, val rideId: String?, val asked: Boolean)
+
 /** A piece that couldn't be made: enough to show it in its ride's row and try it again. */
 data class FailedPiece(val id: String, val title: String, val rideId: String?, val idea: String?, val asked: Boolean, val why: String)
 
@@ -60,8 +63,8 @@ data class MakerState(
     val next: List<Pair<String, String>> = emptyList(),
     /** Made since the app started, newest first: (id, title). */
     val ready: List<Pair<String, String>> = emptyList(),
-    /** The ride of each piece being made or waiting: id → ride id (null for phone videos). */
-    val rides: Map<String, String?> = emptyMap(),
+    /** Each piece being made or waiting: id → its ride (null for phone videos) and whether it was asked for. */
+    val pieces: Map<String, PieceInfo> = emptyMap(),
     /** Pieces that couldn't be made since the app started, newest first (a ride's row offers Try again). */
     val failedPieces: List<FailedPiece> = emptyList(),
 ) {
@@ -119,7 +122,7 @@ class ReelMaker(
         if (jobs.isEmpty()) return
         synchronized(pending) { pending.addAll(jobs) }
         save()
-        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting(), rides = ridesOf()) }
+        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting(), pieces = piecesOf()) }
         start(service)
     }
 
@@ -156,13 +159,14 @@ class ReelMaker(
             _state.update { it.copy(current = null, currentId = null, progress = null) }
             if (synchronized(pending) { pending.isNotEmpty() }) start()
         }
-        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting(), rides = ridesOf()) }
+        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting(), pieces = piecesOf()) }
         save()
     }
 
     private fun waiting(): List<Pair<String, String>> = synchronized(pending) { pending.map { it.project.id to it.project.title } }
 
-    private fun ridesOf(): Map<String, String?> = (listOfNotNull(current) + synchronized(pending) { pending.toList() }).associate { it.project.id to it.project.rideId }
+    private fun piecesOf(): Map<String, PieceInfo> = (listOfNotNull(current) + synchronized(pending) { pending.toList() })
+        .associate { it.project.id to PieceInfo(it.project.title, it.project.rideId, it.project.asked) }
 
     /** Takes a failed piece off the list (tried again, or dismissed). */
     fun dismissFailed(id: String) = _state.update { s -> s.copy(failedPieces = s.failedPieces.filterNot { it.id == id }) }
@@ -219,7 +223,7 @@ class ReelMaker(
             }
             val job = synchronized(pending) { pending.removeFirstOrNull() } ?: break
             current = job
-            _state.update { it.copy(current = job.project.title, currentId = job.project.id, progress = 0, queued = synchronized(pending) { pending.size }, next = waiting(), rides = ridesOf()) }
+            _state.update { it.copy(current = job.project.title, currentId = job.project.id, progress = 0, queued = synchronized(pending) { pending.size }, next = waiting(), pieces = piecesOf()) }
             notify(job.project.title, 0)
             try {
                 val saved = kotlinx.coroutines.coroutineScope {

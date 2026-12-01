@@ -337,6 +337,7 @@ fun RideTrackNavHost(
                         onOpenSettings = { nav.navigate(Routes.STUDIO_SETTINGS) },
                         onOpenPaywall = { nav.navigate(Routes.PAYWALL) },
                         onOpenStoryboard = { nav.navigate(Routes.STORYBOARD) },
+                        onOpenReview = { reel, ride -> nav.navigate(Routes.review(reel, ride)) },
                     ) }
                 }
                 composable(Routes.STUDIO_FOR, arguments = listOf(navArgument("rideId") { type = NavType.StringType })) { entry ->
@@ -353,6 +354,7 @@ fun RideTrackNavHost(
                         startRide = entry.arguments?.getString("rideId"),
                         onBack = { nav.popBackStack() },
                         onOpenStoryboard = { nav.navigate(Routes.STORYBOARD) },
+                        onOpenReview = { reel, ride -> nav.navigate(Routes.review(reel, ride)) },
                     ) }
                 }
                 composable(Routes.RIDES_MAP) {

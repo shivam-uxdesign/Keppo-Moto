@@ -7,6 +7,9 @@ import com.ridetrack.app.studio.IdeaCard
 import com.ridetrack.app.studio.StudioHomeActions
 import com.ridetrack.app.studio.StudioHomeContent
 import com.ridetrack.app.studio.StudioRide
+import com.ridetrack.app.studio.RowTile
+import com.ridetrack.app.studio.TileState
+import com.ridetrack.app.studio.ReelSource
 import com.ridetrack.app.ui.theme.RideTrackTheme
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,6 +44,30 @@ class StudioShots {
         ),
         StudioRide(id = "r2", name = "Lonavala Sunday", startMillis = now - 2 * day, endMillis = now - 2 * day + 7_200_000, distanceM = 120_000.0, clips = 40, talking = 9, thumbs = emptyList()),
     )
+
+    private val row = mapOf(
+        "r1" to listOf(
+            RowTile("m", "Bhai, bus ko dekho", ReelSource.ASKED, TileState.MAKING, progress = 62),
+            RowTile("f", "The flyover, slow", ReelSource.STUDIO, TileState.FAILED, idea = "The flyover, slow", why = "Codec"),
+            RowTile("a", "Paani nahi piya", ReelSource.STUDIO, TileState.NEW, durationMs = 18_000),
+            RowTile("b", "Tooooo!", ReelSource.STUDIO, TileState.POSTED, durationMs = 8_000),
+        ),
+    )
+
+    @Test fun reels() = captureRoboImage("build/shots/studio-reels.png") {
+        RideTrackTheme(dark = true) { StudioHomeContent(none, rides, emptySet(), 3, {}, {}, {}, {}, {}, {}, { _, _, _ -> }, ready = 2, tiles = row) }
+    }
+
+    @Test fun justRode() = captureRoboImage("build/shots/studio-just-rode.png") {
+        val fresh = rides.first().copy(ideas = emptyList(), unread = 2)
+        RideTrackTheme(dark = true) {
+            StudioHomeContent(none, listOf(fresh), emptySet(), 0, {}, {}, {}, {}, {}, {}, { _, _, _ -> }, working = mapOf("r1" to "Reading what you said"), tiles = mapOf("r1" to listOf(RowTile("q", "The long one", ReelSource.STUDIO, TileState.QUEUED))))
+        }
+    }
+
+    @Test fun plan() = captureRoboImage("build/shots/studio-plan.png") {
+        RideTrackTheme(dark = true) { StudioHomeContent(none, rides, emptySet(), 3, {}, {}, {}, {}, {}, {}, { _, _, _ -> }, startPlan = true, planView = { androidx.compose.material3.Text("(storyboards, series and gear)", color = androidx.compose.ui.graphics.Color.White) }) }
+    }
 
     @Composable
     private fun Home(dark: Boolean) = RideTrackTheme(dark = dark) {

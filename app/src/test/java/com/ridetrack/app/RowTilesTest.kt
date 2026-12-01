@@ -1,0 +1,44 @@
+package com.ridetrack.app
+
+import com.ridetrack.app.studio.FailedPiece
+import com.ridetrack.app.studio.MakerState
+import com.ridetrack.app.studio.PieceInfo
+import com.ridetrack.app.studio.ReelProject
+import com.ridetrack.app.studio.ReelSource
+import com.ridetrack.app.studio.RowTiles
+import com.ridetrack.app.studio.StudioOptions
+import com.ridetrack.app.studio.StudioPlan
+import com.ridetrack.app.studio.TileState
+import com.ridetrack.app.studio.Vibe
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class RowTilesTest {
+    private fun reel(id: String, ride: String?, created: Long, posted: Boolean = false, asked: Boolean = false) = ReelProject(
+        id = id, rideId = ride, createdAt = created, updatedAt = created, title = "T$id", series = "", episode = 1, hookLine = "", postCaption = "", story = null,
+        options = StudioOptions(), musicUri = null, musicName = null, plan = StudioPlan(emptyList(), Vibe.HYPE), takes = emptyList(), tips = emptyList(),
+        durationMs = 10_000, idea = "T$id", posted = posted, asked = asked,
+    )
+
+    @Test
+    fun `a ride's row shows being made first, then what failed, then its Reels newest first`() {
+        val maker = MakerState(
+            current = "Bus", currentId = "m1", progress = 40,
+            pieces = mapOf("m1" to PieceInfo("Bus", "r", asked = true), "q1" to PieceInfo("Long", "r", asked = false), "x" to PieceInfo("Other ride", "r2", asked = false)),
+            failedPieces = listOf(FailedPiece("f1", "Flyover", "r", "Flyover", asked = false, why = "codec")),
+        )
+        val reels = listOf(reel("1", "r", 1), reel("2", "r", 2, posted = true), reel("3", "r", 3, asked = true), reel("4", "r2", 4))
+        val row = RowTiles.build("r", reels, maker, seen = setOf("1"))
+        assertEquals(listOf("m1", "q1", "f1", "3", "2", "1"), row.map { it.id })
+        assertEquals(listOf(TileState.MAKING, TileState.QUEUED, TileState.FAILED, TileState.NEW, TileState.POSTED, TileState.READY), row.map { it.state })
+        assertEquals(ReelSource.ASKED, row[0].source)
+        assertEquals(40, row[0].progress)
+        assertEquals(ReelSource.ASKED, row[3].source)
+    }
+
+    @Test
+    fun `a failed piece being made again shows once, as being made`() {
+        val maker = MakerState(pieces = mapOf("n" to PieceInfo("Flyover", "r", false)), failedPieces = listOf(FailedPiece("f1", "Flyover", "r", "Flyover", false, "x")))
+        assertEquals(listOf(TileState.QUEUED), RowTiles.build("r", emptyList(), maker, emptySet()).map { it.state })
+    }
+}

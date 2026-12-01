@@ -2,6 +2,7 @@ package com.ridetrack.app.studio.storyboard
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,7 +76,7 @@ private enum class Door(val title: String, val sub: String, val icon: ImageVecto
  * its stage and how much is filmed; duplicate or delete (after asking) any of them.
  */
 @Composable
-fun StoryboardListScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onGear: () -> Unit) {
+fun StoryboardListScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onGear: () -> Unit, embedded: Boolean = false) {
     val c = appContainer()
     val chats by c.storyboard.chats.collectAsStateWithLifecycle()
     val gear by c.storyboard.gear.collectAsStateWithLifecycle()
@@ -96,14 +97,19 @@ fun StoryboardListScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onGear: (
         }
     }
 
-    Column(Modifier.fillMaxSize().background(RtColors.Background).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    // In Studio's Plan view: no header of its own (Studio's is above it); series join the list.
+    val series by c.series.series.collectAsStateWithLifecycle()
+    val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
+    Column(Modifier.fillMaxSize().background(RtColors.Background).then(if (embedded) Modifier else Modifier.statusBarsPadding()).navigationBarsPadding()) {
+        if (!embedded) Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = RtColors.TextPrimary) }
             Text("Storyboard", style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
             if (!pro) Text("${c.storyboard.startedThisMonth()} of ${StoryboardEngine.FREE_CHATS_A_MONTH} this month", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(end = 12.dp))
+        } else if (!pro) {
+            Text("${c.storyboard.startedThisMonth()} of ${StoryboardEngine.FREE_CHATS_A_MONTH} plans this month", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { Text("START A REEL", style = RtType.label, color = RtColors.TextTertiary) }
+            item { Text(if (embedded) "PLAN A REEL" else "START A REEL", style = RtType.label, color = RtColors.TextTertiary) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Door.entries.chunked(2).forEach { row ->
@@ -163,6 +169,33 @@ fun StoryboardListScreen(onBack: () -> Unit, onOpen: (String) -> Unit, onGear: (
             }
             if (chats.isEmpty()) item {
                 Text("Your Reel plans show up here: the board, what's filmed, and the Reel they make.", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(top = 8.dp))
+            }
+            if (embedded) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("SERIES", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+                        Text("New", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { nav(com.ridetrack.app.ui.nav.Routes.series(com.ridetrack.app.ui.nav.Routes.NEW_SERIES)) }.padding(6.dp))
+                    }
+                }
+                items(series, key = { "series-" + it.id }) { se ->
+                    val eps = reels.filter { it.seriesId == se.id && it.deletedAt == null }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RtColors.Surface).clickable(role = Role.Button) { nav(com.ridetrack.app.ui.nav.Routes.series(se.id)) }.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(se.name, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                listOf(if (eps.size == 1) "1 episode" else "${eps.size} episodes", if (se.active) "Ep ${se.nextEpisode} next" else "Off").joinToString(" · "),
+                                style = RtType.caption, color = RtColors.TextSecondary,
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = RtColors.TextTertiary)
+                    }
+                }
+                if (series.isEmpty()) item {
+                    Text("A series is a format you post again and again (\u201cDelhi Commute Diaries\u201d): its episodes are found after each ride.", style = RtType.caption, color = RtColors.TextTertiary)
+                }
             }
         }
         Row(

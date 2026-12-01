@@ -157,6 +157,9 @@ class AppContainer(context: Context) {
         appScope.launch { journal.onRideSaved(ride) }
     }
 
+    /** Reels the rider has watched (the rest show as new in Studio). */
+    val reelsSeen by lazy { com.ridetrack.app.studio.ReelsSeen(appContext) }
+
     /** Studio's making: pieces made one after another in the background, with a notification. */
     val reelMaker: com.ridetrack.app.studio.ReelMaker by lazy {
         com.ridetrack.app.studio.ReelMaker(

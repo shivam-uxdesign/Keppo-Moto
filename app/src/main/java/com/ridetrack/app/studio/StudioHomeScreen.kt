@@ -375,6 +375,8 @@ fun StudioHomeScreen(
     onOpenStoryboard: () -> Unit = {},
     /** A saved Reel in the editor (an ask across all rides opens its result there). */
     onOpenSaved: (rideId: String, reelId: String) -> Unit = { _, _ -> },
+    /** A ride's Reels in the player, starting at [reelId]. */
+    onOpenReview: (reelId: String, rideId: String) -> Unit = { _, _ -> },
 ) {
     val c = com.ridetrack.app.ui.appContainer()
     val pro by c.entitlements.pro.collectAsStateWithLifecycle()
@@ -385,13 +387,12 @@ fun StudioHomeScreen(
     val consent by c.aiConsent.given.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
         Box(if (locked || !consent) Modifier.fillMaxSize().blur(18.dp) else Modifier.fillMaxSize()) {
-            StudioHomeBody(onOwnWay, onOpenPhone, onOpenReels, onOpenStyles, onOpenSearch, onOpenSettings, onOpenIdea, startRide, onBack, onOpenSaved)
+            StudioHomeBody(onOwnWay, onOpenPhone, onOpenReels, onOpenStyles, onOpenSearch, onOpenSettings, onOpenIdea, startRide, onBack, onOpenSaved, onOpenReview)
         }
         if (!consent) com.ridetrack.app.ui.pro.AiConsentCard(onNotNow = null)
         else if (locked) com.ridetrack.app.ui.pro.StudioLocked(com.ridetrack.app.pro.FreeReelRule.nextAt(usedAt, now), onOpenPaywall, onOpenReels = onOpenReels)
         else {
             if (!pro) com.ridetrack.app.ui.pro.FreeReelChip(onOpenPaywall, Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 16.dp))
-            com.ridetrack.app.studio.storyboard.StoryboardButton(onOpenStoryboard, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp))
         }
     }
 }
@@ -409,6 +410,7 @@ private fun StudioHomeBody(
     startRide: String?,
     onBack: (() -> Unit)?,
     onOpenSaved: (rideId: String, reelId: String) -> Unit,
+    onOpenReview: (reelId: String, rideId: String) -> Unit,
 ) {
     val vm = appViewModel { StudioHomeViewModel(it) }
     // Asking across all rides: its own screen over the feed.
@@ -420,6 +422,7 @@ private fun StudioHomeBody(
     val reels by com.ridetrack.app.ui.appContainer().reels.reels.collectAsStateWithLifecycle()
     val working by vm.working.collectAsStateWithLifecycle()
     val c = com.ridetrack.app.ui.appContainer()
+    val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
     val scope = rememberCoroutineScope()
     // Made by Studio and not watched yet; and what keeps coming back across rides (read off the main thread).
     val ready = remember(reels) { c.postPlan.queue(reels).size }
@@ -427,6 +430,12 @@ private fun StudioHomeBody(
     var themesSeen by remember { mutableStateOf(0) }
     var themeNote by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(reels.size, themesSeen) { themes = runCatching { Compilations.themes(c) }.getOrDefault(emptyList()) }
+    // Each ride's row: its Reels, what's being made for it, and what failed.
+    val maker by c.reelMaker.state.collectAsStateWithLifecycle()
+    val seen by c.reelsSeen.seen.collectAsStateWithLifecycle()
+    val tiles = remember(rides, reels, maker, seen) {
+        rides.orEmpty().associate { r -> r.id to RowTiles.build(r.id, reels, maker, seen) { id -> c.reels.cover(id).takeIf { it.isFile } } }
+    }
     StudioHomeContent(
         vm, rides, hidden, reels.count { it.deletedAt == null },
         onOwnWay, onOpenPhone, onOpenReels, onOpenStyles, onOpenSearch, onOpenSettings, onOpenIdea,
@@ -447,6 +456,13 @@ private fun StudioHomeBody(
             }
         },
         onSkipTheme = { t -> Compilations.dismiss(c.appContext, t.label); themesSeen++ },
+        tiles = tiles,
+        onOpenTile = { rideId, t -> c.reelsSeen.mark(t.id); onOpenReview(t.id, rideId) },
+        onRetry = { rideId, t ->
+            c.reelMaker.dismissFailed(t.id)
+            vm.makeIdea(rideId, t.idea ?: t.title, asked = t.source == ReelSource.ASKED) { askAll.note.value = it }
+        },
+        planView = { com.ridetrack.app.studio.storyboard.StoryboardListScreen(onBack = {}, onOpen = { nav(com.ridetrack.app.ui.nav.Routes.storyboardChat(it)) }, onGear = { nav(com.ridetrack.app.ui.nav.Routes.STORYBOARD_GEAR) }, embedded = true) },
     )
     if (asking != null) AskAllSheet(askAll, onOpenReel = onOpenSaved, onNote = { askAll.note.value = it })
 }
@@ -487,6 +503,13 @@ internal fun StudioHomeContent(
     onSkipTheme: (Theme) -> Unit = {},
     /** Open with the ask on All rides (screenshots). */
     startEveryRide: Boolean = false,
+    /** Each ride's row: made, being made, failed (ride id → tiles). */
+    tiles: Map<String, List<RowTile>> = emptyMap(),
+    onOpenTile: (rideId: String, tile: RowTile) -> Unit = { _, _ -> },
+    onRetry: (rideId: String, tile: RowTile) -> Unit = { _, _ -> },
+    /** The Plan view (storyboards, series, gear). */
+    planView: @Composable () -> Unit = {},
+    startPlan: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     // An idea Gemini wrote opens in the editor only while the feed is on screen (not after leaving it).
@@ -505,297 +528,69 @@ internal fun StudioHomeContent(
     LaunchedEffect(message) { message?.let { note = it; onMessageShown() } }
     // Where the Ask box looks: this ride, or every ride.
     var everyRide by rememberSaveable { mutableStateOf(startEveryRide) }
-    var allRides by remember { mutableStateOf(false) }
     var quick by remember { mutableStateOf<IdeaCard?>(null) }
     var undo by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(undo) { if (undo != null) { delay(4_000); undo = null } }
 
     val list = rides
     fun visible(r: StudioRide) = r.ideas.filter { "${r.id}|${it.title}" !in hidden }
+    var plan by rememberSaveable { mutableStateOf(startPlan) }
+    var switching by remember { mutableStateOf(false) }
+    var chatting by remember { mutableStateOf(false) }
+    // Each ride's chat, while Studio is open.
+    val chats = remember { androidx.compose.runtime.mutableStateMapOf<String, List<ChatLine>>() }
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = RtDimens.screenPadding)) {
-            // ---- top bar: the title, then + (a new Reel), Search, Your Reels, more
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                onBack?.let { RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = it) }
-                Text("Studio", style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
-                RoundIcon(Icons.Outlined.Search, "Search your clips", onClick = onOpenSearch)
-                RoundIcon(Icons.Outlined.MoreHoriz, "More") { more = true }
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Column(Modifier.padding(horizontal = RtDimens.screenPadding)) {
+                // ---- top bar: the title, the Library (every Reel), more
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    onBack?.let { RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = it) }
+                    Text("Studio", style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
+                    Box {
+                        RoundIcon(Icons.Outlined.VideoLibrary, "Library, every Reel", onClick = onOpenReels)
+                        if (ready > 0) Box(Modifier.align(Alignment.TopEnd).size(10.dp).clip(RoundedCornerShape(50)).background(RtColors.Primary))
+                    }
+                    RoundIcon(Icons.Outlined.MoreHoriz, "More") { more = true }
+                }
+                ReelsPlanSwitch(plan) { plan = it }
+                Spacer(Modifier.height(8.dp))
+                pill { making = true }
             }
-            pill { making = true }
+            if (plan) {
+                Box(Modifier.weight(1f)) { planView() }
+                return@Column
+            }
             if (list == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = RtColors.Primary, strokeWidth = 2.dp) }
                 return@Column
             }
             if (list.isEmpty()) {
-                EmptyState(
-                    title = "No rides with clips yet",
-                    message = "Turn on Moments on Home before a ride. Rides with 2 or more clips show up here with ideas. Or tap + to make a Reel from your own videos.",
-                    icon = Icons.Outlined.Movie,
-                )
+                Box(Modifier.padding(horizontal = RtDimens.screenPadding)) {
+                    EmptyState(
+                        title = "No rides with clips yet",
+                        message = "Turn on Moments on Home before a ride. After the ride, Studio makes its best Reels here. Or make one from your own videos (More › New Reel).",
+                        icon = Icons.Outlined.Movie,
+                    )
+                }
                 return@Column
             }
-            // The ride shown: the one picked, else the newest with ideas.
-            val ride = list.firstOrNull { it.id == picked } ?: list.firstOrNull { visible(it).isNotEmpty() } ?: list.first()
-            val ideas = visible(ride)
-            // Asked for a ride that has fewer than 2 clips: say why another ride shows.
-            if (startRide != null && picked == startRide && list.none { it.id == startRide }) {
-                Text(
-                    "That ride needs 2 or more clips for Studio. Showing your latest ride with clips.",
-                    style = RtType.caption,
-                    color = RtColors.Warning,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-            }
-
-            // ---- Your Reels, and the edit left off last
-            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)
-                        .clickable(role = Role.Button, onClickLabel = "Your Reels", onClick = onOpenReels).padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(RtColors.Primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.VideoLibrary, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Your Reels", style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1)
-                        Text(if (ready > 0) "$ready ready to watch" else "$made made", style = RtType.caption, color = if (ready > 0) RtColors.Primary else RtColors.TextSecondary, maxLines = 1)
-                    }
-                }
-                list.flatMap { r -> visible(r).filter { it.draftAt != null }.map { r to it } }.maxByOrNull { it.second.draftAt ?: 0 }?.let { (r, idea) ->
-                    Row(
-                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)
-                            .clickable(role = Role.Button, onClickLabel = "Continue editing") { onOpenIdea(r.id, idea.title, false) }.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        com.ridetrack.app.ui.moments.Thumb(idea.thumb, Modifier.size(width = 26.dp, height = 34.dp).clip(RoundedCornerShape(6.dp)))
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(idea.title, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Continue editing", style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1)
-                        }
-                    }
-                } ?: Spacer(Modifier.weight(1f))
-            }
-
-            // ---- the rides, newest first
-            val shownRides = list.take(12).let { top -> if (top.any { it.id == ride.id }) top else top + ride }
-            val rideRow = androidx.compose.foundation.lazy.rememberLazyListState()
-            LaunchedEffect(ride.id) { shownRides.indexOfFirst { it.id == ride.id }.takeIf { it > 0 }?.let { rideRow.animateScrollToItem(it) } }
-            LazyRow(state = rideRow, modifier = Modifier.alpha(if (everyRide) 0.4f else 1f), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 8.dp)) {
-                items(shownRides, key = { it.id }) { r ->
-                    val on = r.id == ride.id
-                    val bg by animateColorAsState(if (on) RtColors.PrimaryContainer else RtColors.Surface, label = "ride")
-                    val n = visible(r).size
-                    Column(
-                        Modifier.widthIn(max = 170.dp).clip(RoundedCornerShape(14.dp)).background(bg)
-                            .border(1.dp, if (on) RtColors.Primary else RtColors.Outline, RoundedCornerShape(14.dp))
-                            .clickable(role = Role.Tab, onClickLabel = "Show its ideas") { picked = r.id }.padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text(com.ridetrack.app.ride.RidePlaceNames.listTitle(r.name, r.startMillis), style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${Format.rideDate(r.startMillis)} · " + if (n > 0) "$n idea${if (n > 1) "s" else ""}" else "no ideas yet", style = RtType.caption, color = if (on) RtColors.TextPrimary else RtColors.TextTertiary, maxLines = 1)
-                    }
-                }
-                if (list.size > 1) {
-                    item {
-                        Box(
-                            Modifier.height(54.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(14.dp))
-                                .clickable(role = Role.Button) { allRides = true }.padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) { Text("All rides ›", style = RtType.caption, color = RtColors.TextSecondary) }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-
-            // ---- its ideas: one big card at a time
-            val pager = rememberPagerState(pageCount = { ideas.size })
-            LaunchedEffect(ride.id) { pager.scrollToPage(0) }
-            Text(
-                listOfNotNull("${ride.clips} clips", ride.talking.takeIf { it > 0 }?.let { "$it with your voice" }, ideas.size.takeIf { it > 1 }?.let { "idea ${pager.currentPage + 1} of $it" }).joinToString(" · "),
-                style = RtType.caption,
-                color = RtColors.TextSecondary,
+            // The ride shown: the one picked, else the latest.
+            val ride = list.firstOrNull { it.id == picked } ?: list.first()
+            val rowTiles = tiles[ride.id].orEmpty()
+            val inRow = rowTiles.filter { it.state in setOf(TileState.MAKING, TileState.QUEUED, TileState.FAILED) }.map { it.title }.toSet()
+            RideReels(
+                ride, rowTiles,
+                ideas = visible(ride).filter { !it.made && it.title !in inRow },
+                working = working[ride.id],
+                onSwitch = { switching = true },
+                onOpen = { onOpenTile(ride.id, it) },
+                onRetry = { onRetry(ride.id, it) },
+                onMake = { idea -> vm.makeIdea(ride.id, idea.title, asked = false) { note = it } },
+                onHold = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); quick = it },
+                onFindIdeas = { vm.findIdeas(ride.id) { note = it } },
+                modifier = Modifier.weight(1f).padding(top = 12.dp),
             )
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.weight(1f).fillMaxWidth().alpha(if (everyRide) 0.4f else 1f)) {
-                if (ideas.isEmpty()) {
-                    Column(
-                        Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(22.dp)).padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text("No ideas for this ride yet", style = RtType.headline, color = RtColors.TextPrimary)
-                        val doing = working[ride.id]
-                        if (doing != null) {
-                            // Found right here: the cards appear when Gemini answers.
-                            CircularProgressIndicator(color = RtColors.Primary, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
-                            Text(doing, style = RtType.body, color = RtColors.TextSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            Text("You can leave this screen: the ideas will be here.", style = RtType.caption, color = RtColors.TextTertiary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        } else {
-                            Text(ride.waiting ?: "${ride.clips} clips. Gemini reads them and suggests what to make.", style = RtType.body, color = RtColors.TextSecondary)
-                            Text(
-                                "Find ideas",
-                                style = RtType.button,
-                                color = RtColors.OnPrimary,
-                                modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(RtColors.Primary)
-                                    .clickable(role = Role.Button) { vm.findIdeas(ride.id) { note = it } }.padding(horizontal = 22.dp, vertical = 12.dp),
-                            )
-                        }
-                    }
-                } else {
-                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        VerticalPager(pager, Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(22.dp)), pageSpacing = 12.dp, key = { ideas.getOrNull(it)?.title ?: "$it" }) { page ->
-                            val idea = ideas[page]
-                            IdeaCardView(
-                                idea,
-                                onOpen = { onOpenIdea(ride.id, idea.title, false) },
-                                onHold = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); quick = idea },
-                                onHide = { vm.hide(ride.id, idea.title); undo = ride.id to idea.title },
-                            )
-                        }
-                        // Where you are in the ride's ideas.
-                        Column(Modifier.align(Alignment.CenterVertically), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ideas.indices.take(12).forEach { i ->
-                                val h by animateDpAsState(if (i == pager.currentPage) 22.dp else 6.dp, label = "dot")
-                                Box(Modifier.width(6.dp).height(h).clip(RoundedCornerShape(3.dp)).background(if (i == pager.currentPage) RtColors.Primary else RtColors.Outline))
-                            }
-                        }
-                    }
-                }
-            }
-            if (ideas.isNotEmpty() && !everyRide) {
-                val idea = ideas.getOrNull(pager.currentPage)
-                if (idea != null) {
-                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (idea.made) "Open this Reel" else "Make this Reel",
-                            style = RtType.button,
-                            color = RtColors.OnPrimary,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(RtColors.Primary)
-                                .clickable(role = Role.Button) { onOpenIdea(ride.id, idea.title, !idea.made) }.padding(vertical = 12.dp),
-                        )
-                        Text(
-                            "Edit",
-                            style = RtType.button,
-                            color = RtColors.TextPrimary,
-                            modifier = Modifier.clip(RoundedCornerShape(24.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(24.dp))
-                                .clickable(role = Role.Button) { onOpenIdea(ride.id, idea.title, false) }.padding(horizontal = 20.dp, vertical = 12.dp),
-                        )
-                    }
-                }
-                Text("Swipe up for the next idea · left to hide · hold for options", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp))
-            }
-            // ---- ask for something
-            // Typed right here: Gemini writes it, it goes first in the ride's ideas and opens in the
-            // editor (if the feed is still on screen).
-            var ask by remember(ride.id) { mutableStateOf("") }
-            val busy = working[ride.id]
-            val send = {
-                val t = ask.trim()
-                if (t.isNotEmpty() && everyRide) {
-                    askAll?.let { ask = ""; it(t) }
-                } else if (t.isNotEmpty() && busy == null) {
-                    val rideId = ride.id
-                    ask = ""
-                    vm.ask(rideId, t, say = { note = it }) { title ->
-                        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) onOpenIdea(rideId, title, false)
-                    }
-                }
-            }
-            // What Gemini is doing for this ride, while there are ideas on screen (the empty card says it otherwise).
-            if (busy != null && ideas.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(color = RtColors.Primary, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                    Text(busy, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            // Where the ask looks: this ride (as before) or every ride.
-            Row(
-                Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(12.dp)).background(RtColors.Surface)
-                    .border(1.dp, RtColors.Outline, RoundedCornerShape(12.dp)).padding(3.dp).semantics { contentDescription = "Where the ask looks" },
-            ) {
-                listOf(false to "This ride", true to "All rides").forEach { (all, label) ->
-                    val on = everyRide == all
-                    Text(
-                        label,
-                        style = RtType.button,
-                        color = if (on) RtColors.Primary else RtColors.TextSecondary,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (on) RtColors.PrimaryContainer else Color.Transparent)
-                            .clickable(role = Role.RadioButton) { everyRide = all }.padding(vertical = 9.dp),
-                    )
-                }
-            }
-            if (everyRide && noticed != null) {
-                Column(
-                    Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text("STUDIO NOTICED ACROSS YOUR RIDES", style = RtType.label, color = RtColors.TextTertiary)
-                    Text(noticed.title, style = RtType.bodyStrong, color = RtColors.TextPrimary)
-                    Text(
-                        (if (noticed.said) "${noticed.hits.size} clips" else "In ${noticed.hits.size} clips") + " from ${noticed.rides} rides, cut into one compilation",
-                        style = RtType.caption,
-                        color = RtColors.TextSecondary,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Make it", style = RtType.button, color = RtColors.OnPrimary, modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(RtColors.Primary).clickable(role = Role.Button) { onMakeTheme(noticed) }.padding(horizontal = 16.dp, vertical = 8.dp))
-                        Text("Not now", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { onSkipTheme(noticed) }.padding(vertical = 8.dp))
-                    }
-                }
-            }
-            if (everyRide) {
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("all my downshifts", "every time I said Tooooo", "the rainy bits", "hard braking last month").forEach { ex ->
-                        Choice(ex, false) { ask = ex }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                Modifier.weight(1f).padding(vertical = 10.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(RtColors.Surface)
-                    .border(1.dp, if (everyRide) RtColors.Primary else RtColors.Outline, RoundedCornerShape(24.dp)).padding(start = 16.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(18.dp))
-                androidx.compose.foundation.text.BasicTextField(
-                    value = ask,
-                    onValueChange = { ask = it.take(300) },
-                    textStyle = RtType.body.copy(color = RtColors.TextPrimary),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(RtColors.Primary),
-                    singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
-                        imeAction = androidx.compose.ui.text.input.ImeAction.Send,
-                    ),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { send() }),
-                    modifier = Modifier.weight(1f).padding(vertical = 12.dp).semantics { contentDescription = if (everyRide) "Ask across all rides" else "Ask for something for this ride" },
-                    decorationBox = { field ->
-                        Box {
-                            if (ask.isEmpty()) Text(if (everyRide) "Ask across all rides, e.g. \"all my downshifts\"" else "Ask for something, e.g. \"15 s, funny, the water\"", style = RtType.body, color = RtColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            field()
-                        }
-                    },
-                )
-                if (ask.isNotBlank()) {
-                    IconButton(onClick = { send() }) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Make it", tint = RtColors.Primary)
-                    }
-                }
-            }
-            // A new Reel from your own videos (was + in the top bar).
-            Row(
-                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(24.dp))
-                    .clickable(role = Role.Button, onClickLabel = "New Reel from your videos") { newReel = true }.padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(18.dp))
-                Text(" New", style = RtType.button, color = RtColors.TextPrimary)
-            }
-            }
+            AskBar({ chatting = true }, Modifier.padding(horizontal = RtDimens.screenPadding, vertical = 10.dp))
         }
 
         // ---- "Idea hidden · Undo"
@@ -810,6 +605,35 @@ internal fun StudioHomeContent(
             Text(note.orEmpty(), style = RtType.body, color = RtColors.OnInverse, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RtColors.Inverse).padding(horizontal = 14.dp, vertical = 12.dp))
         }
 
+        val current = list?.firstOrNull { it.id == picked } ?: list?.firstOrNull()
+        StudioSheet(switching, { switching = false }, title = "Switch ride") {
+            list?.let { l ->
+                RideSwitch(l, current?.id, newOf = { id -> tiles[id].orEmpty().count { it.state == TileState.NEW } }) { picked = it; switching = false }
+            }
+        }
+        StudioSheet(chatting && current != null, { chatting = false }, title = "Ask Studio") {
+            current?.let { r ->
+                fun put(l: List<ChatLine>) { chats[r.id] = l }
+                AskChat(
+                    r, chats[r.id].orEmpty(), tiles[r.id].orEmpty(), everyRide, { everyRide = it },
+                    onSend = { t ->
+                        put(chats[r.id].orEmpty() + ChatLine(true, t))
+                        when {
+                            everyRide -> askAll?.let { chatting = false; it(t) } ?: put(chats[r.id].orEmpty() + ChatLine(false, "Asking across all rides isn't on in this build."))
+                            working[r.id] != null -> put(chats[r.id].orEmpty() + ChatLine(false, "Studio is still busy with this ride (${working[r.id]}). Ask again in a moment."))
+                            else -> {
+                                put(chats[r.id].orEmpty() + ChatLine(false, "Writing it…"))
+                                vm.ask(r.id, t, say = { msg -> put(chats[r.id].orEmpty().dropLast(1) + ChatLine(false, msg)) }) { title ->
+                                    put(chats[r.id].orEmpty().dropLast(1) + ChatLine(false, "\u201c$title\u201d is first in this ride's row now.", reel = title))
+                                    vm.makeIdea(r.id, title, asked = true) { msg -> put(chats[r.id].orEmpty() + ChatLine(false, msg)) }
+                                }
+                            }
+                        }
+                    },
+                    onOpen = { chatting = false; onOpenTile(r.id, it) },
+                )
+            }
+        }
         StudioSheet(newReel, { newReel = false }, title = "New Reel") {
             SheetRow("From your phone's videos", "Ones filmed on a ride get its speed and route") {
                 newReel = false
@@ -819,20 +643,12 @@ internal fun StudioHomeContent(
             list?.firstOrNull { it.id == picked }?.let { r -> SheetRow("From ${r.name}'s clips, your own way") { newReel = false; onOwnWay(r.id) } }
         }
         StudioSheet(more, { more = false }) {
+            SheetRow("New Reel", "From your phone's videos, saved clips, or a ride your own way") { more = false; newReel = true }
+            SheetRow("Search your clips", "What was said or seen in every clip") { more = false; onOpenSearch() }
             SheetRow("Styles", "Your looks, the brand kit") { more = false; onOpenStyles() }
-            SheetRow("Your Reels", "Made, drafts, saved clips, deleted") { more = false; onOpenReels() }
-            // Series: each one's folder, and starting one.
-            val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
-            val series by com.ridetrack.app.ui.appContainer().series.series.collectAsStateWithLifecycle()
-            series.forEach { se ->
-                SheetRow("Series · ${se.name}", if (se.active) "Its episodes · Ep ${se.nextEpisode} next" else "Off") { more = false; nav(com.ridetrack.app.ui.nav.Routes.series(se.id)) }
-            }
-            SheetRow("New series", "A name, what it's about and its look; episodes are found after each ride") {
-                more = false; nav(com.ridetrack.app.ui.nav.Routes.series(com.ridetrack.app.ui.nav.Routes.NEW_SERIES))
-            }
             val shown = list?.firstOrNull { it.id == picked } ?: list?.firstOrNull { visible(it).isNotEmpty() } ?: list?.firstOrNull()
             shown?.takeIf { visible(it).any { i -> !i.made && !i.fromClips } }?.let { r ->
-                SheetRow("Make all of ${r.name}'s ideas", "In the background; they'll be in Your Reels") {
+                SheetRow("Make all of this ride's ideas", "In the background, into its row") {
                     more = false
                     vm.makeAll(r.id) { n -> note = if (n == 0) "All its ideas are made already" else "Making $n in the background" }
                 }
@@ -857,63 +673,10 @@ internal fun StudioHomeContent(
                 // A peek: its opening clip plays.
                 idea.peek?.let { (file, at) -> Player(android.net.Uri.fromFile(file), Modifier.align(Alignment.CenterHorizontally), seek = at to idea.title.hashCode().toLong(), height = 240.dp) }
                 SheetRow("Open in the editor") { quick = null; r?.let { onOpenIdea(it.id, idea.title, false) } }
-                SheetRow("Make it now, ready to share", "In the background; it'll be in Your Reels") { quick = null; r?.let { onOpenIdea(it.id, idea.title, true) } }
+                SheetRow("Make it", "In the background, into the ride's row") { quick = null; r?.let { vm.makeIdea(it.id, idea.title, asked = false) { m -> note = m } } }
                 SheetRow("Hide this idea", danger = true) { quick = null; r?.let { vm.hide(it.id, idea.title); undo = it.id to idea.title } }
                 SheetRow("Report this idea", "Offensive, harmful or made up: Gemini wrote it") { quick = null; reporting = idea.title to (idea.why ?: "") }
             }
-        }
-        StudioSheet(allRides, { allRides = false }, title = "All rides") {
-            Column(Modifier.verticalScroll(rememberScrollState()).height(460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                list?.forEach { r ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RtColors.SurfaceRaised).clickable(role = Role.Button) { picked = r.id; allRides = false }.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { r.thumbs.take(2).forEach { Thumb(it, Modifier.size(width = 30.dp, height = 46.dp).clip(RoundedCornerShape(5.dp))) } }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(r.name, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${Format.rideDate(r.startMillis)} · ${Format.distance(r.distanceM)} · ${visible(r).size} ideas", style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** One idea, big: its first shot, what it is, why it works. Tap, hold, or swipe it left. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun IdeaCardView(idea: IdeaCard, onOpen: () -> Unit, onHold: () -> Unit, onHide: () -> Unit) {
-    var drag by remember { mutableFloatStateOf(0f) }
-    val dx by animateFloatAsState(drag, label = "swipe")
-    Box(
-        Modifier.fillMaxSize()
-            .graphicsLayer { translationX = dx; alpha = 1f - (kotlin.math.abs(dx) / 900f).coerceIn(0f, 0.6f) }
-            .clip(RoundedCornerShape(22.dp)).background(RtColors.Surface)
-            .pointerInput(idea.title) {
-                detectHorizontalDragGestures(
-                    onDragEnd = { if (drag < -160f) onHide() else drag = 0f },
-                    onDragCancel = { drag = 0f },
-                ) { _, d -> drag = (drag + d).coerceAtMost(0f) }
-            }
-            .combinedClickable(role = Role.Button, onClickLabel = "Open in the editor", onLongClickLabel = "Options", onLongClick = onHold, onClick = onOpen),
-    ) {
-        Thumb(idea.thumb, Modifier.fillMaxSize())
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(idea.format, style = RtType.caption, color = RtColors.OnPrimary, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(RtColors.Primary).padding(horizontal = 8.dp, vertical = 2.dp))
-            Text(Format.clock(idea.lengthSec * 1000L), style = RtType.caption, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 8.dp, vertical = 2.dp))
-            if (idea.made) Text("Made", style = RtType.caption, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 8.dp, vertical = 2.dp))
-            if (idea.draftAt != null) Text("Edited", style = RtType.caption, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 8.dp, vertical = 2.dp))
-            if (idea.fromClips) Text("From your clips", style = RtType.caption, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 8.dp, vertical = 2.dp))
-        }
-        Box(Modifier.align(Alignment.Center).size(64.dp).clip(RoundedCornerShape(32.dp)).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-        }
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB80A0A0B)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(idea.title, style = RtType.headline, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            idea.why?.let { Text(it, style = RtType.body, color = Color(0xFFC9C9CF), maxLines = 3, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
