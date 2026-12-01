@@ -148,6 +148,8 @@ internal interface StudioHomeActions {
     fun findIdeas(rideId: String, say: (String) -> Unit)
     /** Gemini writes [text] for the ride; it goes first in the ride's ideas and [written] gets its title. */
     fun ask(rideId: String, text: String, say: (String) -> Unit, written: (String) -> Unit)
+    /** Makes one of the ride's ideas in the background, into the ride's row; [asked]: from the chat. */
+    fun makeIdea(rideId: String, title: String, asked: Boolean, say: (String) -> Unit) {}
 }
 
 class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHomeActions {
@@ -271,6 +273,29 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
             engine.putFirst(sc)
             plansChanged.value++
             written(sc.title)
+        }
+    }
+
+    override fun makeIdea(rideId: String, title: String, asked: Boolean, say: (String) -> Unit) {
+        if (!c.studioOpen()) return say("This week's free Reel is made. Pro makes any idea, any time.")
+        viewModelScope.launch {
+            try {
+                val engine = StudioEngine(c, rideId)
+                engine.load()?.let { return@launch say(it) }
+                val pc = engine.pieces(engine.loadPlan().orEmpty()).firstOrNull { it.script.title == title }
+                    ?: return@launch say("That idea isn't in the ride's plan any more")
+                val s = StudioState(
+                    title = engine.card?.title.orEmpty(), options = c.studio.options,
+                    musicUri = c.studio.music?.first?.let(android.net.Uri::parse), musicName = c.studio.music?.second,
+                )
+                val job = engine.job(pc, s) ?: return@launch say("This ride's clips aren't on the phone any more")
+                c.reelMaker.enqueue(listOf(job.copy(project = job.project.copy(asked = asked))))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                c.errors.record("Studio make", "Couldn't start making \"$title\"", e)
+                say("Couldn't start making it: ${e.message ?: "something went wrong"}")
+            }
         }
     }
 

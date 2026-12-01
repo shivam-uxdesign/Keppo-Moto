@@ -61,4 +61,16 @@ class PostingTest {
         val p = reel("1", "Flyover", 12_400, 800).copy(youtubeTitle = "Rain #shorts", youtubeDescription = "Evening")
         assertEquals(p, ReelJson.read(ReelJson.write(p)))
     }
+
+    @Test
+    fun `a Reel says who made it, and an asked one keeps saying so`() {
+        val studio = reel("1", "Flyover", null).copy(idea = "Flyover")
+        assertEquals(com.ridetrack.app.studio.ReelSource.STUDIO, studio.source)
+        val asked = studio.copy(asked = true)
+        assertEquals(com.ridetrack.app.studio.ReelSource.ASKED, asked.source)
+        assertEquals(asked, ReelJson.read(ReelJson.write(asked)))
+        assertEquals(com.ridetrack.app.studio.ReelSource.VIDEOS, studio.copy(rideId = null).source)
+        assertEquals(com.ridetrack.app.studio.ReelSource.YOURS, studio.copy(idea = null).source)
+        assertTrue("asked" !in ReelJson.write(studio))
+    }
 }

@@ -38,6 +38,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
 
+/** A piece that couldn't be made: enough to show it in its ride's row and try it again. */
+data class FailedPiece(val id: String, val title: String, val rideId: String?, val idea: String?, val asked: Boolean, val why: String)
+
 /** One piece to make in the background: the project to save (its id set) and what the renderer needs. */
 data class MakeJob(val project: ReelProject, val input: RenderInput)
 
@@ -57,6 +60,10 @@ data class MakerState(
     val next: List<Pair<String, String>> = emptyList(),
     /** Made since the app started, newest first: (id, title). */
     val ready: List<Pair<String, String>> = emptyList(),
+    /** The ride of each piece being made or waiting: id → ride id (null for phone videos). */
+    val rides: Map<String, String?> = emptyMap(),
+    /** Pieces that couldn't be made since the app started, newest first (a ride's row offers Try again). */
+    val failedPieces: List<FailedPiece> = emptyList(),
 ) {
     val idle: Boolean get() = current == null && queued == 0 && holding == 0
 }
@@ -112,7 +119,7 @@ class ReelMaker(
         if (jobs.isEmpty()) return
         synchronized(pending) { pending.addAll(jobs) }
         save()
-        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting()) }
+        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting(), rides = ridesOf()) }
         start(service)
     }
 
@@ -149,11 +156,16 @@ class ReelMaker(
             _state.update { it.copy(current = null, currentId = null, progress = null) }
             if (synchronized(pending) { pending.isNotEmpty() }) start()
         }
-        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting()) }
+        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting(), rides = ridesOf()) }
         save()
     }
 
     private fun waiting(): List<Pair<String, String>> = synchronized(pending) { pending.map { it.project.id to it.project.title } }
+
+    private fun ridesOf(): Map<String, String?> = (listOfNotNull(current) + synchronized(pending) { pending.toList() }).associate { it.project.id to it.project.rideId }
+
+    /** Takes a failed piece off the list (tried again, or dismissed). */
+    fun dismissFailed(id: String) = _state.update { s -> s.copy(failedPieces = s.failedPieces.filterNot { it.id == id }) }
 
     /** How many are waiting before [id]; null when it isn't waiting. */
     fun waitingBefore(id: String): Int? = synchronized(pending) { pending.indexOfFirst { it.project.id == id }.takeIf { it >= 0 } }
@@ -183,7 +195,7 @@ class ReelMaker(
         worker?.cancel()
         current = null
         save()
-        _state.update { MakerState(holding = it.holding) }
+        _state.update { MakerState(holding = it.holding, failedPieces = it.failedPieces) }
         NotificationManagerCompat.from(context).cancel(NOTIFICATION)
     }
 
@@ -207,7 +219,7 @@ class ReelMaker(
             }
             val job = synchronized(pending) { pending.removeFirstOrNull() } ?: break
             current = job
-            _state.update { it.copy(current = job.project.title, currentId = job.project.id, progress = 0, queued = synchronized(pending) { pending.size }, next = waiting()) }
+            _state.update { it.copy(current = job.project.title, currentId = job.project.id, progress = 0, queued = synchronized(pending) { pending.size }, next = waiting(), rides = ridesOf()) }
             notify(job.project.title, 0)
             try {
                 val saved = kotlinx.coroutines.coroutineScope {
@@ -226,14 +238,16 @@ class ReelMaker(
                 throw e
             } catch (e: Exception) {
                 errors.record("Studio making", "Couldn't make \"${job.project.title}\"", e)
-                _state.update { it.copy(failed = it.failed + 1) }
+                val p = job.project
+                val piece = FailedPiece(p.id, p.title, p.rideId, p.idea, p.asked, e.message ?: e.javaClass.simpleName)
+                _state.update { it.copy(failed = it.failed + 1, failedPieces = (listOf(piece) + it.failedPieces).take(10)) }
                 _events.tryEmit(MakerEvent.Failed(job.project.id, job.project.title, e.message ?: e.javaClass.simpleName))
             }
             current = null
             save()
         }
         val s = _state.value
-        _state.update { MakerState(made = s.made, failed = s.failed, holding = it.holding, ready = it.ready) }
+        _state.update { MakerState(made = s.made, failed = s.failed, holding = it.holding, ready = it.ready, failedPieces = it.failedPieces) }
         done(s.made, s.failed)
     }
 

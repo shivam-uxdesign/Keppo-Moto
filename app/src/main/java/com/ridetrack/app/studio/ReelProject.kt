@@ -58,8 +58,28 @@ data class ReelProject(
     val postedAt: Long? = null,
     /** A Storyboard template (placeholders to fill); null for an ordinary Reel. */
     val template: TemplateInfo? = null,
+    /** Made from something the rider asked for in Studio's chat (not one of Studio's own ideas). */
+    val asked: Boolean = false,
 ) {
     val vibe: Vibe get() = options.vibe
+
+    /** Who made it, for its tag in Studio and the Library's Made by filter. */
+    val source: ReelSource get() = when {
+        template != null -> ReelSource.PLAN
+        rideId == null -> ReelSource.VIDEOS
+        asked -> ReelSource.ASKED
+        idea == null -> ReelSource.YOURS
+        else -> ReelSource.STUDIO
+    }
+}
+
+/** Who made a Reel: Studio on its own, the chat, a storyboard, the rider's own videos, or the rider in the editor. */
+enum class ReelSource(val label: String) {
+    STUDIO("Studio"),
+    ASKED("You asked"),
+    PLAN("Plan"),
+    VIDEOS("Your videos"),
+    YOURS("Your edit"),
 }
 
 /**
@@ -127,6 +147,7 @@ object ReelJson {
         put("ytDescription", p.youtubeDescription ?: JSONObject.NULL)
         put("seriesId", p.seriesId ?: JSONObject.NULL)
         put("postedAt", p.postedAt ?: JSONObject.NULL)
+        if (p.asked) put("asked", true)
         p.template?.let { t -> put("template", JSONObject().put("chat", t.chatId).put("version", t.version).put("shots", t.shots).put("suggested", org.json.JSONArray(t.suggested.toList())).put("filled", JSONObject(t.filled)).put("clips", t.clips.name).put("captions", t.captions.name)) }
     }.toString()
 
@@ -194,6 +215,7 @@ object ReelJson {
             youtubeDescription = o.optStringOrNull("ytDescription"),
             seriesId = o.optStringOrNull("seriesId"),
             postedAt = o.optLongOrNull("postedAt"),
+            asked = o.optBoolean("asked"),
             template = o.optJSONObject("template")?.let { t ->
                 TemplateInfo(t.optString("chat"), t.optInt("version", 1), t.optInt("shots"), t.optJSONArray("suggested")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty(),
                     t.optJSONObject("filled")?.let { f -> f.keys().asSequence().associateWith { f.getString(it) } }.orEmpty(),
