@@ -22,6 +22,14 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.TwoWheeler
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,84 +71,95 @@ fun BikeScreen(onBack: () -> Unit, onAddBike: () -> Unit, onEditBike: (String) -
     val s by vm.state.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf<Bike?>(null) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = RtDimens.screenPadding),
-    ) {
-        ScreenHeader(if (s.bikes.size > 1) "Your bikes" else "Your bike", onBack = onBack)
-        if (!s.loading && s.bikes.isEmpty()) {
-            EmptyState(
-                title = "No bikes yet",
-                message = "Add your motorcycle. Every ride is saved against a bike.",
-                icon = Icons.Outlined.TwoWheeler,
-                action = { PrimaryButton("Add bike", onAddBike, icon = Icons.Outlined.Add) },
-            )
-        }
-        s.bikes.forEachIndexed { i, bike ->
-            BikeCard(
-                bike = bike,
-                routeColor = BikeColors.of(bike, s.bikes),
-                tintIndex = i,
-                odometerKm = s.odometers[bike.id],
-                lastRidden = s.lastRidden[bike.id],
-                selected = bike.id == s.selectedId,
-                onSelect = { vm.select(bike.id) },
-                onEdit = { onEditBike(bike.id) },
-                onCalibrate = { onCalibrate(bike.id) },
-                onDelete = { confirmDelete = bike },
-            )
-            Spacer(Modifier.height(RtDimens.cardSpacing))
-        }
-        if (s.bikes.isNotEmpty()) {
-            SecondaryButton("Add bike", onAddBike, icon = Icons.Outlined.Add)
-        }
-        val fuel by vm.fuel.collectAsStateWithLifecycle()
-        s.bikes.firstOrNull { it.id == s.selectedId }?.let { bike -> FuelSection(bike, fuel, vm) }
-        s.bikes.firstOrNull { it.id == s.selectedId }?.let { bike ->
-            BikeCareSection(
-                bike = bike,
-                odometerKm = s.odometers[bike.id],
-                care = s.care[bike.id].orEmpty(),
-                onSave = vm::saveCare,
-                onDelete = vm::deleteCare,
-                onDone = vm::markCareDone,
-            )
-        }
+    val fuel by vm.fuel.collectAsStateWithLifecycle()
+    var addingFill by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val bike = s.bikes.firstOrNull { it.id == s.selectedId }
+    val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
 
-        SectionHeader("Phone sensors")
-        RtCard {
-            InfoRow("GPS", if (s.hasGps) "Available" else "Unavailable")
-            Line()
-            InfoRow("Accelerometer", if (s.sensors.accelerometer) "Available" else "Unavailable")
-            Line()
-            InfoRow("Gyroscope", if (s.sensors.gyroscope) "Available" else "Unavailable · lean angle disabled")
-            Line()
-            InfoRow("Compass", if (s.sensors.magnetometer) "Available" else "Unavailable")
-        }
-
-        SectionHeader("Connected devices")
-        RtCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Bluetooth, contentDescription = null, tint = RtColors.TextTertiary, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(RtDimens.sm))
-                Column(Modifier.weight(1f)) {
-                    Text("OBD", style = RtType.bodyStrong, color = RtColors.TextPrimary)
-                    Text("Not connected", style = RtType.caption, color = RtColors.TextSecondary)
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = RtDimens.screenPadding),
+        ) {
+            ScreenHeader(if (s.bikes.size > 1) "Your bikes" else "Your bike", onBack = onBack) {
+                if (bike != null) {
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreHoriz, contentDescription = "More for ${bike.displayName}", tint = RtColors.TextPrimary) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = RtColors.SurfaceRaised) {
+                            DropdownMenuItem(text = { Text("Edit bike") }, onClick = { menu = false; onEditBike(bike.id) })
+                            DropdownMenuItem(text = { Text("OBD adapter") }, onClick = { menu = false; nav(com.ridetrack.app.ui.nav.Routes.obd(bike.id)) })
+                            DropdownMenuItem(text = { Text("Add another bike") }, onClick = { menu = false; onAddBike() })
+                            DropdownMenuItem(text = { Text("Delete bike", color = RtColors.Error) }, onClick = { menu = false; confirmDelete = bike })
+                        }
+                    }
                 }
-                Chip("Coming later", RtColors.TextTertiary)
             }
-            Spacer(Modifier.height(RtDimens.sm))
-            Text(
-                "Bluetooth OBD support is planned: RPM and gear (rev meter), temperatures, fuel, fault codes. " +
-                    "The rev meter and gear readout appear automatically once an adapter reports them. Try it now with Demo mode in You › Settings › Developer.",
-                style = RtType.caption,
-                color = RtColors.TextSecondary,
-            )
+            if (!s.loading && s.bikes.isEmpty()) {
+                EmptyState(
+                    title = "No bikes yet",
+                    message = "Add your motorcycle. Every ride is saved against a bike.",
+                    icon = Icons.Outlined.TwoWheeler,
+                    action = { PrimaryButton("Add bike", onAddBike, icon = Icons.Outlined.Add) },
+                )
+            }
+            // With more than one bike: pick the one this page (and your next ride) is about.
+            if (s.bikes.size > 1) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = RtDimens.sm), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    s.bikes.forEach { b ->
+                        FilterChip(
+                            selected = b.id == s.selectedId,
+                            onClick = { vm.select(b.id) },
+                            label = { Text(b.displayName) },
+                            leadingIcon = { Box(Modifier.size(8.dp).background(BikeColors.of(b, s.bikes), CircleShape)) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = RtColors.Primary.copy(alpha = 0.18f), selectedLabelColor = RtColors.TextPrimary),
+                        )
+                    }
+                }
+            }
+            if (bike != null) {
+                BikeCard(
+                    bike = bike,
+                    tintIndex = s.bikes.indexOf(bike),
+                    odometerKm = s.odometers[bike.id],
+                    lastRidden = s.lastRidden[bike.id],
+                    onEdit = { onEditBike(bike.id) },
+                )
+                BikeCareSection(
+                    bike = bike,
+                    odometerKm = s.odometers[bike.id],
+                    care = s.care[bike.id].orEmpty(),
+                    onSave = vm::saveCare,
+                    onDelete = vm::deleteCare,
+                    onDone = vm::markCareDone,
+                )
+                FuelSection(bike, fuel, vm, adding = addingFill, onAdding = { addingFill = it })
+            }
+
+            SectionHeader("Phone sensors")
+            RtCard {
+                InfoRow("GPS", if (s.hasGps) "Available" else "Unavailable")
+                Line()
+                InfoRow("Accelerometer", if (s.sensors.accelerometer) "Available" else "Unavailable")
+                Line()
+                InfoRow("Gyroscope", if (s.sensors.gyroscope) "Available" else "Unavailable · lean angle disabled")
+                Line()
+                InfoRow("Compass", if (s.sensors.magnetometer) "Available" else "Unavailable")
+            }
+            Spacer(Modifier.height(RtDimens.lg))
         }
-        Spacer(Modifier.height(RtDimens.lg))
+        // The two things you come here to do, always in reach.
+        if (bike != null) {
+            Row(
+                Modifier.fillMaxWidth().background(RtColors.Background).padding(horizontal = RtDimens.screenPadding, vertical = RtDimens.sm),
+                horizontalArrangement = Arrangement.spacedBy(RtDimens.sm),
+            ) {
+                PrimaryButton("Add fill-up", { addingFill = true }, Modifier.weight(1f), icon = Icons.Outlined.Add)
+                SecondaryButton(if (bike.calibration == null) "Calibrate" else "Recalibrate", { onCalibrate(bike.id) })
+            }
+        }
     }
 
     confirmDelete?.let { bike ->
@@ -163,19 +182,14 @@ fun BikeScreen(onBack: () -> Unit, onAddBike: () -> Unit, onEditBike: (String) -
     }
 }
 
-/** Same card as the home garage, with the bike's details and actions under it. */
+/** The bike's photo card (as on Home), with its details under it. */
 @Composable
 private fun BikeCard(
     bike: Bike,
-    routeColor: Color,
     tintIndex: Int,
     odometerKm: Double?,
     lastRidden: String?,
-    selected: Boolean,
-    onSelect: () -> Unit,
     onEdit: () -> Unit,
-    onCalibrate: () -> Unit,
-    onDelete: () -> Unit,
 ) {
     Column {
         BikeCardFace(
@@ -184,52 +198,31 @@ private fun BikeCard(
             odometerKm = odometerKm,
             lastRidden = lastRidden,
             onEditOdometer = onEdit,
-            border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) RtColors.Primary else Color.White.copy(alpha = 0.10f)),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp),
-            contentModifier = Modifier.clickable(role = Role.Button, onClickLabel = if (selected) null else "Use for rides", onClick = onSelect),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (selected) {
-                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Used for your next ride", style = RtType.caption, color = RtColors.TextPrimary)
-                } else {
-                    Text("Tap to use for your next ride", style = RtType.caption, color = RtColors.TextPrimary.copy(alpha = 0.75f))
-                }
-            }
-        }
+                .height(200.dp),
+        )
         Spacer(Modifier.height(10.dp))
-        val details = listOfNotNull(
-            bike.displacementCc?.let { "$it cc" },
-            bike.weightKg?.let { "$it kg" },
-            bike.redlineRpm?.let { "redline ${Format.rpm(it.toDouble())}" },
-            bike.fuelType.name.lowercase().replaceFirstChar { it.titlecase(Locale.getDefault()) },
-            bike.mountOrientation.name.lowercase().replaceFirstChar { it.titlecase(Locale.getDefault()) } + " mount",
-        ).joinToString(" · ")
-        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            // Its route colour on the maps.
-            Box(Modifier.size(9.dp).background(routeColor, CircleShape))
-            Spacer(Modifier.width(7.dp))
-            Text(details, style = RtType.caption, color = RtColors.TextSecondary)
-        }
+        Text(bikeDetails(bike), style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(horizontal = 4.dp))
         Text(
-            bike.calibration?.let { "Calibrated · ${Format.rideDate(it.createdAtMillis)}" } ?: "Calibrates automatically on your next ride",
+            bike.calibration?.let { "Mount calibrated · ${Format.rideDate(it.createdAtMillis)}" } ?: "The mount calibrates itself on your next ride",
             style = RtType.caption,
             color = RtColors.TextTertiary,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
         )
-        Row {
-            TextButton(onClick = onCalibrate) { Text(if (bike.calibration == null) "Calibrate manually" else "Recalibrate", color = RtColors.Primary) }
-            TextButton(onClick = onEdit) { Text("Edit", color = RtColors.TextPrimary) }
-            val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
-            TextButton(onClick = { nav(com.ridetrack.app.ui.nav.Routes.obd(bike.id)) }) { Text("OBD", color = RtColors.TextPrimary) }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onDelete) { Text("Delete", color = RtColors.TextSecondary) }
-        }
     }
 }
+
+/** "2024 · 199 cc · 153 kg · redline 8,000 · petrol · portrait mount". */
+internal fun bikeDetails(bike: Bike): String = listOfNotNull(
+    bike.year?.toString(),
+    bike.displacementCc?.let { "$it cc" },
+    bike.weightKg?.let { "$it kg" },
+    bike.redlineRpm?.let { "redline ${Format.rpm(it.toDouble())}" },
+    bike.fuelType.name.lowercase(Locale.getDefault()),
+    bike.mountOrientation.name.lowercase(Locale.getDefault()) + " mount",
+).joinToString(" · ")
 
 @Composable
 private fun Line() = HorizontalDivider(color = RtColors.Outline.copy(alpha = 0.6f))

@@ -80,4 +80,21 @@ class RoutinesTest {
         w.update(listOf(off, start), home.lat + 0.01, home.lon, 0)
         assertEquals(emptyList<Routine>(), w.update(listOf(off, start), home.lat, home.lon, 1_000))
     }
+
+    @Test
+    fun `a routine reads as when it runs and what it does`() {
+        val start = Routine(name = "Ride start", triggers = listOf(RoutineTrigger.RIDE_START), actions = listOf(RoutineAction.ResumeMusic, RoutineAction.MediaVolume(70), RoutineAction.OpenMaps))
+        assertEquals("When a ride starts", start.whenLine)
+        assertEquals("Do resume music, media volume 70%, open Maps", start.doLine)
+        assertEquals("When you arrive at ${home.name}", arrive.whenLine)
+        assertEquals("Do pause music, end the ride", arrive.doLine)
+        assertEquals("No steps yet", start.copy(actions = emptyList()).doLine)
+    }
+
+    @Test
+    fun `suggestions are only for what no routine does yet`() {
+        assertEquals(listOf("Ride start", "Ride end", "Arrive at a place"), Routines.suggestions(emptyList()).map { it.name })
+        val start = Routine(name = "Mine", triggers = listOf(RoutineTrigger.RIDE_START), actions = emptyList())
+        assertEquals(listOf("Ride end"), Routines.suggestions(listOf(start, arrive)).map { it.name })
+    }
 }

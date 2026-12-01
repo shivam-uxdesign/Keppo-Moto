@@ -25,6 +25,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Code
@@ -319,6 +320,7 @@ fun ProfilePageScreen(
         var how by remember { mutableStateOf(false) }
         // Routines: one routine open in its editor.
         var routine by rememberSaveable { mutableStateOf<String?>(null) }
+        var newRoutine by remember { mutableStateOf(0) }
         androidx.activity.compose.BackHandler(enabled = momentsSub != null) { momentsSub = null }
         androidx.activity.compose.BackHandler(enabled = routine != null) { routine = null }
         ScreenHeader(
@@ -327,6 +329,9 @@ fun ProfilePageScreen(
             actions = {
                 if (page == ProfilePage.MOMENTS && momentsSub == null) {
                     IconButton(onClick = { how = true }) { Icon(Icons.Outlined.Info, contentDescription = "How Moments works", tint = RtColors.TextSecondary) }
+                }
+                if (page == ProfilePage.ROUTINES && routine == null) {
+                    com.ridetrack.app.ui.components.SecondaryButton("New", { newRoutine++ }, icon = Icons.Rounded.Add)
                 }
             },
         )
@@ -339,7 +344,7 @@ fun ProfilePageScreen(
             ProfilePage.RIDING -> RidingPage(s, vm)
             ProfilePage.MOMENTS -> MomentsSection(s, vm, showHeader = false, sub = momentsSub, onSub = { momentsSub = it }, showHow = how, onHowDismiss = { how = false })
             ProfilePage.SAFETY -> SafetySection(s, vm, showHeader = false)
-            ProfilePage.ROUTINES -> RoutinesPage(routine) { routine = it }
+            ProfilePage.ROUTINES -> RoutinesPage(routine, { routine = it }, newRequests = newRoutine)
             ProfilePage.SYNC -> {
                 JournalSection(s, vm)
                 BackupSection(s, vm)

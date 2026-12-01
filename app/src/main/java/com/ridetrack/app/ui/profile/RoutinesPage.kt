@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.border
 import androidx.core.content.getSystemService
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ridetrack.app.hud.OverlayPermission
@@ -78,12 +79,20 @@ internal fun routinesSummary(encoded: String?): String {
  * saves as it's made.
  */
 @Composable
-internal fun RoutinesPage(editing: String?, onEdit: (String?) -> Unit) {
+internal fun RoutinesPage(editing: String?, onEdit: (String?) -> Unit, newRequests: Int = 0) {
     val c = appContainer()
     val settings by c.settings.settings.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     val list = Routines.decode(settings?.routines)
     val save: (List<Routine>) -> Unit = { l -> scope.launch { c.settings.setRoutines(Routines.encode(l)) } }
+    // "+ New" in the top bar: a new routine, opened in the editor.
+    androidx.compose.runtime.LaunchedEffect(newRequests) {
+        if (newRequests > 0 && settings != null) {
+            val n = Routine(name = "New routine", triggers = listOf(RoutineTrigger.RIDE_START), actions = emptyList())
+            save(list + n)
+            onEdit(n.id)
+        }
+    }
     val r = list.firstOrNull { it.id == editing }
     if (editing != null && r != null) {
         RoutineEditor(
@@ -108,18 +117,23 @@ internal fun RoutinesPage(editing: String?, onEdit: (String?) -> Unit) {
 @Composable
 internal fun RoutineList(list: List<Routine>, loaded: Boolean, lastRun: (String) -> String?, save: (List<Routine>) -> Unit, onEdit: (String?) -> Unit) {
     Text(
-        "Things the phone does by itself when a ride starts, ends, or you arrive somewhere. Nothing needs a tap while you ride.",
+        "The phone does these by itself, so nothing needs a tap while you ride.",
         style = RtType.caption,
         color = RtColors.TextSecondary,
     )
     Spacer(Modifier.height(RtDimens.md))
     Permissions(list)
+    if (list.isNotEmpty()) {
+        Label("Your routines · " + routinesSummary(Routines.encode(list)).lowercase())
+        Spacer(Modifier.height(RtDimens.xs))
+    }
     list.forEach { r ->
         RtCard(Modifier.padding(bottom = RtDimens.sm)) {
             Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onEdit(r.id) }, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(r.name.ifBlank { "Routine" }, style = RtType.bodyStrong, color = RtColors.TextPrimary)
-                    Text(r.summary, style = RtType.caption, color = RtColors.TextSecondary)
+                    Text(r.whenLine, style = RtType.caption, color = RtColors.TextSecondary)
+                    Text(r.doLine, style = RtType.caption, color = RtColors.TextSecondary)
                     lastRun(r.id)?.let { Text(it, style = RtType.caption, color = if (it.contains("didn't")) RtColors.Warning else RtColors.TextTertiary) }
                 }
                 Spacer(Modifier.padding(start = RtDimens.sm))
@@ -131,27 +145,32 @@ internal fun RoutineList(list: List<Routine>, loaded: Boolean, lastRun: (String)
             }
         }
     }
-    if (loaded && list.isEmpty()) {
-        Label("Start with")
+    // Suggestions for what no routine does yet. One that needs a place opens in the editor to pick it.
+    val suggested = if (loaded) Routines.suggestions(list) else emptyList()
+    if (suggested.isNotEmpty()) {
+        Spacer(Modifier.height(RtDimens.sm))
+        Label("Suggested")
         Spacer(Modifier.height(RtDimens.xs))
-        Routines.starters().forEach { s ->
-            RtCard(Modifier.padding(bottom = RtDimens.sm)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(s.name, style = RtType.bodyStrong, color = RtColors.TextPrimary)
-                        Text(s.summary, style = RtType.caption, color = RtColors.TextSecondary)
-                    }
-                    SecondaryButton("Add", onClick = { save(list + s) })
+        suggested.forEach { s ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = RtDimens.sm)
+                    .border(1.dp, RtColors.Outline, androidx.compose.foundation.shape.RoundedCornerShape(RtDimens.cardRadius))
+                    .padding(horizontal = RtDimens.cardPadding, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(s.name, style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                    Text(s.actions.joinToString(", ") { it.label }, style = RtType.caption, color = RtColors.TextSecondary)
                 }
+                SecondaryButton("Set up", onClick = {
+                    save(list + s)
+                    if (RoutineTrigger.ARRIVE in s.triggers) onEdit(s.id)
+                })
             }
         }
     }
-    Spacer(Modifier.height(RtDimens.xs))
-    SecondaryButton("New routine", icon = Icons.Rounded.Add, onClick = {
-        val n = Routine(name = "New routine", triggers = listOf(RoutineTrigger.RIDE_START), actions = emptyList())
-        save(list + n)
-        onEdit(n.id)
-    })
 }
 
 /** What a routine needs from Android, asked for only when one of them is used. */
