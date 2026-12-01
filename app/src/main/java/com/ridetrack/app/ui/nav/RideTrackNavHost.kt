@@ -155,6 +155,9 @@ object Routes {
 
     fun summary(id: String) = "summary/$id"
     fun detail(id: String) = "ride/$id"
+    /** Make more from a ride, over Studio. */
+    const val MAKE_MORE = "make-more/{rideId}"
+    fun makeMore(rideId: String) = "make-more/$rideId"
     fun bikeEdit(id: String? = null) = if (id == null) "bike/edit" else "bike/edit?bikeId=$id"
     fun calibrate(bikeId: String) = "calibrate/$bikeId"
     /** A bike's fuel: fill-ups, mileage, stops to confirm. */
@@ -515,6 +518,9 @@ fun RideTrackNavHost(
                             onSeries = { nav.navigate(Routes.series(it)) },
                         )
                     }
+                }
+                composable(Routes.MAKE_MORE, arguments = listOf(navArgument("rideId") { type = NavType.StringType })) { entry ->
+                    DarkRoute { com.ridetrack.app.studio.MakeMoreScreen(rideId = entry.arguments?.getString("rideId").orEmpty(), onBack = { nav.popBackStack() }) }
                 }
                 composable(Routes.STUDIO_SEARCH) {
                     DarkRoute { com.ridetrack.app.studio.StudioSearchScreen(onBack = { nav.popBackStack() }, onOpenRide = { nav.navigate(Routes.detail(it)) }, onOpenStudio = { nav.navigate(Routes.studioFor(it)) }) }

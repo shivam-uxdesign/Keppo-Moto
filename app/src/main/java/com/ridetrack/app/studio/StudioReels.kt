@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -198,10 +199,14 @@ internal fun RideReels(
     onSwitch: () -> Unit,
     onOpen: (RowTile) -> Unit,
     onRetry: (RowTile) -> Unit,
-    onMake: (IdeaCard) -> Unit,
-    onHold: (IdeaCard) -> Unit,
     onFindIdeas: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The ride strip: opens the ride sheet. */
+    onFacts: () -> Unit = {},
+    /** Make more from this ride (its ideas, moments, what was said). */
+    onMakeMore: () -> Unit = {},
+    /** The ride's route, small, for the strip. */
+    route: @Composable (Modifier) -> Unit = {},
 ) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = RtDimens.screenPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -211,6 +216,20 @@ internal fun RideReels(
         ) {
             Text(rideLabel(ride), style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = RtColors.TextSecondary, modifier = Modifier.size(18.dp))
+        }
+        // The ride strip: its route and numbers; the sheet opens with the rest.
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp)).background(RtColors.Surface)
+                .clickable(role = Role.Button, onClickLabel = "Ride details", onClick = onFacts).padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(width = 56.dp, height = 40.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised)) { route(Modifier.fillMaxSize().padding(4.dp)) }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                listOfNotNull(Format.distance(ride.distanceM), Format.duration(ride.endMillis - ride.startMillis), ride.topSpeedMps?.let { "${Format.speedWithUnit(it)} top" }).joinToString("  ·  "),
+                style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = null, tint = RtColors.TextSecondary, modifier = Modifier.size(18.dp))
         }
 
         val made = tiles.count { it.state in setOf(TileState.NEW, TileState.READY, TileState.POSTED) }
@@ -236,7 +255,7 @@ internal fun RideReels(
                 Text(if (ride.talking == 0) "No talking on this ride" else "No Reels from this ride yet", style = RtType.bodyStrong, color = RtColors.TextPrimary)
                 Text(
                     if (ideas.isEmpty()) "${ride.clips} clips. Studio reads them and suggests what to make, or ask for something below."
-                    else "Tap an idea below to make it, or ask for something.",
+                    else "Make more below: its ideas, its moments and what you said. Or ask for something.",
                     style = RtType.caption, color = RtColors.TextSecondary,
                 )
                 if (ideas.isEmpty()) {
@@ -248,24 +267,32 @@ internal fun RideReels(
             }
         }
 
-        if (ideas.isNotEmpty()) {
-            Text("MORE IDEAS · TAP ONE TO MAKE IT", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.padding(top = 4.dp))
-            ideas.forEach { idea ->
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RtColors.Surface)
-                        .combinedClickable(role = Role.Button, onClickLabel = "Make it", onLongClickLabel = "More", onLongClick = { onHold(idea) }, onClick = { onMake(idea) })
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Thumb(idea.thumb, Modifier.size(width = 34.dp, height = 48.dp).clip(RoundedCornerShape(8.dp)))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(idea.title, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(listOf(idea.format, Format.clock(idea.lengthSec * 1000L)).joinToString(" · "), style = RtType.caption, color = RtColors.TextSecondary)
+        // The way in to everything else the ride has: its ideas, moments, what was said.
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(RtColors.Surface).border(1.dp, RtColors.Outline, RoundedCornerShape(20.dp))
+                .clickable(role = Role.Button, onClick = onMakeMore).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (ride.thumbs.isNotEmpty()) {
+                Box {
+                    ride.thumbs.take(3).forEachIndexed { i, f ->
+                        Thumb(f, Modifier.padding(start = (i * 14).dp).size(width = 34.dp, height = 48.dp).clip(RoundedCornerShape(8.dp)).border(2.dp, RtColors.Surface, RoundedCornerShape(8.dp)))
                     }
-                    Icon(Icons.Outlined.Add, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(20.dp))
                 }
+                Spacer(Modifier.width(10.dp))
             }
+            Column(Modifier.weight(1f)) {
+                Text("Make more from this ride", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                Text(
+                    listOfNotNull(
+                        ideas.size.takeIf { it > 0 }?.let { if (it == 1) "1 idea" else "$it ideas" },
+                        "${ride.clips} moments",
+                        ride.talking.takeIf { it > 0 }?.let { "$it with your voice" },
+                    ).joinToString(" · "),
+                    style = RtType.caption, color = RtColors.TextSecondary,
+                )
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -370,7 +397,7 @@ internal fun SourceTag(s: ReelSource, modifier: Modifier = Modifier, fromRides: 
 
 /** The bar at the bottom: ask for a Reel from this ride (opens the chat). */
 @Composable
-internal fun AskBar(onAsk: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AskBar(onAsk: () -> Unit, modifier: Modifier = Modifier, label: String = "Ask for a Reel from this ride") {
     Row(
         modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(RtColors.Surface).border(1.dp, RtColors.Outline, RoundedCornerShape(26.dp))
             .clickable(role = Role.Button, onClickLabel = "Ask Studio", onClick = onAsk).padding(horizontal = 16.dp),
@@ -378,7 +405,7 @@ internal fun AskBar(onAsk: () -> Unit, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(18.dp))
-        Text("Ask for a Reel from this ride", style = RtType.body, color = RtColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = RtType.body, color = RtColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

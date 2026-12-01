@@ -125,6 +125,7 @@ data class StudioRide(
     val startMillis: Long,
     val endMillis: Long,
     val distanceM: Double,
+    val topSpeedMps: Double? = null,
     val clips: Int,
     val talking: Int,
     val thumbs: List<File>,
@@ -206,6 +207,7 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
                 startMillis = r.startTimeMillis,
                 endMillis = r.endTimeMillis ?: r.startTimeMillis,
                 distanceM = r.stats.distanceM,
+                topSpeedMps = r.stats.maxSpeedMps,
                 clips = ms.size,
                 talking = ms.count { m -> RideEventType.VOICE in m.types || !m.transcript.isNullOrBlank() },
                 thumbs = ms.sortedByDescending { it.starred }.mapNotNull { it.thumb?.takeIf(File::isFile) }.take(3),
@@ -462,6 +464,15 @@ private fun StudioHomeBody(
             c.reelMaker.dismissFailed(t.id)
             vm.makeIdea(rideId, t.idea ?: t.title, asked = t.source == ReelSource.ASKED) { askAll.note.value = it }
         },
+        onMakeMore = { nav(com.ridetrack.app.ui.nav.Routes.makeMore(it)) },
+        routeView = { id, m ->
+            var pts by remember(id) { mutableStateOf<List<com.ridetrack.app.ui.components.GeoPoint>>(emptyList()) }
+            LaunchedEffect(id) { pts = runCatching { c.routes.route(id) }.getOrDefault(emptyList()) }
+            com.ridetrack.app.ui.components.RouteThumbnail(pts, m)
+        },
+        rideSheet = { r, close ->
+            RideSheet(r, close, onOpenRide = { id -> close(); nav(com.ridetrack.app.ui.nav.Routes.detail(id)) }, onMakeMore = { id -> close(); nav(com.ridetrack.app.ui.nav.Routes.makeMore(id)) })
+        },
         planView = { com.ridetrack.app.studio.storyboard.StoryboardListScreen(onBack = {}, onOpen = { nav(com.ridetrack.app.ui.nav.Routes.storyboardChat(it)) }, onGear = { nav(com.ridetrack.app.ui.nav.Routes.STORYBOARD_GEAR) }, embedded = true) },
     )
     if (asking != null) AskAllSheet(askAll, onOpenReel = onOpenSaved, onNote = { askAll.note.value = it })
@@ -510,6 +521,12 @@ internal fun StudioHomeContent(
     /** The Plan view (storyboards, series, gear). */
     planView: @Composable () -> Unit = {},
     startPlan: Boolean = false,
+    /** Make more from a ride: its own page. */
+    onMakeMore: (rideId: String) -> Unit = {},
+    /** A ride's route, small, for its strip. */
+    routeView: @Composable (rideId: String, Modifier) -> Unit = { _, _ -> },
+    /** The ride sheet over Studio (null: closed). */
+    rideSheet: @Composable (ride: StudioRide?, close: () -> Unit) -> Unit = { _, _ -> },
 ) {
     val haptics = LocalHapticFeedback.current
     // An idea Gemini wrote opens in the editor only while the feed is on screen (not after leaving it).
@@ -537,6 +554,7 @@ internal fun StudioHomeContent(
     var plan by rememberSaveable { mutableStateOf(startPlan) }
     var switching by remember { mutableStateOf(false) }
     var chatting by remember { mutableStateOf(false) }
+    var sheetRide by remember { mutableStateOf<String?>(null) }
     // Each ride's chat, while Studio is open.
     val chats = remember { androidx.compose.runtime.mutableStateMapOf<String, List<ChatLine>>() }
     Box(Modifier.fillMaxSize()) {
@@ -585,9 +603,10 @@ internal fun StudioHomeContent(
                 onSwitch = { switching = true },
                 onOpen = { onOpenTile(ride.id, it) },
                 onRetry = { onRetry(ride.id, it) },
-                onMake = { idea -> vm.makeIdea(ride.id, idea.title, asked = false) { note = it } },
-                onHold = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); quick = it },
                 onFindIdeas = { vm.findIdeas(ride.id) { note = it } },
+                onFacts = { sheetRide = ride.id },
+                onMakeMore = { onMakeMore(ride.id) },
+                route = { m -> routeView(ride.id, m) },
                 modifier = Modifier.weight(1f).padding(top = 12.dp),
             )
             AskBar({ chatting = true }, Modifier.padding(horizontal = RtDimens.screenPadding, vertical = 10.dp))
@@ -661,6 +680,7 @@ internal fun StudioHomeContent(
             SheetRow("Report a Gemini result", "Something it wrote was offensive, harmful or made up") { more = false; reporting = "" to "" }
         }
         makingSheet(making) { making = false }
+        rideSheet(list?.firstOrNull { it.id == sheetRide }) { sheetRide = null }
         reporting?.let { (title, line) ->
             com.ridetrack.app.ui.pro.AiReportDialog(if (title.isBlank()) "Gemini result" else "idea", listOf(title, line).filter { it.isNotBlank() }.joinToString(": ")) { sent ->
                 reporting = null

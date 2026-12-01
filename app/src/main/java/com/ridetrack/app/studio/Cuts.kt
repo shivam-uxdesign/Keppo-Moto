@@ -8,9 +8,16 @@ object Cuts {
      */
     data class Mark(val segment: Int, val atMs: Long, val kind: TransitionKind, val ms: Long, val chosen: Boolean, val plays: Boolean = true)
 
-    /** A transition between [a] and [b]: always, unless both are clips of the same script section. */
-    fun boundary(a: Segment, b: Segment): Boolean =
-        !(a is ClipSegment && b is ClipSegment && a.section >= 0 && a.section == b.section && !b.tail)
+    /**
+     * A transition between [a] and [b]: always, unless both are clips of the same script section,
+     * or two pieces of the same clip (one shot cut into sentences reads as one shot: a plain cut,
+     * not a flourish). The loop back to the start keeps its transition.
+     */
+    fun boundary(a: Segment, b: Segment): Boolean {
+        if (a !is ClipSegment || b !is ClipSegment || b.tail) return true
+        if (a.section >= 0 && a.section == b.section) return false
+        return a.bit.momentId != b.bit.momentId
+    }
 
     /** Whether the cut into segment [i] plays a transition: one the rider chose always does (a Cut never does). */
     fun plays(plan: StudioPlan, i: Int): Boolean {

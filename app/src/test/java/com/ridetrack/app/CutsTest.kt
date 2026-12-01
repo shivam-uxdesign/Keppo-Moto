@@ -51,4 +51,16 @@ class CutsTest {
         assertTrue(f.hasNext)
         assertFalse(Cuts.frameAt(plan(), 1, 100, 2_000).hasPrev)
     }
+
+    @Test
+    fun `two pieces of the same clip join with a plain cut, a different clip still gets its transition`() {
+        val a = Bit("m1#0", "m1", 20_000, 0, 4_000, 1_000_000, emptyList(), 40.0, 3f)
+        val b = Bit("m1#1", "m1", 20_000, 6_000, 10_000, 1_006_000, emptyList(), 40.0, 3f)
+        val p = StudioPlan(
+            listOf(ClipSegment(a, 0, 4_000, emptyList(), hook = true), ClipSegment(b, 6_000, 4_000, emptyList(), hook = false), ClipSegment(bit("m2"), 0, 4_000, emptyList(), hook = false)),
+            Vibe.HYPE,
+        )
+        assertFalse(Cuts.plays(p, 1))
+        assertTrue(Cuts.plays(p, 2))
+    }
 }
