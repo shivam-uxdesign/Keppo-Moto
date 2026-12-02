@@ -83,8 +83,11 @@ object ShareImages {
     }
 
     /** Copies a video into Movies/Keppo Moto (Android 10+, no permission needed). */
-    suspend fun saveVideo(context: Context, file: File, name: String): Boolean = withContext(Dispatchers.IO) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext false
+    suspend fun saveVideo(context: Context, file: File, name: String): Boolean = saveVideoUri(context, file, name) != null
+
+    /** Saves a video to Movies/Keppo Moto (API 29+); where it went, or null. */
+    suspend fun saveVideoUri(context: Context, file: File, name: String): android.net.Uri? = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext null
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
@@ -92,11 +95,11 @@ object ShareImages {
             put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Keppo Moto")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
-        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext false
+        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext null
         runCatching {
-            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: error("No output stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
-        }.onFailure { resolver.delete(uri, null, null) }.isSuccess
+        }.onFailure { resolver.delete(uri, null, null) }.map { uri }.getOrNull()
     }
 
     /** Saves to Pictures/Keppo Moto. API 29+ needs no permission; older phones fall back to sharing. */

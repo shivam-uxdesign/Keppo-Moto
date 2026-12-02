@@ -300,6 +300,8 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     var toast by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var savedUri by remember { mutableStateOf<android.net.Uri?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2_200); toast = null } }
     val video = s.video ?: return
     var seek by remember { mutableStateOf<Pair<Long, Long>?>(null) }
@@ -419,16 +421,6 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
                         Text("History", style = RtType.caption, color = RtColors.Primary)
                     }
                 }
-                // What's on the video, last-second: on or off (the video is made again). Moving or restyling one is in the editor.
-                vm.overlays()?.let { ov ->
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("On the video", style = RtType.caption, color = RtColors.TextSecondary)
-                        Choice("Speed", ov.speed != SpeedShow.OFF) { if (s.exporting == null) vm.setOverlays("Speed") { it.copy(speed = if (it.speed == SpeedShow.OFF) SpeedShow.BADGE else SpeedShow.OFF) } }
-                        Choice("Lean", ov.lean) { if (s.exporting == null) vm.setOverlays("Lean") { it.copy(lean = !it.lean) } }
-                        Choice("Stats", ov.stats) { if (s.exporting == null) vm.setOverlays("Stats card") { it.copy(stats = !it.stats) } }
-                        Choice("Mark", ov.mark) { if (s.exporting == null) vm.setOverlays("Keppo mark") { it.copy(mark = !it.mark) } }
-                    }
-                }
                 // The cover (tap to change it) beside the caption (copied when you share).
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(10.dp), verticalAlignment = Alignment.Top) {
                     Column(
@@ -488,7 +480,18 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
                 if (s.notes.isNotEmpty() && s.gemini) com.ridetrack.app.transcribe.rememberGeminiWait().line?.let { Text(it, style = RtType.caption, color = RtColors.Warning) }
                 if (s.notes.isNotEmpty()) ErrorActions(vm)
                 Coach(s.tips) { vm.act(it) }
-                toast?.let { Text(it, style = RtType.caption, color = RtColors.TextPrimary, modifier = Modifier.align(Alignment.CenterHorizontally)) }
+                toast?.let { t ->
+                    Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t, style = RtType.caption, color = RtColors.TextPrimary)
+                        val u = savedUri
+                        if (u != null && t.startsWith("Saved")) Text(
+                            " · Open", style = RtType.caption, color = RtColors.Primary,
+                            modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open the saved video") {
+                                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(u, "video/mp4").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                            },
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -506,16 +509,23 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
                 // Save to the phone: an icon beside Share, as in the design.
                 Box(
                     Modifier.size(48.dp).clip(CircleShape).border(1.dp, RtColors.Hairline, CircleShape).background(RtColors.Surface)
-                        .clickable(role = Role.Button, onClickLabel = "Save to the phone") {
+                        .clickable(role = Role.Button, onClickLabel = "Save to the phone", enabled = !saving && s.exporting == null) {
                             if (place != ExportPreset.INSTAGRAM) { vm.export(place, vm.specFor(place)); return@clickable }
+                            saving = true
                             scope.launch {
-                                val ok = ShareImages.saveVideo(context, video, "Keppo Reel ${System.currentTimeMillis() / 1000}")
-                                if (ok) { haptics.confirm(); vm.posted() }
-                                toast = if (ok) "Saved to Movies/Keppo Moto" else "Couldn't save here. Use Share instead."
+                                // Its own file each time, so a second save never overwrites the first.
+                                val uri = runCatching { ShareImages.saveVideoUri(context, video, "Keppo Reel ${System.currentTimeMillis()}") }
+                                    .onFailure { android.util.Log.w("Studio", "Save to the phone failed", it) }.getOrNull()
+                                saving = false
+                                if (uri != null) { haptics.confirm(); vm.posted(); savedUri = uri } else android.util.Log.w("Studio", "Save to the phone: no file written")
+                                toast = if (uri != null) "Saved to Movies/Keppo Moto" else "Couldn't save here. Use Share instead."
                             }
                         },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Outlined.Download, contentDescription = "Save", tint = RtColors.TextPrimary) }
+                ) {
+                    if (saving) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = RtColors.Primary)
+                    else Icon(Icons.Outlined.Download, contentDescription = "Save", tint = RtColors.TextPrimary)
+                }
             }
             Spacer(Modifier.height(12.dp))
         }

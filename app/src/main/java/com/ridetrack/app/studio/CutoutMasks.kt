@@ -143,7 +143,12 @@ object CutoutMasks {
         val rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
         val (uw, uh) = if (rot % 180 != 0) vh to vw else vw to vh
         val h = (width * uh / uw.toFloat()).toInt().coerceAtLeast(1)
-        r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, width, h)?.let { b ->
+        val frame = if (android.os.Build.VERSION.SDK_INT >= 27) {
+            r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, width, h)
+        } else {
+            r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST)?.let { full -> Bitmap.createScaledBitmap(full, width, h, true).also { if (it !== full) full.recycle() } }
+        }
+        frame?.let { b ->
             if (b.config == Bitmap.Config.ARGB_8888) b else b.copy(Bitmap.Config.ARGB_8888, false).also { b.recycle() }
         }
     }.getOrNull()

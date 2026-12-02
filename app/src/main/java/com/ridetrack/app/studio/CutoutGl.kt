@@ -197,6 +197,7 @@ void main() {
     }
 }
 
+@UnstableApi
 private fun cutGlProgram(fragment: String): GlProgram = try {
     GlProgram(CUT_VERTEX, fragment).apply {
         setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
