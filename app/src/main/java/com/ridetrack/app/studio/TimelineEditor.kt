@@ -106,6 +106,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -278,7 +280,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var filterOpen by remember { mutableStateOf(false) }
     var addOpen by remember { mutableStateOf(false) }
     var soundOpen by remember { mutableStateOf(false) }
-    var ideasOpen by remember { mutableStateOf(false) }
+    // "Ask Studio to change it": open while typing (the timeline hides, so the video fills what's left above the keyboard).
+    var asking by remember { mutableStateOf(false) }
+    var askReply by remember { mutableStateOf<String?>(null) }
+    var askIdeas by remember { mutableStateOf(false) }
     // Studio's suggestions (jump cuts it left in), and the ones the rider said to keep.
     var moreOpen by remember { mutableStateOf(false) }
     var cutsOpen by remember { mutableStateOf(false) }
@@ -498,7 +503,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     }
 
     Box(modifier.fingerTaps { fingers -> if (fingers == 2) undoBanner(vm.undo(), false) else if (fingers == 3) undoBanner(vm.redo(), true) }) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().imePadding()) {
         // ---- top bar: close, Studio's suggestions, more, Post
         val cuts = remember(plan) { EditSuggestions.cuts(plan) }.filter { it.key !in keptCuts }
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -519,7 +524,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             Box {
                 RoundIcon(Icons.Rounded.MoreHoriz, "More") { moreOpen = true }
                 androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("Try another idea") }, onClick = { moreOpen = false; ideasOpen = true })
                     androidx.compose.material3.DropdownMenuItem(text = { Text("Quality · ${s.quality.label}") }, onClick = { moreOpen = false; qualityOpen = true })
                     androidx.compose.material3.DropdownMenuItem(text = { Text("History") }, enabled = s.steps.isNotEmpty(), onClick = { moreOpen = false; historyOpen = true })
                     androidx.compose.material3.DropdownMenuItem(text = { Text(if (safe) "Hide safe zones" else "Show safe zones") }, onClick = { moreOpen = false; safe = !safe })
@@ -923,7 +927,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             SmallIcon(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (full) "Show the timeline" else "Bigger video") { full = !full }
         }
 
-        if (!full) {
+        if (!full && !asking) {
             // ---- the handle: drag it up for a taller timeline, down for a bigger video
             val maxTimeline = LocalConfiguration.current.screenHeightDp * 0.6f
             Box(
@@ -1717,7 +1721,20 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     FilterPanel(vm, s.options, onPicked = { f -> tick(); flash = f.label }) { filterOpen = false }
                 } else if (!voiceOn && !(picked is TimelinePick.Clip && seg != null && clipTab != ClipTab.EDIT)) {
                     // At most 5 icons, never scrolling: a parent opens its own set, ‹ goes back up.
-                    if (picked == null) {
+                    if (picked == null && asking) {
+                        EditorAsk(
+                            vm, s, reply = askReply, ideas = askIdeas,
+                            onSend = { t -> val (line, other) = vm.askChange(t); askReply = line; if (other) askIdeas = true },
+                            onIdea = { key -> asking = false; vm.editIdea(key) },
+                            onClose = { asking = false; askReply = null; askIdeas = false },
+                        )
+                    } else if (picked == null) {
+                        // Say what to change, above the tabs.
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp).height(44.dp).clip(RoundedCornerShape(22.dp)).background(RtColors.Surface)
+                                .border(1.dp, RtColors.Outline, RoundedCornerShape(22.dp)).clickable(role = Role.Button, onClickLabel = "Change it") { asking = true }.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) { Text("Ask Studio to change it…", style = RtType.body, color = RtColors.TextTertiary) }
                         // Nothing selected: the tab's tools over five fixed tabs, one tap between them.
                         // Only once a tab is tapped do its tools appear above it; tapping it again hides them.
                         toolTab?.let { t -> ToolBar(tabTree(t), toolPath, onPath = { toolPath = it }, label = t.label) }
@@ -1941,68 +1958,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
         }
         StudioSheet(qualityOpen, { qualityOpen = false }, "Quality") {
             QualityPicker(s.quality, plan.totalMs, choices = qualityChoices, onPick = vm::setQuality)
-        }
-        StudioSheet(ideasOpen, { ideasOpen = false }, "Ideas") {
-            var changeThis by remember { mutableStateOf(true) }
-            var wish by remember { mutableStateOf("") }
-            // The script of this edit to read and change line by line: what's said, the text on the video, the shots, the vibe.
-            if (vm.canAsk) {
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised).padding(3.dp)) {
-                    listOf(true to "Change this one", false to "Make a new one").forEach { (k, label) ->
-                        Text(
-                            label,
-                            style = RtType.button,
-                            color = RtColors.TextPrimary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (changeThis == k) RtColors.Surface else Color.Transparent)
-                                .clickable(role = Role.Tab) { changeThis = k }.padding(vertical = 8.dp),
-                        )
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = wish,
-                        onValueChange = { wish = it },
-                        placeholder = { Text(if (changeThis) "Start with the Tooooo, fewer cuts" else "A 15 s one about the rain", style = RtType.body, color = RtColors.TextTertiary) },
-                        enabled = s.planning == null,
-                        textStyle = RtType.body.copy(color = RtColors.TextPrimary),
-                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    RoundIcon(Icons.Rounded.ArrowUpward, if (changeThis) "Change it" else "Make it", primary = wish.isNotBlank()) {
-                        if (wish.isNotBlank() && s.planning == null) {
-                            if (changeThis) vm.reviseInEditor(wish) else vm.ask(wish, open = true)
-                            wish = ""
-                        }
-                    }
-                }
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    QUICK_ASKS.forEach { q -> Choice(q, false) { wish = if (q.endsWith("…")) q.dropLast(1) + " " else q } }
-                }
-                (s.planning ?: s.geminiIssue)?.let { Text(it, style = RtType.caption, color = RtColors.TextSecondary) }
-                Text("Studio remembers what you like.", style = RtType.caption, color = RtColors.TextTertiary)
-            }
-            Text("OTHER IDEAS FROM THIS RIDE", style = RtType.label, color = RtColors.TextSecondary, modifier = Modifier.padding(top = 8.dp))
-            Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
-                s.pieces.forEach { pc ->
-                    val current = pc.key == s.piece?.key
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { ideasOpen = false; if (!current) vm.editIdea(pc.key) }.padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Thumb(pc.opening?.bit?.momentId?.let { s.thumbs[it] }, Modifier.size(width = 36.dp, height = 48.dp).clip(RoundedCornerShape(6.dp)))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(pc.script.title.ifBlank { "Idea" }, style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${pc.script.format.label} · ${(pc.plan.totalMs + 500) / 1000} s", style = RtType.caption, color = RtColors.TextSecondary)
-                        }
-                        if (current) Text("Editing", style = RtType.caption, color = RtColors.Primary)
-                    }
-                }
-                if (s.pieces.isEmpty()) Text("No other ideas for this one yet.", style = RtType.body, color = RtColors.TextSecondary, modifier = Modifier.padding(vertical = 8.dp))
-            }
-            if (vm.canAsk && s.planning == null) SheetRow("Every story in this ride", "Gemini lists all of them") { vm.suggestAll() }
         }
     }
     ask?.let { a ->
@@ -3154,3 +3109,46 @@ private fun TransitionPicker(
 
 /** A length in seconds, as few decimals as it needs ("0.35 s", "0.5 s", "1.0 s"). */
 private fun seconds(ms: Long): String = String.format(Locale.US, "%.2f", ms / 1000.0).trimEnd('0').let { if (it.endsWith('.')) it + "0" else it } + " s"
+
+
+/**
+ * The editor's ask: the box (it opens with the keyboard), quick asks, Studio's last reply, and the
+ * ride's other ideas to switch the edit to (and Every story in this ride).
+ */
+@Composable
+private fun EditorAsk(vm: StudioViewModel, s: StudioState, reply: String?, ideas: Boolean, onSend: (String) -> Unit, onIdea: (String) -> Unit, onClose: () -> Unit) {
+    var wish by remember { mutableStateOf("") }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    androidx.activity.compose.BackHandler(onBack = onClose)
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        (s.planning ?: reply)?.let { Text(it, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 2) }
+        if (ideas || s.pieces.size > 1) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                s.pieces.filter { it.key != s.piece?.key }.forEach { pc ->
+                    Text(pc.script.title.ifBlank { "Idea" }, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(RtColors.Surface).clickable(role = Role.Button, onClickLabel = "Switch to this idea") { onIdea(pc.key) }.padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                if (vm.canAsk && s.planning == null) Text("Every story in this ride ›", style = RtType.caption, color = RtColors.Primary,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(10.dp)).clickable(role = Role.Button) { vm.suggestAll() }.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("One clip, no cuts", "Shorter", "No music", "Another style", "Dash speed", "No captions").forEach { chip ->
+                Text(chip, style = RtType.caption, color = RtColors.TextPrimary, modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, RtColors.Outline, RoundedCornerShape(50)).clickable(role = Role.Button) { onSend(chip) }.padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("✕", style = RtType.bodyStrong, color = RtColors.TextSecondary, modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Close", onClick = onClose).padding(10.dp))
+            OutlinedTextField(
+                value = wish, onValueChange = { wish = it.take(300) }, maxLines = 3, enabled = s.planning == null,
+                placeholder = { Text("One clip, no cuts · make it Speedtrap", style = RtType.body, color = RtColors.TextTertiary) },
+                textStyle = RtType.body.copy(color = RtColors.TextPrimary),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
+                modifier = Modifier.weight(1f).focusRequester(focus),
+            )
+            Spacer(Modifier.width(8.dp))
+            RoundIcon(Icons.Rounded.ArrowUpward, "Change it", primary = wish.isNotBlank()) { if (wish.isNotBlank() && s.planning == null) { onSend(wish); wish = "" } }
+        }
+    }
+}

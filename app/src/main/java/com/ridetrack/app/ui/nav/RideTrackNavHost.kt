@@ -128,6 +128,9 @@ object Routes {
     const val SERIES = "studio-series/{id}"
     /** Every series (Studio › ⋯ › Series). */
     const val SERIES_LIST = "studio-series-list"
+    /** Change a Reel by saying what to change (its history, other ideas, Edit it yourself). */
+    const val CHANGE = "studio-change/{reel}"
+    fun change(reelId: String) = "studio-change/$reelId"
     const val NEW_SERIES = "new"
     fun series(id: String) = "studio-series/$id"
     /** Studio › Search: what was said or seen in every clip. */
@@ -574,6 +577,7 @@ fun RideTrackNavHost(
                             rideId = entry.arguments?.getString("ride"),
                             onBack = { nav.popBackStack() },
                             onEdit = { p -> if (p.rideId != null) nav.navigate(Routes.savedReel(p.rideId, p.id, edit = true)) else nav.navigate(Routes.studioPhone(p.id, edit = true)) },
+                            onChange = { p -> nav.navigate(Routes.change(p.id)) },
                         )
                     }
                 }
@@ -626,6 +630,15 @@ fun RideTrackNavHost(
                 }
                 composable(Routes.STUDIO_SETTINGS) {
                     DarkRoute { com.ridetrack.app.studio.StudioSettingsScreen(onBack = { nav.popBackStack() }) }
+                }
+                composable(Routes.CHANGE, arguments = listOf(navArgument("reel") { type = NavType.StringType })) { entry ->
+                    DarkRoute {
+                        com.ridetrack.app.studio.ChangeScreen(
+                            reelId = entry.arguments?.getString("reel").orEmpty(),
+                            onBack = { nav.popBackStack() },
+                            onEdit = { p -> nav.navigate(p.rideId?.let { Routes.savedReel(it, p.id, edit = true) } ?: Routes.studioPhone(p.id, edit = true)) },
+                        )
+                    }
                 }
                 composable(Routes.SERIES_LIST) {
                     DarkRoute { com.ridetrack.app.studio.SeriesListScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.series(it)) }) }

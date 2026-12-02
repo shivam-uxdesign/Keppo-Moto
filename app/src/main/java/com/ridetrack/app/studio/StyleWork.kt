@@ -28,6 +28,7 @@ object StyleWork {
                 plan = Styles.apply(r.plan, after) { "su${n++}" },
                 options = Styles.options(r.options, after),
                 updatedAt = now,
+                lastChange = "Style \u201c${after.name}\u201d updated",
                 // The first look is the one to go back to (a second update keeps it).
                 lookBefore = r.lookBefore ?: ReelJson.write(r.copy(lookBefore = null)),
             )
@@ -48,7 +49,7 @@ object StyleWork {
         val back = ids.mapNotNull { id ->
             val r = c.reels.get(id) ?: return@mapNotNull null
             val was = r.lookBefore?.let(ReelJson::read) ?: return@mapNotNull null
-            r.copy(plan = was.plan, options = was.options, durationMs = was.durationMs, updatedAt = System.currentTimeMillis(), lookBefore = null)
+            r.copy(plan = was.plan, options = was.options, durationMs = was.durationMs, updatedAt = System.currentTimeMillis(), lookBefore = null, lastChange = "Back to before the style update")
         }
         back.forEach { r -> c.reels.update(r.id) { r } }
         return c.reelMaker.remake(back)

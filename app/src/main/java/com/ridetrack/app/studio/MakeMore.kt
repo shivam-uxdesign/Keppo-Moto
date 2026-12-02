@@ -484,6 +484,7 @@ fun MakeMoreScreen(rideId: String, onBack: () -> Unit) {
                         }
                     }
                     if (ideas.size > 3) Link(if (allIdeas) "Show fewer" else "Show all ${ideas.size} ideas") { allIdeas = !allIdeas }
+                    if (c.proAi()) Link("Every story in this ride (Gemini)") { vm.everyStory(rideId) { note = it }; allIdeas = true }
                 }
 
                 // ---- Moments: watch one, or pick several.

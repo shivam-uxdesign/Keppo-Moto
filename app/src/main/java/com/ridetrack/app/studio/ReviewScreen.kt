@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -66,7 +71,7 @@ import java.io.File
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (ReelProject) -> Unit) {
+fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (ReelProject) -> Unit, onChange: (ReelProject) -> Unit = {}) {
     val c = appContainer()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -79,6 +84,7 @@ fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (R
         (listOfNotNull(first) + line.filter { it.id != first?.id }).filter { c.reels.video(it.id).isFile }
     }
     var done by remember { mutableStateOf(mapOf<String, String>()) }
+    var deleting by remember { mutableStateOf<ReelProject?>(null) }
     // Posted to Instagram and not confirmed yet: asked "Did it go up?" when back here.
     var posting by remember { mutableStateOf<String?>(null) }
     var askPosted by remember { mutableStateOf<String?>(null) }
@@ -143,15 +149,20 @@ fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (R
                                 scope.launch { c.reels.restore(p.id)?.let { c.reelsChanged(it) }; done = done - p.id }
                             }
                         } else {
-                            Button("Not this one", primary = false, modifier = Modifier.weight(1f)) {
-                                scope.launch {
-                                    c.reels.delete(p.id)?.let { c.reelsChanged(it) }
-                                    done = done + (p.id to "In Deleted for 30 days")
-                                    if (page < list.lastIndex) pager.animateScrollToPage(page + 1)
-                                }
+                            // Say what to change (it opens with the keyboard up); ✎ edits it yourself.
+                            Row(
+                                Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp)).background(Color.White.copy(alpha = 0.12f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(26.dp))
+                                    .clickable(role = Role.Button, onClickLabel = "Change it") { onChange(p) }.padding(start = 16.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Ask Studio to change it…", style = RtType.body, color = Color.White.copy(alpha = 0.75f), maxLines = 1, modifier = Modifier.weight(1f))
+                                androidx.compose.material3.Icon(
+                                    androidx.compose.material.icons.Icons.Rounded.Edit, contentDescription = "Edit it yourself", tint = Color.White,
+                                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { onEdit(p) }.padding(11.dp),
+                                )
                             }
-                            Button("Edit", primary = false, modifier = Modifier.weight(0.8f)) { onEdit(p) }
-                            Button(if (p.posted) "Post again" else "Post", primary = true, modifier = Modifier.weight(1.1f)) {
+                            Button(if (p.posted) "Post again" else "Post", primary = true, modifier = Modifier.width(110.dp)) {
                                 if (postToInstagram(context, c, p) != null) {
                                     posting = p.id
                                     done = done + (p.id to if (p.postCaption.isNotBlank()) "Caption copied" else "Opened")
@@ -180,6 +191,29 @@ fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (R
                 )
                 cur?.let { Text("${madeByLine(it)} · ${com.ridetrack.app.ui.format.Format.clock(it.durationMs)}", style = RtType.caption, color = Color.White.copy(alpha = 0.8f), maxLines = 1) }
             }
+            // Delete (asks first): it goes to Deleted for 30 days, and the next one shows.
+            if (cur != null && cur.deletedAt == null) androidx.compose.material3.Icon(
+                androidx.compose.material.icons.Icons.Rounded.Delete, contentDescription = "Delete this Reel", tint = Color.White,
+                modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { deleting = cur }.padding(10.dp),
+            )
+        }
+        deleting?.let { d ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { deleting = null },
+                title = { Text("Delete this Reel?") },
+                text = { Text("It stays in Deleted for 30 days, where you can bring it back.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        deleting = null
+                        scope.launch {
+                            c.reels.delete(d.id)?.let { c.reelsChanged(it) }
+                            done = done + (d.id to "In Deleted for 30 days")
+                            if (pager.currentPage < list.lastIndex) pager.animateScrollToPage(pager.currentPage + 1)
+                        }
+                    }) { Text("Delete", color = RtColors.Error) }
+                },
+                dismissButton = { androidx.compose.material3.TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+            )
         }
         askPosted?.let { id ->
             val p = all.firstOrNull { it.id == id }

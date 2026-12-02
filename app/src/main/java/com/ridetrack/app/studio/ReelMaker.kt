@@ -267,7 +267,9 @@ class ReelMaker(
             val e = StudioRenderer.ExportFailed("Made on attempt ${done.failures.size + 1}").also { x -> done.failures.forEach { x.addSuppressed(it) } }
             errors.warn("Studio export", "Needed a fallback for \"${job.project.title}\": ${done.note ?: "a simpler method"}", e)
         }
-        val saved = reels.save(job.project.copy(note = note), done.file, emptyList())
+        // A Reel made again keeps its voice-over takes (they're already in its folder).
+        val takes = job.project.takes.map { t -> VoiceTake(t.startMs, t.durMs, java.io.File(reels.dir(job.project.id), t.file), t.lines) }.filter { it.file.isFile }
+        val saved = reels.save(job.project.copy(note = note), done.file, takes)
         if (alsoToGallery()) ShareImages.saveVideo(context, reels.video(saved.id), "Keppo Reel ${saved.id}")
         val withCover = drawReelCover(context, reels, saved, job.input.files, null)
         onSaved(withCover)

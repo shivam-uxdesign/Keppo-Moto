@@ -689,8 +689,7 @@ class StudioViewModel(
         if (isNew) c.reelMade()
         val id = s.reelId ?: c.reels.newId()
         val old = c.reels.get(id)
-        // Making it again: the Reel as it was stays as a version to go back to.
-        if (old != null) c.reels.archive(id)
+        // Making it again: the Reel as it was goes into its history (as data, made again if picked), in ReelStore.save.
         // A new episode takes its number now, so one made in the background doesn't get the same.
         if (isNew && old == null) s.seriesId?.let { sid -> c.series.takeEpisode(sid).let { ep -> _state.update { it.copy(episode = ep) } } }
         val project = ReelProject(
@@ -726,6 +725,12 @@ class StudioViewModel(
             likes = old?.likes,
             youtubeTitle = s.youtubeTitle.ifBlank { null },
             youtubeDescription = s.youtubeDescription.ifBlank { null },
+            lastChange = if (old != null) "Edited by you" else null,
+            lookBefore = old?.lookBefore,
+            asked = old?.asked ?: false,
+            fromRides = old?.fromRides ?: 0,
+            template = old?.template,
+            postedAt = old?.postedAt,
         )
         val saved = c.reels.save(project, video, s.takes)
         _state.update { it.copy(reelId = saved.id, video = c.reels.video(saved.id), takes = c.reels.takes(saved), coverFrames = emptyList(), versions = c.reels.versions(saved.id)) }
@@ -1687,6 +1692,40 @@ class StudioViewModel(
         setOptions { Styles.options(it, st) }
     }
 
+    /**
+     * The editor's "Ask Studio to change it": what the phone understands (look, what's on the video,
+     * sound) goes on the edit at once, as one undo step; the rest goes to Gemini, which changes the
+     * cut ([reviseInEditor]). Returns a line to show, and whether the other ideas were asked for.
+     */
+    fun askChange(text: String): Pair<String, Boolean> {
+        val t = text.trim()
+        if (t.isEmpty()) return "" to false
+        val plan = history?.current ?: return "Nothing to change yet" to false
+        val styles = c.styles.styles.value
+        val u = ReelChange.understand(t, styles)
+        val done = ArrayList<String>()
+        val local = u.asks.filter { it !is ReelChange.Ask.Subtitles && it != ReelChange.Ask.PostText && it != ReelChange.Ask.OtherIdeas }
+        if (local.isNotEmpty()) {
+            val (p, o) = ReelChange.apply(plan, _state.value.options, local, styles) { newId("ch") }
+            change(local.joinToString(" · ") { it.said }) { p }
+            if (o != _state.value.options) setOptions { o }
+            done += local.map { it.said }
+        }
+        u.asks.filterIsInstance<ReelChange.Ask.Subtitles>().lastOrNull()?.let { done += "captions in ${it.lang}: on the Post page (⋯ › Subtitles)" }
+        if (ReelChange.Ask.PostText in u.asks) done += "the caption: on the Post page"
+        if (u.rest.isNotBlank()) { reviseInEditor(u.rest); done += "Gemini is changing the cut" }
+        val other = ReelChange.Ask.OtherIdeas in u.asks
+        return (done.joinToString(" · ").ifBlank { if (other) "Here are the other ideas" else "Nothing to change there. Try saying it another way." }) to other
+    }
+
+    /** The saved Reel changed elsewhere (Change it, a style update): this page follows it. */
+    fun followSaved() {
+        val id = _state.value.reelId ?: return
+        val p = c.reels.get(id) ?: return
+        if (_state.value.plan == p.plan && _state.value.options == p.options) return
+        viewModelScope.launch { open(p) }
+    }
+
     /** This Reel back to how it was before a style update changed it, made again. */
     fun putBackLook() {
         val id = _state.value.reelId ?: return
@@ -1694,6 +1733,7 @@ class StudioViewModel(
             val was = c.reels.get(id)?.lookBefore?.let(ReelJson::read) ?: return@launch
             c.reels.update(id) { it.copy(lookBefore = null) }
             _state.update { it.copy(plan = was.plan, options = was.options) }
+            // persist() labels it "Edited by you"; the history shows the look it went back to.
             remake()
             say("Put back as it was")
         }

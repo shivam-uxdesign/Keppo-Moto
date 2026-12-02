@@ -406,6 +406,19 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
                         }
                     }
                 }
+                // Say what to change: Studio changes it in place (history to go back to).
+                val navTo = com.ridetrack.app.ui.nav.LocalNavigate.current
+                me?.let { cur ->
+                    LaunchedEffect(cur.updatedAt) { vm.followSaved() }
+                    Row(
+                        Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp)).background(RtColors.Surface).border(1.dp, RtColors.Outline, RoundedCornerShape(26.dp))
+                            .clickable(role = Role.Button, onClickLabel = "Change it", enabled = s.exporting == null) { navTo(com.ridetrack.app.ui.nav.Routes.change(cur.id)) }.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Ask Studio to change it…", style = RtType.body, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+                        Text("History", style = RtType.caption, color = RtColors.Primary)
+                    }
+                }
                 // What's on the video, last-second: on or off (the video is made again). Moving or restyling one is in the editor.
                 vm.overlays()?.let { ov ->
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -789,13 +802,7 @@ private fun ScriptView(vm: StudioViewModel, s: StudioState, modifier: Modifier) 
                     color = RtColors.TextTertiary,
                 )
             }
-            if (s.versions.isNotEmpty()) {
-                Section("Earlier versions") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        s.versions.forEach { (n, at) -> Choice("v$n · ${Format.timeOfDay(at)}", false) { vm.restoreVersion(n) } }
-                    }
-                }
-            }
+            // Earlier versions are in the Reel's history (Change it › History).
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 if (!s.scriptFromEditor) Text("Edit on the timeline", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { vm.edit() }.padding(vertical = 6.dp))
                 val nav = com.ridetrack.app.ui.nav.LocalNavigate.current

@@ -64,6 +64,8 @@ data class ReelProject(
     val fromRides: Int = 0,
     /** Before its style was updated onto it: the Reel as it was (project JSON), so it can be put back; null otherwise. */
     val lookBefore: String? = null,
+    /** How this version came about, in words ("One clip, no cuts", "Edited by you"); null for Studio's first cut. */
+    val lastChange: String? = null,
 ) {
     val vibe: Vibe get() = options.vibe
 
@@ -154,6 +156,7 @@ object ReelJson {
         if (p.asked) put("asked", true)
         if (p.fromRides > 1) put("fromRides", p.fromRides)
         p.lookBefore?.let { put("lookBefore", it) }
+        p.lastChange?.let { put("lastChange", it) }
         p.template?.let { t -> put("template", JSONObject().put("chat", t.chatId).put("version", t.version).put("shots", t.shots).put("suggested", org.json.JSONArray(t.suggested.toList())).put("filled", JSONObject(t.filled)).put("clips", t.clips.name).put("captions", t.captions.name)) }
     }.toString()
 
@@ -224,6 +227,7 @@ object ReelJson {
             asked = o.optBoolean("asked"),
             fromRides = o.optInt("fromRides"),
             lookBefore = o.optStringOrNull("lookBefore"),
+            lastChange = o.optStringOrNull("lastChange"),
             template = o.optJSONObject("template")?.let { t ->
                 TemplateInfo(t.optString("chat"), t.optInt("version", 1), t.optInt("shots"), t.optJSONArray("suggested")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty(),
                     t.optJSONObject("filled")?.let { f -> f.keys().asSequence().associateWith { f.getString(it) } }.orEmpty(),

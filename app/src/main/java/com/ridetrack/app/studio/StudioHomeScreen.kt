@@ -290,6 +290,15 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
         }
     }
 
+    /** Gemini lists every story in the ride (one request); they join its ideas. */
+    fun everyStory(rideId: String, say: (String) -> Unit) = work(rideId, "Gemini is reading the whole ride", say) { engine ->
+        when (val r = engine.suggest(engine.card?.title.orEmpty(), all = true)) {
+            is Suggested.Unreachable -> say(com.ridetrack.app.transcribe.GeminiNet.message(r.error))
+            Suggested.Busy -> say("Gemini's free limit is used up, so it can't read the ride now.")
+            is Suggested.Scripts -> say("${r.scripts.size} stories in this ride")
+        }
+    }
+
     override fun ask(rideId: String, text: String, say: (String) -> Unit, written: (String) -> Unit) {
         val t = text.trim()
         if (t.isEmpty()) return
