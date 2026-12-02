@@ -298,3 +298,74 @@ internal fun SeriesFolder(s: Series, episodes: List<ReelProject>, modifier: Modi
         )
     }
 }
+
+/**
+ * Every series in one place: a folder each (the newest episode, how many, what's ready), New
+ * series, and Studio's suggestion when some Reels look alike (make them a series).
+ */
+@Composable
+fun SeriesListScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
+    val c = appContainer()
+    val list by c.series.series.collectAsStateWithLifecycle()
+    val reels by c.reels.reels.collectAsStateWithLifecycle()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var dismissed by remember { mutableStateOf(c.series.dismissed()) }
+    val alike = remember(reels, dismissed) { SeriesText.alike(reels).firstOrNull { g -> g.none { it.id in dismissed } } }
+    var naming by remember { mutableStateOf<List<ReelProject>?>(null) }
+    androidx.activity.compose.BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = RtDimens.screenPadding)) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("‹ Back", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onBack).padding(vertical = 8.dp, horizontal = 4.dp))
+            Spacer(Modifier.weight(1f))
+            Text("+ New series", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { onOpen(Routes.NEW_SERIES) }.padding(8.dp))
+        }
+        Text("Series", style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.padding(vertical = 6.dp))
+        Text("Reels that belong together: each new episode is found after a ride and made in the series' look.", style = RtType.caption, color = RtColors.TextSecondary)
+        Spacer(Modifier.height(10.dp))
+        alike?.let { g ->
+            Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("These ${g.size} look alike", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                Text(g.take(3).joinToString(" · ") { "“${it.title}”" } + if (g.size > 3) " and ${g.size - 3} more" else "", style = RtType.caption, color = RtColors.TextSecondary, maxLines = 2)
+                Text("Make them a series? They go in one folder as episodes, and new ones are found after each ride.", style = RtType.caption, color = RtColors.TextTertiary)
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Text("Make a series", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { naming = g }.padding(vertical = 6.dp))
+                    Text("Not now", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { c.series.dismiss(g.map { it.id }); dismissed = c.series.dismissed() }.padding(vertical = 6.dp))
+                }
+            }
+        }
+        if (list.isEmpty()) {
+            Text("No series yet. Start one with + New series, or from Reels that look alike.", style = RtType.body, color = RtColors.TextSecondary, modifier = Modifier.padding(top = 12.dp))
+        }
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+            columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
+        ) {
+            items(list.size, key = { list[it].id }) { i ->
+                val s = list[i]
+                val eps = reels.filter { it.seriesId == s.id && it.deletedAt == null }
+                Column {
+                    SeriesFolder(s, eps, Modifier.fillMaxWidth()) { onOpen(s.id) }
+                    if (s.active) Text("Ep ${s.nextEpisode} next", style = RtType.caption, color = RtColors.Primary)
+                }
+            }
+        }
+    }
+    naming?.let { g ->
+        var name by remember(g) { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { naming = null },
+            title = { Text("Name the series") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it }, placeholder = { Text("e.g. Delhi Commute Diaries") }, singleLine = true) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(enabled = name.isNotBlank(), onClick = {
+                    naming = null
+                    scope.launch { val se = SeriesWork.fromReels(c, g, name.trim()); onOpen(se.id) }
+                }) { Text("Make it") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { naming = null }) { Text("Cancel") } },
+        )
+    }
+}

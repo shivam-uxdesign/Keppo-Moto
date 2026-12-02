@@ -322,7 +322,7 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
     if (styleOpen) StylePicker(vm, s, onAll = { nav(com.ridetrack.app.ui.nav.Routes.STYLES) }) { styleOpen = false }
     if (exportOpen) ExportSheet(vm, s) { exportOpen = false }
     var saveStyle by remember { mutableStateOf(false) }
-    if (saveStyle) SaveStyleDialog(vm, s) { saveStyle = false }
+    if (saveStyle) SaveLookDialog(vm, s) { saveStyle = false }
     // An export made for a place: hand it to the share sheet.
     LaunchedEffect(s.exported) {
         s.exported?.let { files ->
@@ -530,7 +530,11 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
             SheetRow("Make it again, differently", "Remix") { moreOpen = false; vm.remix() }
             SheetRow("Voice-over") { moreOpen = false; vm.voice() }
             SheetRow("Another style") { moreOpen = false; styleOpen = true }
-            SheetRow("Save this style") { moreOpen = false; saveStyle = true }
+            SheetRow("Save this look", "As a new style, or update its style") { moreOpen = false; saveStyle = true }
+            // A style update changed this Reel: it can go back to how it was.
+            if (s.reelId?.let { com.ridetrack.app.ui.appContainer().reels.get(it) }?.lookBefore != null) {
+                SheetRow("Put back its look", "As it was before its style was updated") { moreOpen = false; vm.putBackLook() }
+            }
             SheetRow("Quality, 4K and 60 fps") { moreOpen = false; exportOpen = true }
             SheetRow("Duplicate") { moreOpen = false; vm.duplicate() }
             SheetRow("Back to the ideas") { moreOpen = false; vm.back() }

@@ -151,11 +151,11 @@ internal interface StudioHomeActions {
     fun makeTop(rideId: String, done: (Int) -> Unit) {}
     fun sendAllToJournal(rideId: String, done: (Int) -> Unit)
     fun picked(uris: List<android.net.Uri>, openRide: (String) -> Unit, openPhone: () -> Unit)
-    /** Gemini suggests what to make from the ride, right here; [say] gets what went wrong. */
     /** Asks Gemini again for the clips it left out or hasn't written down yet. */
     fun tryWritingAgain(rideId: String) {}
     /** Goes on without the clips not written down: the ride's top Reels are found and made now. */
     fun makeWithoutThem(rideId: String) {}
+    /** Gemini suggests what to make from the ride, right here; [say] gets what went wrong. */
     fun findIdeas(rideId: String, say: (String) -> Unit)
     /** Gemini writes [text] for the ride; it goes first in the ride's ideas and [written] gets its title. */
     fun ask(rideId: String, text: String, say: (String) -> Unit, written: (String) -> Unit)
@@ -372,19 +372,25 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
      * Studio opens with them (real speed and route); otherwise Studio for phone videos only.
      */
     override fun picked(uris: List<android.net.Uri>, openRide: (String) -> Unit, openPhone: () -> Unit) {
-        viewModelScope.launch {
-            val times = kotlinx.coroutines.withContext(Dispatchers.IO) { uris.mapNotNull { PhoneVideos.read(c.appContext, it)?.startMillis } }
-            val ride = c.rides.observeCompleted().first().firstOrNull { r ->
-                val end = r.endTimeMillis ?: return@firstOrNull false
-                times.isNotEmpty() && times.all { it in (r.startTimeMillis - 120_000)..(end + 120_000) }
-            }
-            c.studio.setPending(uris)
-            if (ride != null) openRide(ride.id) else openPhone()
-        }
+        viewModelScope.launch { PhonePick.take(c, uris)?.let(openRide) ?: openPhone() }
     }
 
     private companion object {
         const val HIDDEN = "hidden"
+    }
+}
+
+/** Videos picked from the phone: kept for the editor; filmed on a ride, they open in that ride's Studio. */
+internal object PhonePick {
+    /** The ride the videos were all filmed on (they then get its speed and route), or null. */
+    suspend fun take(c: com.ridetrack.app.AppContainer, uris: List<android.net.Uri>): String? {
+        val times = kotlinx.coroutines.withContext(Dispatchers.IO) { uris.mapNotNull { PhoneVideos.read(c.appContext, it)?.startMillis } }
+        val ride = c.rides.observeCompleted().first().firstOrNull { r ->
+            val end = r.endTimeMillis ?: return@firstOrNull false
+            times.isNotEmpty() && times.all { it in (r.startTimeMillis - 120_000)..(end + 120_000) }
+        }
+        c.studio.setPending(uris)
+        return ride?.id
     }
 }
 
@@ -574,11 +580,7 @@ internal fun StudioHomeContent(
     val haptics = LocalHapticFeedback.current
     // An idea Gemini wrote opens in the editor only while the feed is on screen (not after leaving it).
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
-        if (uris.isNotEmpty()) vm.picked(uris, onOwnWay) { onOpenPhone(null) }
-    }
     var picked by rememberSaveable { mutableStateOf(startRide) }
-    var newReel by remember { mutableStateOf(false) }
     // A Gemini result being reported: its title and line ("" for a general report).
     var reporting by remember { mutableStateOf<Pair<String, String>?>(null) }
     var more by remember { mutableStateOf(false) }
@@ -598,6 +600,7 @@ internal fun StudioHomeContent(
     var switching by remember { mutableStateOf(false) }
     var chatting by remember { mutableStateOf(false) }
     var sheetRide by remember { mutableStateOf<String?>(null) }
+    val navTo = com.ridetrack.app.ui.nav.LocalNavigate.current
     // Each ride's chat, while Studio is open.
     val chats = remember { androidx.compose.runtime.mutableStateMapOf<String, List<ChatLine>>() }
     Box(Modifier.fillMaxSize()) {
@@ -607,6 +610,7 @@ internal fun StudioHomeContent(
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     onBack?.let { RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = it) }
                     Text("Studio", style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
+                    RoundIcon(Icons.Outlined.Search, "Search rides, moments, what you said and Reels", onClick = onOpenSearch)
                     Box {
                         RoundIcon(Icons.Outlined.VideoLibrary, "Library, every Reel", onClick = onOpenReels)
                         if (ready > 0) Box(Modifier.align(Alignment.TopEnd).size(10.dp).clip(RoundedCornerShape(50)).background(RtColors.Primary))
@@ -702,18 +706,10 @@ internal fun StudioHomeContent(
                 )
             }
         }
-        StudioSheet(newReel, { newReel = false }, title = "New Reel") {
-            SheetRow("From your phone's videos", "Ones filmed on a ride get its speed and route") {
-                newReel = false
-                pick.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.VideoOnly))
-            }
-            SheetRow("From Saved clips") { newReel = false; onOpenReels() }
-            list?.firstOrNull { it.id == picked }?.let { r -> SheetRow("From ${r.name}'s clips, your own way") { newReel = false; onOwnWay(r.id) } }
-        }
         StudioSheet(more, { more = false }) {
-            SheetRow("New Reel", "From your phone's videos, saved clips, or a ride your own way") { more = false; newReel = true }
-            SheetRow("Search", "Rides, moments, what you said and Reels") { more = false; onOpenSearch() }
-            SheetRow("Styles", "Your looks, the brand kit") { more = false; onOpenStyles() }
+            // New Reel moved: phone videos are in the Library (+), a ride your own way in Make more; Search is in the top bar.
+            SheetRow("Styles", "Every style, the Reels made in each, the brand kit") { more = false; onOpenStyles() }
+            SheetRow("Series", "Your series and their episodes") { more = false; navTo(com.ridetrack.app.ui.nav.Routes.SERIES_LIST) }
             val shown = list?.firstOrNull { it.id == picked } ?: list?.firstOrNull { visible(it).isNotEmpty() } ?: list?.firstOrNull()
             shown?.takeIf { visible(it).any { i -> !i.made && !i.fromClips } }?.let { r ->
                 SheetRow("Make all of this ride's ideas", "In the background, into its row") {
@@ -724,7 +720,6 @@ internal fun StudioHomeContent(
             shown?.takeIf { it.made > 0 }?.let { r ->
                 SheetRow("Send ${r.name}'s Reels to Keppo Journal") { more = false; vm.sendAllToJournal(r.id) { n -> note = "Sent $n to Keppo Journal" } }
             }
-            SheetRow("In the background", "What's being made, and Gemini's allowance") { more = false; making = true }
             SheetRow("Settings", "After each ride, what new videos start with, saving") { more = false; onOpenSettings() }
             SheetRow("Report a Gemini result", "Something it wrote was offensive, harmful or made up") { more = false; reporting = "" to "" }
         }

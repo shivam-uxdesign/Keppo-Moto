@@ -271,6 +271,9 @@ data class StudioOptions(
     val redlineLight: Boolean = false,
     /** How the title and stats cards look, whatever the style. */
     val cards: CardLook = CardLook.CLEAN,
+    /** The style it was made in (its id) and that style's version then; null for Reels made before styles were kept. */
+    val styleId: String? = null,
+    val styleVersion: Int? = null,
 ) {
     /** The title card plays: the rider's choice (On the video), whatever the style. */
     val introOn: Boolean get() = intro

@@ -109,20 +109,35 @@ private enum class StyleGroup(val label: String) { YOURS("Yours"), FAVOURITES("F
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun StylesScreen(onBack: () -> Unit) {
+fun StylesScreen(onBack: () -> Unit, sharedVideo: Uri? = null) {
     val c = appContainer()
     val styles by c.styles.styles.collectAsStateWithLifecycle()
+    val reels by c.reels.reels.collectAsStateWithLifecycle()
+    var viewing by remember { mutableStateOf<String?>(null) }
+    var updating by remember { mutableStateOf<StudioStyle?>(null) }
     val context = LocalContext.current
     var shot by remember { mutableIntStateOf(0) }
     var frame by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(shot) { frame = clipFrame(c, shot) }
     var editing by remember { mutableStateOf<StudioStyle?>(null) }
-    var creating by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(sharedVideo != null) }
     var brandOpen by remember { mutableStateOf(false) }
     var group by remember { mutableStateOf(if (styles.any { !it.builtIn }) StyleGroup.YOURS else StyleGroup.BUILT_IN) }
     var held by remember { mutableStateOf<StudioStyle?>(null) }
+    updating?.let { after -> UpdateStyleDialog(after, "Update \u201c${after.name}\u201d?") { updating = null } }
     editing?.let { st ->
-        StyleEditor(st, frame, onOtherClip = { shot++ }, onDone = { editing = null })
+        StyleEditor(
+            st, frame, onOtherClip = { shot++ }, onDone = { editing = null },
+            // A style already used: ask whether the Reels made in it change too.
+            save = { after -> if (c.styles.get(after.id) != null && StyleWork.changeable(c.styles.get(after.id)!!, reels).isNotEmpty()) updating = after else c.styles.save(after) },
+        )
+        return
+    }
+    viewing?.let { id -> styles.firstOrNull { it.id == id } }?.let { st ->
+        StylePage(st, frame, Styles.reelsOf(st, reels), onBack = { viewing = null }, onEdit = { editing = st }, onOtherClip = { shot++ }, onDuplicate = {
+            val copy = st.copy(id = c.styles.newId(), name = "${st.name} (copy)", builtIn = false, favourite = false)
+            c.styles.save(copy); viewing = null; editing = copy
+        })
         return
     }
     if (brandOpen) {
@@ -177,7 +192,7 @@ fun StylesScreen(onBack: () -> Unit) {
                     items(shown, key = { it.id }) { st ->
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)
-                                .combinedClickable(onClickLabel = "Change", onLongClickLabel = "More", onLongClick = { held = st }) { editing = st }
+                                .combinedClickable(onClickLabel = "Open", onLongClickLabel = "More", onLongClick = { held = st }) { viewing = st.id }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -192,16 +207,19 @@ fun StylesScreen(onBack: () -> Unit) {
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(st.name + if (st.favourite) " ★" else "", style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1)
-                                val uses = c.styles.uses(st.id)
-                                Text(listOfNotNull(st.about.takeIf { it.isNotBlank() }, if (uses > 0) "used $uses×" else null).joinToString(" · ").ifBlank { st.base.label }, style = RtType.caption, color = RtColors.TextTertiary, maxLines = 2)
+                                val n = Styles.reelsOf(st, reels).size
+                                Text(
+                                    listOfNotNull(st.about.takeIf { it.isNotBlank() }, if (n > 0) "$n Reel${if (n == 1) "" else "s"}" else null, "edited".takeIf { st.builtIn && Styles.edited(st) }).joinToString(" · ").ifBlank { st.base.label },
+                                    style = RtType.caption, color = RtColors.TextTertiary, maxLines = 2,
+                                )
                             }
                         }
                     }
                 }
             }
-            Text("Tap to change · hold for more · swipe a preview for another clip", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(vertical = 8.dp))
+            Text("Tap to open · hold for more · swipe a preview for another clip", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(vertical = 8.dp))
         }
-        NewStyleSheet(creating, styles, onClose = { creating = false }) { made -> creating = false; editing = made }
+        NewStyleSheet(creating, styles, onClose = { creating = false }, sharedVideo = sharedVideo) { made -> creating = false; editing = made }
         StudioSheet(held != null, { held = null }, title = held?.name) {
             held?.let { st ->
                 SheetRow(if (st.favourite) "Take out of Favourites" else "Add to Favourites") { c.styles.favourite(st.id); held = null }
@@ -214,6 +232,95 @@ fun StylesScreen(onBack: () -> Unit) {
                 if (!st.builtIn) SheetRow("Delete", danger = true) { c.styles.delete(st.id); held = null }
             }
         }
+    }
+}
+
+/**
+ * One style: a big preview on the rider's clip, what it is, the Reels made in it, and what to do
+ * with it (edit, duplicate, share, delete one of yours, restore a built-in's original).
+ */
+@Composable
+private fun StylePage(st: StudioStyle, frame: Bitmap?, made: List<ReelProject>, onBack: () -> Unit, onEdit: () -> Unit, onOtherClip: () -> Unit, onDuplicate: () -> Unit) {
+    val c = appContainer()
+    val context = LocalContext.current
+    val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
+    var restoring by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var seeOriginal by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(onBack = onBack)
+    val original = Styles.builtIns.firstOrNull { it.id == st.id }
+    if (restoring && original != null) UpdateStyleDialog(original.copy(favourite = st.favourite), "Restore \u201c${st.name}\u201d's original?") { restoring = false }
+    if (deleting) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text("Delete \u201c${st.name}\u201d?") },
+            text = { Text("Reels made in it keep their look.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { c.styles.delete(st.id); deleting = false; onBack() }) { Text("Delete", color = RtColors.Error) } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { deleting = false }) { Text("Cancel") } },
+        )
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = RtDimens.screenPadding).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("‹ Styles", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onBack).padding(vertical = 8.dp, horizontal = 4.dp))
+            Spacer(Modifier.weight(1f))
+            Text(if (st.favourite) "★" else "☆", style = RtType.title, color = if (st.favourite) RtColors.Primary else RtColors.TextSecondary,
+                modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = if (st.favourite) "Take out of Favourites" else "Add to Favourites") { c.styles.favourite(st.id) }.padding(8.dp))
+        }
+        Text(st.name, style = RtType.title, color = RtColors.TextPrimary)
+        Text(
+            listOfNotNull(st.about.takeIf { it.isNotBlank() }, if (st.builtIn) (if (Styles.edited(st)) "Built-in · edited" else "Built-in") else "Yours", "on ${st.base.label}").joinToString(" · "),
+            style = RtType.caption, color = RtColors.TextSecondary,
+        )
+        StylePreview(if (seeOriginal && original != null) original else st, frame, Modifier.height(320.dp).aspectRatio(9f / 16f).align(Alignment.CenterHorizontally)
+            .pointerInput(Unit) { var dx = 0f; detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = { if (kotlin.math.abs(dx) > 40f) onOtherClip() }) { ch, d -> ch.consume(); dx += d } })
+        if (seeOriginal) Text("The original", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.align(Alignment.CenterHorizontally))
+        // The app shipped a newer original of a built-in the rider changed: theirs stays until they choose.
+        if (Styles.originalUpdated(st)) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(12.dp)) {
+                Text("The original was updated", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                Text("Your changes stay until you choose.", style = RtType.caption, color = RtColors.TextSecondary)
+                Row {
+                    DialogChoice(if (seeOriginal) "See yours" else "See it") { seeOriginal = !seeOriginal }
+                    DialogChoice("Use it") { restoring = true }
+                }
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Small2("Edit", onEdit)
+            Small2("Duplicate", onDuplicate)
+            Small2("Share code") {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, "My Keppo Moto style \"${st.name}\": ${StyleJson.code(st)}")
+                context.startActivity(android.content.Intent.createChooser(send, "Share the style"))
+            }
+            // A built-in's original can always come back, edited or not.
+            if (st.builtIn) Small2("Restore original") { restoring = true }
+            if (!st.builtIn) Small2("Delete") { deleting = true }
+        }
+        Text("REELS MADE IN IT · ${made.size}", style = RtType.label, color = RtColors.TextSecondary, modifier = Modifier.padding(top = 6.dp))
+        if (made.isEmpty()) {
+            Text("None yet. Use it from a Reel's Style, or in a series.", style = RtType.caption, color = RtColors.TextTertiary)
+        } else {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                made.sortedByDescending { it.createdAt }.forEach { r ->
+                    Column(Modifier.width(96.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = "Open ${r.title}") {
+                        nav(r.rideId?.let { com.ridetrack.app.ui.nav.Routes.savedReel(it, r.id) } ?: com.ridetrack.app.ui.nav.Routes.studioPhone(r.id))
+                    }) {
+                        com.ridetrack.app.ui.moments.Thumb(c.reels.cover(r.id).takeIf { it.isFile }, Modifier.fillMaxWidth().aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)))
+                        Text(r.title, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                        if (r.posted) Text("Posted", style = RtType.caption, color = RtColors.TextTertiary)
+                    }
+                }
+            }
+            // Reels a style update changed: all back to how they were, in one go.
+            val changed = made.filter { it.lookBefore != null }
+            if (changed.isNotEmpty()) {
+                Text(
+                    "Put ${changed.size} back to before the update", style = RtType.button, color = RtColors.Primary,
+                    modifier = Modifier.clickable(role = Role.Button) { c.appScope.launch { StyleWork.putBack(c, changed.map { it.id }) } }.padding(vertical = 6.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -288,9 +395,12 @@ private fun KitRow(label: String, detail: String?, danger: Boolean = false, onCl
 
 private val BRAND_COLOURS = listOf(0xFFFFFFFF.toInt(), 0xFFFFD60A.toInt(), 0xFFFF5D8F.toInt(), 0xFF60A5FA.toInt(), 0xFF34D399.toInt(), 0xFFF97316.toInt())
 
-/** + in Styles: describe it in words, like a video you love, from one of your Reels, a code, or a copy of one. */
+/**
+ * + in Styles: blank, describe it in words, like a video you love, from one of your Reels, a code,
+ * or a copy of one. [sharedVideo]: a video shared to Keppo Moto, made into a style straight away.
+ */
 @Composable
-internal fun NewStyleSheet(visible: Boolean, styles: List<StudioStyle>, onClose: () -> Unit, onMade: (StudioStyle) -> Unit) {
+internal fun NewStyleSheet(visible: Boolean, styles: List<StudioStyle>, onClose: () -> Unit, sharedVideo: Uri? = null, onMade: (StudioStyle) -> Unit) {
     val c = appContainer()
     val scope = rememberCoroutineScope()
     var way by remember(visible) { mutableStateOf<String?>(null) }
@@ -315,8 +425,22 @@ internal fun NewStyleSheet(visible: Boolean, styles: List<StudioStyle>, onClose:
             made(runCatching { gemini.styleFromFrames(frames, c.styles.newId()) }.onFailure { c.errors.record("Studio styles", "Gemini couldn't describe the video", it) }.getOrNull())
         }
     }
+    // Shared from another app: Gemini copies its feel straight away.
+    LaunchedEffect(sharedVideo, visible) {
+        val uri = sharedVideo ?: return@LaunchedEffect
+        if (!visible || busy != null) return@LaunchedEffect
+        if (!c.proAi()) { error = "Making a style from a video uses Gemini (Pro)"; return@LaunchedEffect }
+        busy = "Gemini is watching the video…"
+        val frames = c.styles.referenceFrames(uri)
+        if (frames.isEmpty()) { busy = null; error = "Couldn't read that video"; return@LaunchedEffect }
+        made(runCatching { gemini.styleFromFrames(frames, c.styles.newId()) }.onFailure { c.errors.record("Studio styles", "Gemini couldn't describe the video", it) }.getOrNull())
+    }
     StudioSheet(visible, onClose, "New style") {
         Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // From scratch: plain everything, then every part is yours to set.
+            SheetRow("Blank", "Clean look, plain captions and cuts · build it part by part") {
+                made(StudioStyle(c.styles.newId(), "My style", Vibe.VLOG, about = "", transition = Transition(TransitionKind.CUT)))
+            }
             // Gemini drafts styles for Pro riders who allowed it.
             if (c.proAi()) {
                 SheetRow("Describe it in words", "“night, neon, punchy” · Gemini") { way = "words"; error = null }
@@ -378,7 +502,7 @@ internal fun NewStyleSheet(visible: Boolean, styles: List<StudioStyle>, onClose:
  * code, Other clip), the parts down the left, that part's settings beside them.
  */
 @Composable
-internal fun StyleEditor(start: StudioStyle, frame: Bitmap?, onSaved: (StudioStyle) -> Unit = {}, onOtherClip: (() -> Unit)? = null, onDone: () -> Unit) {
+internal fun StyleEditor(start: StudioStyle, frame: Bitmap?, onSaved: (StudioStyle) -> Unit = {}, onOtherClip: (() -> Unit)? = null, save: ((StudioStyle) -> Unit)? = null, onDone: () -> Unit) {
     val c = appContainer()
     val context = LocalContext.current
     var st by remember { mutableStateOf(start) }
@@ -404,7 +528,7 @@ internal fun StyleEditor(start: StudioStyle, frame: Bitmap?, onSaved: (StudioSty
                 Text(st.name + " ✎", style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Rename") { naming = true }.padding(6.dp))
             }
             Spacer(Modifier.weight(1f))
-            Text("Done", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { c.styles.save(st); onSaved(st); onDone() }.padding(6.dp))
+            Text("Done", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { if (save != null) save(st) else c.styles.save(st); onSaved(st); onDone() }.padding(6.dp))
         }
         StylePreview(st, frame, Modifier.height(260.dp).aspectRatio(9f / 16f).align(Alignment.CenterHorizontally))
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center) {
@@ -576,32 +700,6 @@ private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 
-/** "Save this style": the made video's look (captions, colour, cuts, pace, stickers) as a new style, named. */
-@Composable
-internal fun SaveStyleDialog(vm: StudioViewModel, s: StudioState, onClose: () -> Unit) {
-    var name by remember { mutableStateOf(s.title.take(30).ifBlank { "My look" }) }
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Save this style") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Its captions, text, colour, cuts, pace and stickers, to use on other videos.", style = RtType.caption, color = RtColors.TextSecondary)
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    singleLine = true,
-                    label = { Text("Name") },
-                    textStyle = RtType.body.copy(color = RtColors.TextPrimary),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { vm.saveLookAsStyle(name); onClose() }) { Text("Save") } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onClose) { Text("Cancel") } },
-    )
-}
-
 /** A full-screen sheet over Studio, for the style editor. */
 @Composable
 private fun FullSheet(onClose: () -> Unit, content: @Composable () -> Unit) {
@@ -612,7 +710,7 @@ private fun FullSheet(onClose: () -> Unit, content: @Composable () -> Unit) {
 
 /**
  * Styles inside Studio: try one on this Reel (or, in the editor, on the edit), change one,
- * make a new one, or keep the Reel's look as a new style.
+ * make a new one, or save the Reel's look (as a new style, or over its style).
  */
 @Composable
 internal fun StylePicker(vm: StudioViewModel, s: StudioState, onAll: () -> Unit, timeline: Boolean = false, onClose: () -> Unit) {
@@ -623,9 +721,10 @@ internal fun StylePicker(vm: StudioViewModel, s: StudioState, onAll: () -> Unit,
     LaunchedEffect(plan) {
         frame = withContext(Dispatchers.IO) { plan?.clips?.firstOrNull()?.bit?.momentId?.let { s.thumbs[it] }?.let { ClipWriter.load(it, 960) } } ?: bestFrame(c)
     }
-    var name by remember { mutableStateOf("") }
+    var savingLook by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<StudioStyle?>(null) }
     var creating by remember { mutableStateOf(false) }
+    if (savingLook) { SaveLookDialog(vm, s) { savingLook = false; onClose() }; return }
     fun use(st: StudioStyle) = if (timeline) vm.styleOnTimeline(st) else vm.applyStyle(st)
     editing?.let { st ->
         // Saved in the editor: on the edit straight away (on a made Reel, tap it to make it again).
@@ -655,19 +754,7 @@ internal fun StylePicker(vm: StudioViewModel, s: StudioState, onAll: () -> Unit,
                 }
             }
             Text("+ New style", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { creating = true }.padding(vertical = 4.dp))
-            LaunchedEffect(Unit) { name = s.title.take(30).ifBlank { "My look" } }
-            Text("Keep this Reel's look as a style", style = RtType.caption, color = RtColors.TextSecondary)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    singleLine = true,
-                    textStyle = RtType.body.copy(color = RtColors.TextPrimary),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
-                    modifier = Modifier.weight(1f),
-                )
-                Text("Save", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { vm.saveLookAsStyle(name); onClose() }.padding(10.dp))
-            }
+            Text("Save this look ›", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { savingLook = true }.padding(vertical = 4.dp))
             Row {
                 Text("All styles ›", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { onClose(); onAll() }.padding(vertical = 6.dp))
                 Spacer(Modifier.weight(1f))

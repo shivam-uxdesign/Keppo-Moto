@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.DropdownMenu
@@ -122,6 +123,15 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
     var filter by rememberSaveable { mutableStateOf(ReelFilter.ALL) }
     var madeBy by rememberSaveable { mutableStateOf<ReelSource?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
+    var making by remember { mutableStateOf(false) }
+    val navTo = com.ridetrack.app.ui.nav.LocalNavigate.current
+    // A new Reel from the phone's videos: filmed on a ride, they open in that ride's Studio (its speed and route).
+    val pickPhone = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            val ride = PhonePick.take(c, uris)
+            navTo(ride?.let { com.ridetrack.app.ui.nav.Routes.ownWay(it) } ?: com.ridetrack.app.ui.nav.Routes.studioPhone(null))
+        }
+    }
     var madeByOpen by remember { mutableStateOf(false) }
     val seen by c.reelsSeen.seen.collectAsStateWithLifecycle()
     var selecting by remember { mutableStateOf(false) }
@@ -132,9 +142,6 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
     LaunchedEffect(note) { if (note != null && !note!!.endsWith("…")) { kotlinx.coroutines.delay(3_000); note = null } }
     var bytes by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(all.size) { bytes = withContext(Dispatchers.IO) { store.bytes() } }
-    var dismissed by remember { mutableStateOf(c.series.dismissed()) }
-    val alike = remember(all, dismissed) { SeriesText.alike(all).firstOrNull { g -> g.none { it.id in dismissed } } }
-    var naming by remember { mutableStateOf<List<ReelProject>?>(null) }
     val lesson = remember(all) { Posting.lesson(Posting.boosts(all)) }
     val live = remember(all, filter, madeBy, seen) { all.filter { LibraryFilter.shows(it, filter, madeBy, store.video(it.id).isFile, it.id in seen) } }
     val deleted = all.filter { it.deletedAt != null }
@@ -174,6 +181,13 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                 } else if (tab == ReelsTab.SAVED) {
                     Text("Your style", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button, onClick = onStyle).padding(8.dp))
                 }
+                if (!selecting && tab == ReelsTab.REELS) Icon(
+                    Icons.Rounded.Add, contentDescription = "New Reel from your phone's videos",
+                    tint = RtColors.TextPrimary,
+                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) {
+                        pickPhone.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    }.padding(10.dp),
+                )
                 if (!selecting) Box {
                     Icon(
                         Icons.Rounded.MoreHoriz, contentDescription = "More",
@@ -181,6 +195,7 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                         modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { moreOpen = true }.padding(10.dp),
                     )
                     DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                        DropdownMenuItem(text = { Text("In the background") }, onClick = { moreOpen = false; making = true })
                         DropdownMenuItem(text = { Text("Saved clips") }, onClick = { moreOpen = false; tab = ReelsTab.SAVED })
                         DropdownMenuItem(text = { Text(if (deleted.isEmpty()) "Deleted" else "Deleted · ${deleted.size}") }, onClick = { moreOpen = false; tab = ReelsTab.DELETED })
                         DropdownMenuItem(text = { Text("Your style") }, onClick = { moreOpen = false; onStyle() })
@@ -260,17 +275,7 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                     }
                     if (!selecting) {
                         lesson?.let { Text("What works: $it Studio suggests more of them first.", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.padding(bottom = 8.dp)) }
-                        alike?.let { g ->
-                            Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("These ${g.size} look alike", style = RtType.bodyStrong, color = RtColors.TextPrimary)
-                                Text(g.take(3).joinToString(" · ") { "\u201c${it.title}\u201d" } + if (g.size > 3) " and ${g.size - 3} more" else "", style = RtType.caption, color = RtColors.TextSecondary, maxLines = 2)
-                                Text("Make them a series? They go in one folder as episodes, and new ones are found after each ride.", style = RtType.caption, color = RtColors.TextTertiary)
-                                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                                    Text("Make a series", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { naming = g }.padding(vertical = 6.dp))
-                                    Text("Not now", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { c.series.dismiss(g.map { it.id }); dismissed = c.series.dismissed() }.padding(vertical = 6.dp))
-                                }
-                            }
-                        }
+                        // Reels that look alike are offered as a series on the Series page (Studio › ⋯ › Series).
                     }
                     Text("ALL REELS · ${bytes?.let { formatMb(it) } ?: "…"} ON THIS PHONE", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.padding(bottom = 8.dp))
                     val grid = rememberLazyGridState()
@@ -351,28 +356,6 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
                 }
             }
         }
-        naming?.let { g ->
-            var name by remember(g) { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { naming = null },
-                title = { Text("Name the series") },
-                text = {
-                    androidx.compose.material3.OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        placeholder = { Text("e.g. Delhi Commute Diaries") },
-                        singleLine = true,
-                    )
-                },
-                confirmButton = {
-                    TextButton(enabled = name.isNotBlank(), onClick = {
-                        naming = null
-                        scope.launch { val se = SeriesWork.fromReels(c, g, name.trim()); onSeries(se.id) }
-                    }) { Text("Make it") }
-                },
-                dismissButton = { TextButton(onClick = { naming = null }) { Text("Cancel") } },
-            )
-        }
         // The hold menu: the Reel lifts, the rest dims.
         ReelMenu(
             menu,
@@ -402,6 +385,7 @@ fun ReelsScreen(onBack: () -> Unit, onOpenReel: (rideId: String, reelId: String,
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
         )
     }
+    MakingSheet(making) { making = false }
 }
 
 @Composable

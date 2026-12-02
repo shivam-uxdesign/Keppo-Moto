@@ -126,6 +126,8 @@ object Routes {
     const val REVIEW = "studio-review?reel={reel}&ride={ride}"
     fun review(reel: String? = null, ride: String? = null) = "studio-review" + listOfNotNull(reel?.let { "reel=$it" }, ride?.let { "ride=$it" }).joinToString("&").let { if (it.isEmpty()) "" else "?$it" }
     const val SERIES = "studio-series/{id}"
+    /** Every series (Studio › ⋯ › Series). */
+    const val SERIES_LIST = "studio-series-list"
     const val NEW_SERIES = "new"
     fun series(id: String) = "studio-series/$id"
     /** Studio › Search: what was said or seen in every clip. */
@@ -244,6 +246,11 @@ fun RideTrackNavHost(
         )
     }
 
+    // A video shared to Keppo Moto: Styles, making a style like it.
+    val shared by com.ridetrack.app.studio.SharedStyleVideo.uri.collectAsStateWithLifecycle()
+    LaunchedEffect(shared) {
+        if (shared != null && !session.state.value.isActive) nav.navigate(Routes.STYLES) { launchSingleTop = true }
+    }
     // OPEN_RIDE from Keppo Journal (or any app): the ride, Recently deleted, or the rides list.
     LaunchedEffect(openRideId) {
         val asked = openRideId ?: return@LaunchedEffect
@@ -620,8 +627,12 @@ fun RideTrackNavHost(
                 composable(Routes.STUDIO_SETTINGS) {
                     DarkRoute { com.ridetrack.app.studio.StudioSettingsScreen(onBack = { nav.popBackStack() }) }
                 }
+                composable(Routes.SERIES_LIST) {
+                    DarkRoute { com.ridetrack.app.studio.SeriesListScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.series(it)) }) }
+                }
                 composable(Routes.STYLES) {
-                    DarkRoute { com.ridetrack.app.studio.StylesScreen(onBack = { nav.popBackStack() }) }
+                    val video = androidx.compose.runtime.remember { com.ridetrack.app.studio.SharedStyleVideo.take() }
+                    DarkRoute { com.ridetrack.app.studio.StylesScreen(onBack = { nav.popBackStack() }, sharedVideo = video) }
                 }
                 composable(Routes.STUDIO_STYLE) {
                     DarkRoute { com.ridetrack.app.studio.StyleScreen(onBack = { nav.popBackStack() }) }

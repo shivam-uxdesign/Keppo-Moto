@@ -62,6 +62,8 @@ data class ReelProject(
     val asked: Boolean = false,
     /** Asked across every ride: how many rides its clips come from (0: one ride, as usual). */
     val fromRides: Int = 0,
+    /** Before its style was updated onto it: the Reel as it was (project JSON), so it can be put back; null otherwise. */
+    val lookBefore: String? = null,
 ) {
     val vibe: Vibe get() = options.vibe
 
@@ -151,6 +153,7 @@ object ReelJson {
         put("postedAt", p.postedAt ?: JSONObject.NULL)
         if (p.asked) put("asked", true)
         if (p.fromRides > 1) put("fromRides", p.fromRides)
+        p.lookBefore?.let { put("lookBefore", it) }
         p.template?.let { t -> put("template", JSONObject().put("chat", t.chatId).put("version", t.version).put("shots", t.shots).put("suggested", org.json.JSONArray(t.suggested.toList())).put("filled", JSONObject(t.filled)).put("clips", t.clips.name).put("captions", t.captions.name)) }
     }.toString()
 
@@ -220,6 +223,7 @@ object ReelJson {
             postedAt = o.optLongOrNull("postedAt"),
             asked = o.optBoolean("asked"),
             fromRides = o.optInt("fromRides"),
+            lookBefore = o.optStringOrNull("lookBefore"),
             template = o.optJSONObject("template")?.let { t ->
                 TemplateInfo(t.optString("chat"), t.optInt("version", 1), t.optInt("shots"), t.optJSONArray("suggested")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty(),
                     t.optJSONObject("filled")?.let { f -> f.keys().asSequence().associateWith { f.getString(it) } }.orEmpty(),
@@ -237,6 +241,7 @@ object ReelJson {
         .put("map", o.map).put("captions", o.captions).put("watermark", o.watermark).put("seed", o.seed).put("bpm", o.bpm ?: JSONObject.NULL).put("teaser", o.teaser)
         .put("speedBadge", o.speedBadge).put("brand", o.brand).put("jumpCuts", o.jumpCuts).put("english", o.english).put("grain", o.grain ?: JSONObject.NULL).put("accent", o.accent ?: JSONObject.NULL).put("redlineStroke", o.redlineStroke).put("filter", o.filter.name).put("filterAmount", o.filterAmount.toDouble())
         .put("speedDash", o.speedDash).put("redlineLight", o.redlineLight).put("cards", o.cards.name)
+        .put("styleId", o.styleId ?: JSONObject.NULL).put("styleVersion", o.styleVersion ?: JSONObject.NULL)
 
     private fun readOptions(o: JSONObject): StudioOptions {
         val vibe = o.optStringOrNull("vibe")?.let { n -> Vibe.entries.firstOrNull { it.name == n } } ?: Vibe.HYPE
@@ -268,6 +273,8 @@ object ReelJson {
         speedDash = if (o.has("speedDash")) o.optBoolean("speedDash") else vibe.spec.redline,
         redlineLight = if (o.has("redlineLight")) o.optBoolean("redlineLight") else vibe.spec.redline,
         cards = CardLook.entries.firstOrNull { it.name == o.optString("cards") } ?: CardLook.of(vibe),
+        styleId = o.optStringOrNull("styleId"),
+        styleVersion = o.optLongOrNull("styleVersion")?.toInt(),
     )
 
     private fun segment(s: Segment): JSONObject = when (s) {

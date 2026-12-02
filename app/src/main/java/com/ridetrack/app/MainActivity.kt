@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
             openRide.value = rideToOpen(intent)
             endRideIfAsked(intent)
             if (com.ridetrack.app.ride.QuickStart.isAsk(intent)) quickStart.value = true
+            sharedVideo(intent)
         }
         val settings = (application as RideTrackApp).container.settings.settings
         val bikes = (application as RideTrackApp).container.bikes.observeBikes()
@@ -74,6 +75,15 @@ class MainActivity : ComponentActivity() {
         rideToOpen(intent)?.let { openRide.value = it }
         endRideIfAsked(intent)
         if (com.ridetrack.app.ride.QuickStart.isAsk(intent)) quickStart.value = true
+        sharedVideo(intent)
+    }
+
+    /** A video shared to Keppo Moto: Styles opens and makes a style like it. */
+    private fun sharedVideo(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("video/") != true) return
+        @Suppress("DEPRECATION")
+        val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM) ?: return
+        com.ridetrack.app.studio.SharedStyleVideo.put(uri)
     }
 
     /** "End ride" on the break notification: the live screen asks to confirm. */

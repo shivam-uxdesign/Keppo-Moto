@@ -53,6 +53,13 @@ class StyleLibrary(private val context: Context) {
     /** A built-in style as it was first made (for Reset). */
     fun original(s: StudioStyle): StudioStyle = Styles.builtIns.firstOrNull { it.id == s.id } ?: s
 
+    /** Built-in [id] back to the app's newest original (still a favourite if it was one). */
+    fun restore(id: String) {
+        val now = get(id) ?: return
+        val o = Styles.builtIns.firstOrNull { it.id == id } ?: return
+        save(o.copy(favourite = now.favourite))
+    }
+
     /** A style was used on a piece: counted, so suggestions favour what the rider uses. */
     fun used(id: String) = prefs.edit().putInt("used_$id", uses(id) + 1).apply()
 

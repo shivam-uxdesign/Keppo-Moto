@@ -14,6 +14,11 @@ data class StudioStyle(
     val base: Vibe,
     val builtIn: Boolean = false,
     val favourite: Boolean = false,
+    /**
+     * Built-in: which version of it the app ships (raise it when a built-in style is improved). On a
+     * rider's change to a built-in, the version it was changed from. Unused on the rider's own styles.
+     */
+    val version: Int = 1,
     /** A line saying what it's like ("night ride, neon, punchy"). */
     val about: String = "",
     // Captions and text presets
@@ -86,7 +91,30 @@ object Styles {
      * map, stats, title, the mark) is the rider's, per Reel and as their default, never the style's.
      */
     fun options(o: StudioOptions, s: StudioStyle): StudioOptions =
-        o.copy(vibe = s.base, brand = s.brand, accent = s.accent)
+        o.copy(vibe = s.base, brand = s.brand, accent = s.accent, styleId = s.id, styleVersion = s.version)
+
+    /** The built-in style with [v]'s look (what a Reel made before styles were kept counts as). */
+    fun builtInFor(v: Vibe): StudioStyle? = builtIns.firstOrNull { it.base == v }
+
+    /**
+     * The Reels made in [s]: the ones that kept its id, and for a built-in also the older Reels in
+     * its look that kept no style. Recently deleted ones aren't counted.
+     */
+    fun reelsOf(s: StudioStyle, reels: List<ReelProject>): List<ReelProject> = reels.filter { r ->
+        r.deletedAt == null && (r.options.styleId == s.id || (r.options.styleId == null && s.builtIn && builtInFor(r.vibe)?.id == s.id))
+    }
+
+    /** [s] differs from its built-in original (ignoring favourite and the version it came from). */
+    fun edited(s: StudioStyle): Boolean {
+        val o = builtIns.firstOrNull { it.id == s.id } ?: return false
+        return s.copy(favourite = o.favourite, version = o.version) != o
+    }
+
+    /** The rider changed built-in [s] and the app has since shipped a newer original. */
+    fun originalUpdated(s: StudioStyle): Boolean {
+        val o = builtIns.firstOrNull { it.id == s.id } ?: return false
+        return edited(s) && o.version > s.version
+    }
 
     /**
      * [plan] in style [s]: its captions, text, transitions, pace, camera, colour, stickers and
@@ -175,7 +203,7 @@ object StyleJson {
     private const val CODE = "KEPPO-STYLE:"
 
     fun write(s: StudioStyle): JSONObject = JSONObject()
-        .put("id", s.id).put("name", s.name).put("base", s.base.name).put("fav", s.favourite).put("about", s.about)
+        .put("id", s.id).put("name", s.name).put("base", s.base.name).put("fav", s.favourite).put("about", s.about).put("version", s.version)
         .put("captions", LookJson.caption(s.captions))
         .put("textLook", s.textLook.name).put("textColor", s.textColor ?: JSONObject.NULL).put("textIn", s.textIn.name).put("textOut", s.textOut.name)
         .put("textFont", s.textFont.name).put("textSize", s.textSize.toDouble()).put("textY", s.textY?.toDouble() ?: JSONObject.NULL)
@@ -190,6 +218,7 @@ object StyleJson {
         val col = o.optJSONObject("color")
         StudioStyle(
             id = o.getString("id"), name = o.optString("name").ifBlank { "My style" }.take(40), base = base, favourite = o.optBoolean("fav"), about = o.optString("about").take(120),
+            version = o.optInt("version", 1),
             captions = LookJson.caption(cap),
             textLook = TextLook.entries.firstOrNull { it.name == o.optString("textLook") } ?: TextLook.STYLE,
             textColor = if (o.isNull("textColor") || !o.has("textColor")) null else o.getInt("textColor"),

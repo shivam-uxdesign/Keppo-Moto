@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -446,6 +447,19 @@ fun MakeMoreScreen(rideId: String, onBack: () -> Unit) {
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = RtDimens.screenPadding, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // ---- Your own way: the ride's clips in the editor, from a blank edit.
+                val navTo = com.ridetrack.app.ui.nav.LocalNavigate.current
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(16.dp))
+                        .clickable(role = Role.Button) { navTo(com.ridetrack.app.ui.nav.Routes.ownWay(rideId)) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Your own way", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                        Text("This ride's clips in the editor, nothing chosen for you", style = RtType.caption, color = RtColors.TextSecondary)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(22.dp))
+                }
                 // ---- Ideas: Studio's, not made yet; one tap makes one.
                 val inRow = remember(reels, maker) { RowTiles.build(rideId, reels, maker, emptySet()).map { it.title }.toSet() }
                 val ideas = ride?.ideas.orEmpty().filter { "${rideId}|${it.title}" !in hidden && !it.made && it.title !in inRow }

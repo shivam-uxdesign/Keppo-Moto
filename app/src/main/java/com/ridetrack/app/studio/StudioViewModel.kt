@@ -1687,6 +1687,18 @@ class StudioViewModel(
         setOptions { Styles.options(it, st) }
     }
 
+    /** This Reel back to how it was before a style update changed it, made again. */
+    fun putBackLook() {
+        val id = _state.value.reelId ?: return
+        viewModelScope.launch {
+            val was = c.reels.get(id)?.lookBefore?.let(ReelJson::read) ?: return@launch
+            c.reels.update(id) { it.copy(lookBefore = null) }
+            _state.update { it.copy(plan = was.plan, options = was.options) }
+            remake()
+            say("Put back as it was")
+        }
+    }
+
     /** Keeps this Reel's look as a new style (Styles). */
     fun saveLookAsStyle(name: String) {
         val s = _state.value

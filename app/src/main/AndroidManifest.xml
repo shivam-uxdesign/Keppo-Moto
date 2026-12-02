@@ -101,6 +101,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <!-- Start a ride: widget, app-icon shortcut, Quick Settings tile and Google Assistant (shortcuts.xml). -->
+            <!-- A video shared from another app: Studio makes a style like it. -->
+            <intent-filter android:label="Make a style like this">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="com.keppo.action.START_RIDE" />
                 <category android:name="android.intent.category.DEFAULT" />

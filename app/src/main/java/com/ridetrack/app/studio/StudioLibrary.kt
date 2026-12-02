@@ -169,7 +169,6 @@ fun StudioSettingsScreen(onBack: () -> Unit) {
     var mobile by remember { mutableStateOf(prefs.autoMobileData) }
     var overnight by remember { mutableStateOf(prefs.makeOvernight) }
     var gallery by remember { mutableStateOf(prefs.alsoSaveToGallery) }
-    val seriesList by c.series.series.collectAsStateWithLifecycle()
     var music by remember { mutableStateOf(prefs.music) }
     val styles by c.styles.styles.collectAsStateWithLifecycle()
     val pickSong = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -211,10 +210,6 @@ fun StudioSettingsScreen(onBack: () -> Unit) {
                 // Graphics live in one place: the editor's On the video. Here, only what new Reels start with.
                 Text("On the video: ${Overlays.summary(o, prefs.gaugeByDefault, prefs.leanByDefault)}", style = RtType.body, color = RtColors.TextPrimary)
                 Text("Change it in any Reel: Style › On the video › Use for new Reels", style = RtType.caption, color = RtColors.TextSecondary)
-            }
-            Group("Series") {
-                seriesList.forEach { se -> LinkLine(se.name, if (se.active) "Ep ${se.nextEpisode} next" else "Off") { nav(Routes.series(se.id)) } }
-                LinkLine("New series", "A name, what it's about and its look") { nav(Routes.series(Routes.NEW_SERIES)) }
             }
             Group("Music") {
                 LinkLine(if (music == null) "Add it in Instagram" else "♪ ${music!!.second}", if (music == null) "Its library is licensed and current" else "Dips while you talk") { pickSong.launch(arrayOf("audio/*")) }
