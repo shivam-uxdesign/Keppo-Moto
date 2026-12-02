@@ -1048,7 +1048,8 @@ class StudioViewModel(
             val lengths = StudioPlanner.lengthsFor(bits, o.vibe)
             it.copy(options = o.copy(lengthSec = if (o.lengthSec in lengths) o.lengthSec else lengths.last()), lengths = lengths)
         }
-        if (!phoneOnly) c.studio.options = _state.value.options
+        // Settings carry to the next Reel, but what's on the video doesn't: its default changes only with "Use for new Reels".
+        if (!phoneOnly) c.studio.options = c.studio.options.let { d -> _state.value.options.copy(speedBadge = d.speedBadge, map = d.map, watermark = d.watermark, intro = d.intro, outro = d.outro) }
         val now = _state.value.options
         if (reload && _state.value.timeline != null && (before.accent != now.accent || before.filter != now.filter || before.filterAmount != now.filterAmount || before.grain != now.grain || before.redlineStroke != now.redlineStroke)) refreshPreview()
         // Jump cuts and subtitles change how the ideas are made: plan them again.
@@ -1627,6 +1628,37 @@ class StudioViewModel(
     }
 
     fun replace(i: Int, b: Bit) = change("Replace clip") { ClipTools.replace(it, i, b) }
+
+    // ---- what's on the video ----------------------------------------------------------------
+
+    /** This Reel's overlays: speed (off, badge or gauge), lean, title card, stats card, map, the mark. */
+    fun overlays(): Overlays.Set? = _state.value.plan?.let { Overlays.of(it, _state.value.options) }
+
+    /** Changes this Reel's overlays (undoable); on the Post page the video is made again. */
+    fun setOverlays(label: String, f: (Overlays.Set) -> Overlays.Set) {
+        val now = overlays() ?: return
+        val want = f(now)
+        if (want == now) return
+        var newOptions = _state.value.options
+        if (history != null) {
+            change(label) { p -> Overlays.apply(p, _state.value.options, want) { newId("ov") }.also { newOptions = it.second }.first }
+        } else {
+            // Outside the editor (the Post page): straight onto the Reel.
+            val (p, o) = Overlays.apply(_state.value.plan ?: return, _state.value.options, want) { newId("ov") }
+            newOptions = o
+            _state.update { it.copy(plan = p) }
+        }
+        setOptions { o -> o.copy(speedBadge = newOptions.speedBadge, map = newOptions.map, watermark = newOptions.watermark, intro = newOptions.intro, outro = newOptions.outro) }
+        if (_state.value.step == StudioStep.READY) remake()
+    }
+
+    /** This Reel's overlays become the default for new Reels. */
+    fun useOverlaysForNew() {
+        val set = overlays() ?: return
+        c.studio.options = c.studio.options.copy(speedBadge = set.speed == SpeedShow.BADGE, map = set.map, watermark = set.mark, intro = set.title, outro = set.stats)
+        c.studio.gaugeByDefault = set.speed == SpeedShow.GAUGE
+        c.studio.leanByDefault = set.lean
+    }
 
     // ---- styles -------------------------------------------------------------------------------
 

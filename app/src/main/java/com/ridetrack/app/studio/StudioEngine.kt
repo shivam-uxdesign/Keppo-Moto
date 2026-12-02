@@ -365,6 +365,9 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             // The style Gemini picked from the rider's own: its whole look on the piece.
             var n = 0
             var plan = st?.let { Styles.apply(planned.plan, it) { "s${i}-${n++}" } } ?: planned.plan
+            // The rider's default speed gauge and lean (what's on the video is theirs, not the style's).
+            if (c.studio.gaugeByDefault) plan = Overlays.speed(plan, o, SpeedShow.GAUGE) { "ov${i}-${n++}" }.first
+            if (c.studio.leanByDefault) plan = Overlays.lean(plan, true) { "ov${i}-${n++}" }
             // Sound on: the engine's sound only, and the speed.
             if (sc.shape == SoundOn.SHAPE) plan = SoundOn.apply(plan, engineFiles()) { "so${i}-${n++}" }
             ContentPiece("p$i", sc, plan, planned.plannedMs, planned.fixes)

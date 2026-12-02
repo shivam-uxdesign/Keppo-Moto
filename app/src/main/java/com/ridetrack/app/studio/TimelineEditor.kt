@@ -31,6 +31,12 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.ViewDay
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.BorderOuter
@@ -486,7 +492,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
         val st = list[styleAt]
         vm.styleOnTimeline(st)
         tick()
-        flash = "‹  ${st.name}  ›"
+        // A style never adds the speed; Speedtrap is where it's missed most, so say where it is.
+        flash = if (st.base == Vibe.SPEEDTRAP && vm.overlays()?.speed == SpeedShow.OFF) "‹  ${st.name}  ›  ·  Your speed as a dash: Style › On the video › Speed" else "‹  ${st.name}  ›"
     }
 
     Box(modifier.fingerTaps { fingers -> if (fingers == 2) undoBanner(vm.undo(), false) else if (fingers == 3) undoBanner(vm.redo(), true) }) {
@@ -1407,11 +1414,23 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 flash = if (plain) "Studio's transitions are back" else "Plain cuts everywhere"
                             },
                         )),
-                        parent(Icons.Rounded.Layers, "On the video", listOf(
-                            leaf(if (s.options.captions) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, "Captions", on = s.options.captions) { vm.setOptions { o -> o.copy(captions = !o.captions) } },
-                            leaf(Icons.Rounded.Speed, "Speed", on = s.options.speedBadge) { vm.setOptions { o -> o.copy(speedBadge = !o.speedBadge) } },
-                            leaf(Icons.Rounded.CropFree, "Safe zones", on = safe) { safe = !safe },
-                        )),
+                        // What's on the video: the rider's, per Reel (a style never changes it), and their default for new Reels.
+                        run {
+                            val ov = Overlays.of(plan, s.options)
+                            parent(Icons.Rounded.Layers, "On the video", listOf(
+                                parent(Icons.Rounded.Speed, "Speed: ${ov.speed.label}", SpeedShow.entries.map { show ->
+                                    leaf(Icons.Rounded.Speed, show.label, on = ov.speed == show) { vm.setOverlays("Speed: ${show.label}") { it.copy(speed = show) } }
+                                }),
+                                leaf(Icons.Rounded.Explore, "Lean", on = ov.lean) { vm.setOverlays(if (ov.lean) "No lean" else "Lean") { it.copy(lean = !it.lean) } },
+                                parent(Icons.Rounded.ViewDay, "Cards", listOf(
+                                    leaf(Icons.Rounded.Title, "Title at the start", on = ov.title) { vm.setOverlays(if (ov.title) "No title card" else "Title card") { it.copy(title = !it.title) } },
+                                    leaf(Icons.Rounded.BarChart, "Stats at the end", on = ov.stats) { vm.setOverlays(if (ov.stats) "No stats card" else "Stats card") { it.copy(stats = !it.stats) } },
+                                    leaf(Icons.Rounded.Map, "Map on them", on = ov.map) { vm.setOverlays(if (ov.map) "No map" else "Map") { it.copy(map = !it.map) } },
+                                )),
+                                leaf(Icons.Rounded.Verified, "Keppo mark", on = ov.mark) { vm.setOverlays(if (ov.mark) "No mark" else "Keppo mark") { it.copy(mark = !it.mark) } },
+                                leaf(Icons.Rounded.BookmarkAdd, "Use for new Reels") { vm.useOverlaysForNew(); flash = "New Reels start with these" },
+                            ))
+                        },
                     )
                 }
                 ToolTab.ADD -> listOf(

@@ -1,5 +1,6 @@
 package com.ridetrack.app.studio
 
+import androidx.core.content.edit
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,18 @@ class StudioPrefs(context: Context) {
     var options: StudioOptions
         get() = prefs.getString(OPTIONS, null)?.let { runCatching { ReelJson.readOptionsJson(it) }.getOrNull() } ?: StudioOptions()
         set(v) = prefs.edit().putString(OPTIONS, ReelJson.writeOptionsJson(v)).apply()
+
+    /**
+     * The default for new Reels' speed gauge and lean stickers (the rest of the default is in
+     * [options]: speed badge, title card, stats card, map, the mark). Set by "Use for new Reels".
+     */
+    var gaugeByDefault: Boolean
+        get() = prefs.getBoolean("overlay_gauge", false)
+        set(v) = prefs.edit { putBoolean("overlay_gauge", v) }
+
+    var leanByDefault: Boolean
+        get() = prefs.getBoolean("overlay_lean", false)
+        set(v) = prefs.edit { putBoolean("overlay_lean", v) }
 
     /** The rider's own song for every Reel (null = add music in Instagram), and its name. */
     var music: Pair<String, String>?

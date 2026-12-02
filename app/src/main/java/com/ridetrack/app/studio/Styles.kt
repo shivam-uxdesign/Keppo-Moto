@@ -89,9 +89,12 @@ object Styles {
         StudioStyle("speedtrap", "Speedtrap", Vibe.SPEEDTRAP, builtIn = true, about = "the bike's dash, the redline lights up", pace = 0.9f),
     )
 
-    /** The options a style sets (look, cards, overlays, marks). */
+    /**
+     * The options a style sets: its look only (base, colour, brand kit). What's on the video (speed,
+     * map, stats, title, the mark) is the rider's, per Reel and as their default, never the style's.
+     */
     fun options(o: StudioOptions, s: StudioStyle): StudioOptions =
-        o.copy(vibe = s.base, intro = s.intro, outro = s.outro, map = s.map, watermark = s.watermark, speedBadge = s.speedBadge, brand = s.brand, accent = s.accent)
+        o.copy(vibe = s.base, brand = s.brand, accent = s.accent)
 
     /**
      * [plan] in style [s]: its captions, text, transitions, pace, camera, colour, stickers and
@@ -121,12 +124,7 @@ object Styles {
         // Colour and the camera.
         p = p.copy(segments = p.segments.map { seg -> if (seg is ClipSegment && !seg.tail) seg.copy(color = s.color) else seg })
         if (s.punchIn) p.segments.indices.forEach { i -> (p.segments[i] as? ClipSegment)?.takeIf { it.frame.isEmpty() && it.lines.isNotEmpty() && !it.tail }?.let { p = ClipTools.punchIn(p, i) } }
-        // Live ride stickers, once.
-        var stickers = p.stickers.filter { (it.kind != StickerKind.SPEED || s.speedSticker) && (it.kind != StickerKind.LEAN || s.leanSticker) }
-        p = p.copy(stickers = stickers)
-        if (s.speedSticker && stickers.none { it.kind == StickerKind.SPEED }) p = TextTools.addSticker(p, StickerKind.SPEED, 0, newId())
-        stickers = p.stickers
-        if (s.leanSticker && stickers.none { it.kind == StickerKind.LEAN }) p = TextTools.addSticker(p, StickerKind.LEAN, 0, newId())
+        // Speed and lean stickers are the rider's (On the video), not the style's: left as they are.
         return TimelineEdits.normalize(p)
     }
 
@@ -173,13 +171,13 @@ object Styles {
         StylePart.PACE -> s.copy(pace = original.pace)
         StylePart.CAMERA -> s.copy(punchIn = original.punchIn)
         StylePart.COLOUR -> s.copy(color = original.color, accent = original.accent)
-        StylePart.OVERLAYS -> s.copy(speedBadge = original.speedBadge, speedSticker = original.speedSticker, leanSticker = original.leanSticker, map = original.map, intro = original.intro, outro = original.outro, watermark = original.watermark, brand = original.brand)
+        StylePart.OVERLAYS -> s.copy(brand = original.brand)
         StylePart.SOUND -> s.copy(duck = original.duck, cleanVoice = original.cleanVoice)
     }
 }
 
 /** The parts of a style, one screen each in the style editor. */
-enum class StylePart(val label: String) { CAPTIONS("Captions"), TEXT("Text"), TRANSITIONS("Transitions"), PACE("Pace"), CAMERA("Camera"), COLOUR("Colour"), OVERLAYS("Overlays"), SOUND("Sound") }
+enum class StylePart(val label: String) { CAPTIONS("Captions"), TEXT("Text"), TRANSITIONS("Transitions"), PACE("Pace"), CAMERA("Camera"), COLOUR("Colour"), OVERLAYS("Brand kit"), SOUND("Sound") }
 
 /** Styles ↔ JSON (saved, backed up, shared as a code). Pure, unit-tested. */
 object StyleJson {

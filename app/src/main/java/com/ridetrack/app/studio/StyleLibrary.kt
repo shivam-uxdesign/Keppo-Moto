@@ -121,11 +121,10 @@ class StyleLibrary(private val context: Context) {
         }
         val art = StudioArt(context, w, h, accentOverride = s.accent)
         val f = FrameAt(vibe = s.base, localMs = 1_400, durMs = 4_000, hasPrev = false, hasNext = false)
-        art.drawClip(c, f, listOf(CaptionLine(0, 3_000, "Sixty five on the flyover")), if (s.speedBadge) 62 else -1, "6:21 pm", true, null, s.captions)
+        // The speed always shows, in the style's own look (Speedtrap's dash…): whether it's on is the rider's choice.
+        art.drawClip(c, f, listOf(CaptionLine(0, 3_000, "Sixty five on the flyover")), 62, "6:21 pm", true, null, s.captions)
         val t = TextItem("p", 0, 3_000, "Monsoon run", y = Tok.TITLE_Y, look = s.textLook, color = s.textColor, animIn = TextAnim.NONE, animOut = TextAnim.NONE)
         art.drawTextItem(c, s.base, t, 1_000, 3_000)
-        if (s.speedSticker) art.drawSticker(c, StickerItem("sp", StickerKind.SPEED, 0, 3_000, 0.22f, 0.74f, 0.8f), 1_000, 62, 18, s.base)
-        if (s.leanSticker) art.drawSticker(c, StickerItem("ln", StickerKind.LEAN, 0, 3_000, 0.64f, 0.74f, 0.8f), 1_000, 62, 18, s.base)
         out
     }
 

@@ -406,6 +406,16 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
                         }
                     }
                 }
+                // What's on the video, last-second: on or off (the video is made again). Moving or restyling one is in the editor.
+                vm.overlays()?.let { ov ->
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("On the video", style = RtType.caption, color = RtColors.TextSecondary)
+                        Choice("Speed", ov.speed != SpeedShow.OFF) { if (s.exporting == null) vm.setOverlays("Speed") { it.copy(speed = if (it.speed == SpeedShow.OFF) SpeedShow.BADGE else SpeedShow.OFF) } }
+                        Choice("Lean", ov.lean) { if (s.exporting == null) vm.setOverlays("Lean") { it.copy(lean = !it.lean) } }
+                        Choice("Stats", ov.stats) { if (s.exporting == null) vm.setOverlays("Stats card") { it.copy(stats = !it.stats) } }
+                        Choice("Mark", ov.mark) { if (s.exporting == null) vm.setOverlays("Keppo mark") { it.copy(mark = !it.mark) } }
+                    }
+                }
                 // The cover (tap to change it) beside the caption (copied when you share).
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(10.dp), verticalAlignment = Alignment.Top) {
                     Column(

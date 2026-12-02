@@ -475,14 +475,9 @@ internal fun StyleEditor(start: StudioStyle, frame: Bitmap?, onSaved: (StudioSty
                         Slide("Warmth", st.color.warmth, -1f..1f, pct) { st = st.copy(color = st.color.copy(warmth = it)) }
                     }
                     StylePart.OVERLAYS -> {
-                        Toggle("Speed in the corner", st.speedBadge) { st = st.copy(speedBadge = it) }
-                        Toggle("Speed gauge sticker", st.speedSticker) { st = st.copy(speedSticker = it) }
-                        Toggle("Lean sticker", st.leanSticker) { st = st.copy(leanSticker = it) }
-                        Toggle("Route map behind the stats", st.map) { st = st.copy(map = it) }
-                        if (st.base != Vibe.NATIVE) Toggle("Route opening card", st.intro) { st = st.copy(intro = it) }
-                        Toggle("Stats at the end", st.outro) { st = st.copy(outro = it) }
-                        Toggle("Keppo Moto mark", st.watermark) { st = st.copy(watermark = it) }
                         Toggle("My brand kit (logo, handle, font)", st.brand) { st = st.copy(brand = it) }
+                        // What's on the video is set per Reel, not by a style.
+                        Text("Speed, lean, the map, stats and the Keppo Moto mark are set in the editor (Style › On the video), with your default for new Reels.", style = RtType.caption, color = RtColors.TextSecondary)
                     }
                     StylePart.SOUND -> {
                         Toggle("Music and engine dip while I talk", st.duck) { st = st.copy(duck = it) }
