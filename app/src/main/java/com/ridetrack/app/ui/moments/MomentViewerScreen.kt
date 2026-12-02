@@ -423,6 +423,9 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                     // Each mic's levels and clipping, to troubleshoot a clip that sounds broken (folded).
                     val check = androidx.compose.runtime.remember(current.id) { com.ridetrack.app.moments.SoundCheck.read(current.file) }
                     check?.let { SoundCheckCard(it) }
+                    // How its captions' timing was checked against the voice.
+                    val fit = androidx.compose.runtime.remember(current.id) { com.ridetrack.app.transcribe.CaptionCheck.read(current.file) }
+                    fit?.let { Text(com.ridetrack.app.transcribe.CaptionCheck.line(it), style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(horizontal = 4.dp)) }
                 }
                 Spacer(Modifier.height(4.dp))
             }

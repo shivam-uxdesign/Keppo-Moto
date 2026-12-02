@@ -729,6 +729,11 @@ private fun TranscribeSettings(m: MomentSettings, onChange: (MomentSettings) -> 
             style = RtType.caption,
             color = if (status.lastError != null || waitLine != null) RtColors.Warning else RtColors.TextTertiary,
         )
+        // How the captions' timings fared lately (from the log's notes): moved, read again with full Flash, unchecked.
+        val logged by com.ridetrack.app.ui.appContainer().errors.entries.collectAsStateWithLifecycle()
+        com.ridetrack.app.transcribe.CaptionCheck.summary(logged.filter { it.note && it.area == "Captions" }.map { it.summary })?.let {
+            Text(it, style = RtType.caption, color = RtColors.TextSecondary)
+        }
         // Test builds only: the App Check debug token, added once in the Firebase console.
         com.ridetrack.app.transcribe.AppCheckSetup.debugToken(context)?.let { token ->
             Text("App Check test token (add it once in Firebase › App Check › Apps › Manage debug tokens):", style = RtType.caption, color = RtColors.TextSecondary)

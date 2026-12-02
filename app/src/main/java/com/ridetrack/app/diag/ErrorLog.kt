@@ -26,9 +26,14 @@ data class ErrorEntry(
     val details: String,
     /** It worked another way (a fallback): worth knowing, not a failure. */
     val warning: Boolean = false,
+    /** Not a problem at all: a record of what happened (e.g. how a ride's captions were checked). */
+    val note: Boolean = false,
 ) {
+    /** "Note · ", "Warning · " or nothing. */
+    val kind: String get() = if (note) "Note · " else if (warning) "Warning · " else ""
+
     /** The full text, as sent to the developer. */
-    fun text(): String = "[${ErrorLog.stamp(timeMillis)}] ${if (warning) "Warning · " else ""}$area: $summary\n$details"
+    fun text(): String = "[${ErrorLog.stamp(timeMillis)}] $kind$area: $summary\n$details"
 }
 
 /**
@@ -54,16 +59,19 @@ class ErrorLog(private val context: Context) {
     /** Something worked another way (a fallback): kept like an error, marked as a warning. */
     fun warn(area: String, summary: String, e: Throwable? = null, extra: String? = null): ErrorEntry = record(area, summary, e, extra, warning = true)
 
+    /** A record of what happened, not a problem (shown plainly, never sent to crash reports). */
+    fun note(area: String, summary: String, extra: String? = null): ErrorEntry = record(area, summary, null, extra, warning = true, note = true)
+
     /** Records [e] (with every cause and stack trace) under [area]; returns the entry. */
     /** Where caught errors also go (crash reports); set at start-up. */
     var report: ((Throwable) -> Unit)? = null
 
-    fun record(area: String, summary: String, e: Throwable? = null, extra: String? = null, warning: Boolean = false): ErrorEntry {
+    fun record(area: String, summary: String, e: Throwable? = null, extra: String? = null, warning: Boolean = false, note: Boolean = false): ErrorEntry {
         val details = buildString {
             extra?.let { appendLine(it) }
             e?.let { appendLine(stackOf(it)) }
         }.trim()
-        val entry = ErrorEntry(System.currentTimeMillis(), area, summary.take(500), details, warning)
+        val entry = ErrorEntry(System.currentTimeMillis(), area, summary.take(500), details, warning, note)
         Log.w("ErrorLog", "$area: $summary", e)
         // Also to crash reports, when the rider allows them.
         if (!warning) e?.let { report?.invoke(it) }
@@ -119,7 +127,7 @@ class ErrorLog(private val context: Context) {
     }
 
     private fun write(list: List<ErrorEntry>) {
-        file.writeText(list.joinToString(SEP) { "${it.timeMillis}\n${if (it.warning) WARN else ""}${it.area}\n${it.summary.replace('\n', ' ')}\n${it.details}" })
+        file.writeText(list.joinToString(SEP) { "${it.timeMillis}\n${if (it.note) NOTE else if (it.warning) WARN else ""}${it.area}\n${it.summary.replace('\n', ' ')}\n${it.details}" })
     }
 
     private fun read(): List<ErrorEntry> = runCatching {
@@ -127,8 +135,9 @@ class ErrorLog(private val context: Context) {
         file.readText().split(SEP).mapNotNull { block ->
             val parts = block.split('\n', limit = 4)
             if (parts.size < 3) return@mapNotNull null
-            val warning = parts[1].startsWith(WARN)
-            ErrorEntry(parts[0].toLongOrNull() ?: return@mapNotNull null, parts[1].removePrefix(WARN), parts[2], parts.getOrElse(3) { "" }, warning)
+            val note = parts[1].startsWith(NOTE)
+            val warning = note || parts[1].startsWith(WARN)
+            ErrorEntry(parts[0].toLongOrNull() ?: return@mapNotNull null, parts[1].removePrefix(NOTE).removePrefix(WARN), parts[2], parts.getOrElse(3) { "" }, warning, note)
         }
     }.getOrDefault(emptyList())
 
@@ -138,6 +147,7 @@ class ErrorLog(private val context: Context) {
         private const val SEP = "\n\u001E\n"
         /** Marks a warning's area in the file. */
         private const val WARN = "\u0007"
+        private const val NOTE = "\u0006"
         private val FMT = DateTimeFormatter.ofPattern("d MMM HH:mm:ss", Locale.US)
 
         fun stamp(millis: Long): String = FMT.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))

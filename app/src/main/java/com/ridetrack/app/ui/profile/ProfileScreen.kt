@@ -267,7 +267,7 @@ private fun aboutSummary(): String {
     val errors = com.ridetrack.app.ui.appContainer().errors
     val logged = errors.entries.collectAsStateWithLifecycle().value
     val seenAt = errors.seenAt.collectAsStateWithLifecycle().value
-    val fresh = logged.count { it.timeMillis > seenAt }
+    val fresh = logged.count { it.timeMillis > seenAt && !it.note }
     return "Version ${BuildConfig.VERSION_NAME} · " + if (fresh > 0) "$fresh new in the error log" else "error log"
 }
 
@@ -375,7 +375,7 @@ private fun errorLogSummary(): String {
     val errors = com.ridetrack.app.ui.appContainer().errors
     val logged = errors.entries.collectAsStateWithLifecycle().value
     val seenAt = errors.seenAt.collectAsStateWithLifecycle().value
-    val fresh = logged.count { it.timeMillis > seenAt }
+    val fresh = logged.count { it.timeMillis > seenAt && !it.note }
     return when {
         logged.isEmpty() -> "No errors"
         fresh > 0 -> "$fresh new · ${logged.size} recorded"

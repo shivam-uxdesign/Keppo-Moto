@@ -157,6 +157,9 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val rides = HashSet<String>()
         // Clips Gemini answered without (it sometimes leaves a few out of a batch).
         val leftOut = ArrayList<com.ridetrack.app.moments.Moment>()
+        // Clips whose timings didn't fit the rider's voice: each read again with full Flash, after the batches.
+        val again = ArrayList<Pair<com.ridetrack.app.moments.Moment, com.ridetrack.app.studio.StudioGemini.Heard>>()
+        val tally = HashMap<String, CaptionCheck.Tally>()
         try {
             val g = com.ridetrack.app.studio.StudioGemini(preferred = { t.model }, onWorking = { t.model = it })
             // Clips Studio already captioned need no request: their words become the transcript.
@@ -182,7 +185,11 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     val results = if (usable.isEmpty()) emptyList() else g.hear(usable.map { it.second })
                     usable.forEachIndexed { i, (m, _) ->
                         val heard = results.getOrNull(i) ?: run { leftOut += m; return@forEachIndexed } // left out by Gemini: asked again
-                        val lines = heard.lines
+                        // Checked against the clip's voice: slid into place, or asked again with full Flash below.
+                        val fit = CaptionCheck.settle(applicationContext, m.file, null, m.durationMillis ?: 0, heard.lines)
+                        if (fit.result == CaptionFit.Result.POOR) { again += m to heard; return@forEachIndexed }
+                        CaptionCheck.save(m.file, CaptionCheck.Record(fit.result, fit.shiftMs, reread = false).also { tally.getOrPut(m.rideId) { CaptionCheck.Tally() }.add(it) })
+                        val lines = fit.lines
                         com.ridetrack.app.studio.StudioText.save(m.file, lines)
                         c.moments.setTranscript(m.id, lines.joinToString(" ") { it.text })
                         // Sound keywords: talking and its words, the sounds heard, a shout.
@@ -206,6 +213,24 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 t.setWaiting(left)
                 delay(BETWEEN_MILLIS)
             }
+            for ((m, first) in again) {
+                if (isStopped) break
+                val f = File(applicationContext.cacheDir, "transcribe-again-${m.id}.m4a")
+                try {
+                    val heard = (if (ClipAudio.extract(m.file, f)) runCatching { g.hear(listOf(f), com.ridetrack.app.studio.FULL_FLASH).firstOrNull() }
+                        .onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e; c.errors.warn("Transcripts", "Couldn't read a clip again with full Flash", e) }.getOrNull() else null) ?: first
+                    val fit = CaptionCheck.settle(applicationContext, m.file, null, m.durationMillis ?: 0, heard.lines)
+                    // Still off: the full model's reading is kept anyway.
+                    com.ridetrack.app.studio.StudioText.save(m.file, fit.lines)
+                    c.moments.setTranscript(m.id, fit.lines.joinToString(" ") { it.text })
+                    CaptionCheck.save(m.file, CaptionCheck.Record(fit.result, fit.shiftMs, reread = heard !== first).also { tally.getOrPut(m.rideId) { CaptionCheck.Tally() }.add(it) })
+                    rides += m.rideId
+                } finally {
+                    f.delete()
+                }
+            }
+            // Each ride's tally, as a note in the log (You › Error log; summed in You › Moments).
+            tally.forEach { (ride, t) -> if (t.any) c.errors.note("Captions", "${runCatching { c.rides.get(ride)?.name }.getOrNull() ?: "Ride"}: ${t.line()}") }
             (GeminiNet.drops.get() - drops).takeIf { it > 0 }?.let { n ->
                 c.errors.warn("Transcripts", "The connection dropped $n time${if (n > 1) "s" else ""} while sending clips; they were sent again when it came back")
             }
@@ -285,9 +310,9 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
         /** The first retry's wait (it doubles after). */
         const val RETRY_MS = 5 * 60_000L
         const val BETWEEN_MILLIS = 5_000L
-        const val MAX_CLIPS = 8
+        const val MAX_CLIPS = 4
         /** On mobile data: about 1 MB of sound per request. */
-        const val METERED_CLIPS = 4
+        const val METERED_CLIPS = 3
         /** Gemini takes up to 20 MB inline; base64 adds a third. */
         const val MAX_BYTES = 14L * 1024 * 1024
     }

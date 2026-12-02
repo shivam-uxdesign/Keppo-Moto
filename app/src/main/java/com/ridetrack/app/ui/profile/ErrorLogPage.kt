@@ -86,9 +86,9 @@ fun ErrorLogPage() {
                     Text(if (on) "Ticked to send" else "Tick to send", style = RtType.caption, color = RtColors.TextTertiary)
                 }
                 Text(
-                    "${ErrorLog.stamp(e.timeMillis)} · ${if (e.warning) "Warning · " else ""}${e.area}",
+                    "${ErrorLog.stamp(e.timeMillis)} · ${e.kind}${e.area}",
                     style = RtType.caption,
-                    color = if (e.warning) RtColors.Warning else RtColors.TextSecondary,
+                    color = if (e.note) RtColors.TextSecondary else if (e.warning) RtColors.Warning else RtColors.TextSecondary,
                 )
                 Text(e.summary, style = RtType.body, color = RtColors.TextPrimary)
                 AnimatedVisibility(open) {

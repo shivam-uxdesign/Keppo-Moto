@@ -7,6 +7,8 @@ import com.ridetrack.app.moments.Moment
 import com.ridetrack.app.moments.MomentKind
 import com.ridetrack.app.moments.MomentSource
 import com.ridetrack.app.transcribe.AppCheckSetup
+import com.ridetrack.app.transcribe.CaptionCheck
+import com.ridetrack.app.transcribe.CaptionFit
 import com.ridetrack.app.transcribe.ClipAudio
 import com.ridetrack.app.transcribe.FirebaseTranscriber
 import com.ridetrack.app.transcribe.GeminiNet
@@ -154,14 +156,14 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
         val moments = clips.filter { it.id !in out && StudioText.load(it.file) == null }
             .sortedByDescending { (if (RideEventType.VOICE in it.types) 4 else 0) + (if (it.source == MomentSource.MANUAL) 2 else 0) + (if (!it.transcript.isNullOrBlank()) 1 else 0) }
             .map { m ->
-                CaptionJob(m.file.name, m.file, { f -> ClipAudio.extract(m.file, f) }) { lines ->
+                CaptionJob(m.file.name, m.file, { f -> ClipAudio.extract(m.file, f) }, m.file, null, m.durationMillis ?: 0, m.rideId) { lines ->
                     // The words also become the clip's transcript (shown in the ride and the clip viewer).
                     if (m.transcript == null) c.moments.setTranscript(m.id, lines.joinToString(" ") { it.text })
                 }
             }
         // Phone videos are filmed on purpose: always worth reading, first.
         val gallery = phone.values.filter { it.id !in out && StudioText.load(PhoneVideos.captionKey(c.appContext, it.id)) == null }
-            .map { p -> CaptionJob("phone ${p.id}", PhoneVideos.captionKey(c.appContext, p.id), { f -> ClipAudio.extract(c.appContext, p.uri, f) }) {} }
+            .map { p -> CaptionJob("phone ${p.id}", PhoneVideos.captionKey(c.appContext, p.id), { f -> ClipAudio.extract(c.appContext, p.uri, f) }, null, p.uri, p.durationMs, null) {} }
         return gallery + moments
     }
 
@@ -183,8 +185,10 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
      * free tier allows few requests a day). Each clip is read once; its words are kept with it.
      */
     suspend fun readCaptions(onProgress: (String) -> Unit = {}, skip: () -> Boolean = { false }): CaptionsRead = withContext(Dispatchers.IO) {
+        // Clips read before the timing check: checked once now (free, on the phone); a poor fit is read again below.
+        val old = clips.filter { it.id !in excluded && !CaptionCheck.checked(it.file) }.mapNotNull { m -> StudioText.load(m.file)?.takeIf { it.isNotEmpty() }?.let { m to it } }.take(OLD_CHECKS)
         val todo = unread()
-        if (todo.isEmpty()) return@withContext CaptionsRead(null, null, 0)
+        if (todo.isEmpty() && old.isEmpty()) return@withContext CaptionsRead(null, null, 0)
         val g = gemini()
         var missed = 0
         var note: String? = null
@@ -194,6 +198,22 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
         // Fewer clips per request on mobile data (slow uploads, more drops); halved again when Gemini answers too slowly.
         var most = if (GeminiNet.metered(c.appContext)) METERED_BATCH else BATCH
         val queue = ArrayDeque(todo.chunked(most))
+        // Clips whose timings didn't fit: each asked again on its own, with the full model.
+        val again = ArrayList<CaptionJob>()
+        val tally = HashMap<String, CaptionCheck.Tally>()
+        fun record(j: CaptionJob, r: CaptionCheck.Record) {
+            if (j.key == j.video) CaptionCheck.save(j.key, r)
+            tally.getOrPut(j.rideId ?: "phone") { CaptionCheck.Tally() }.add(r)
+        }
+        for ((m, lines) in old) {
+            val j = CaptionJob(m.file.name, m.file, { f -> ClipAudio.extract(m.file, f) }, m.file, null, m.durationMillis ?: 0, m.rideId) {}
+            val fit = runCatching { CaptionCheck.check(c.appContext, m.file, null, j.durMs, lines) }.getOrNull() ?: continue
+            when (fit.result) {
+                CaptionFit.Result.POOR -> again += j
+                CaptionFit.Result.MOVED -> { StudioText.save(m.file, fit.lines); record(j, CaptionCheck.Record(fit.result, fit.shiftMs, reread = false)) }
+                else -> record(j, CaptionCheck.Record(fit.result, 0, reread = false))
+            }
+        }
         batches@ while (queue.isNotEmpty()) {
             if (skip()) break
             val batch = queue.removeFirst()
@@ -205,10 +225,14 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
                 audios.filter { it !in usable }.forEach { (j, _) -> StudioText.save(j.key, emptyList()) }
                 val results = if (usable.isEmpty()) emptyList() else g.captionsBatch(usable.map { it.second })
                 usable.forEachIndexed { i, (j, _) ->
-                    val lines = results.getOrNull(i)
-                    if (lines == null) { missed++; return@forEachIndexed }
-                    StudioText.save(j.key, lines)
-                    j.saved(lines)
+                    val raw = results.getOrNull(i)
+                    if (raw == null) { missed++; return@forEachIndexed }
+                    // Checked against the clip's voice: slid into place, or asked again with full Flash below.
+                    val fit = CaptionCheck.settle(c.appContext, j.video, j.uri, j.durMs, raw)
+                    if (fit.result == CaptionFit.Result.POOR) { again += j; return@forEachIndexed }
+                    StudioText.save(j.key, fit.lines)
+                    j.saved(fit.lines)
+                    record(j, CaptionCheck.Record(fit.result, fit.shiftMs, reread = false))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -237,6 +261,22 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             }
             done += batch.size
         }
+        for (j in again) {
+            if (skip()) break
+            val f = File(c.appContext.cacheDir, "studio-cap-again-${j.key.name}.m4a")
+            try {
+                val raw = if (j.extract(f)) runCatching { g.captionsBatch(listOf(f), FULL_FLASH).firstOrNull() }.onFailure { e -> if (e is CancellationException) throw e; c.errors.warn("Studio captions", "Couldn't read ${j.name} again with full Flash", e) }.getOrNull() else null
+                val fit = raw?.let { CaptionCheck.settle(c.appContext, j.video, j.uri, j.durMs, it) }
+                // Still off: the better reading is kept anyway (its words are the full model's).
+                val lines = fit?.lines ?: continue
+                StudioText.save(j.key, lines)
+                j.saved(lines)
+                record(j, CaptionCheck.Record(fit.result, fit.shiftMs, reread = true))
+            } finally {
+                f.delete()
+            }
+        }
+        tally.forEach { (ride, t) -> if (t.any && ride != "phone") c.errors.note("Captions", "${rideName(ride)}: ${t.line()}") }
         val dropped = GeminiNet.drops.get() - drops
         if (dropped > 0) c.errors.warn("Studio captions", "The connection dropped $dropped time${if (dropped > 1) "s" else ""} while reading; those clips were sent again when it came back")
         if (missed > 0 || skip()) captionsTried = true
@@ -244,8 +284,15 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
         CaptionsRead(note, unreachable, missed)
     }
 
+    private fun rideName(id: String): String = card?.title?.takeIf { id == rideId } ?: "Ride $id"
+
     /** One clip whose words Gemini reads: [key] is where its captions are kept. */
-    private class CaptionJob(val name: String, val key: File, val extract: (File) -> Boolean, val saved: suspend (List<CaptionLine>) -> Unit)
+    private class CaptionJob(
+        val name: String, val key: File, val extract: (File) -> Boolean,
+        /** The video, to check the timings against its voice; [durMs] its length. */
+        val video: File?, val uri: android.net.Uri?, val durMs: Long, val rideId: String?,
+        val saved: suspend (List<CaptionLine>) -> Unit,
+    )
 
     fun gemini() = StudioGemini(preferred = { c.transcripts.model }, onWorking = { c.transcripts.model = it })
 
@@ -579,8 +626,11 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
 
     companion object {
         /** Clips read per Gemini request. */
-        private const val BATCH = 8
-        private const val METERED_BATCH = 4
+        /** Clips per request: 4 (was 8), so Gemini mixes up fewer clips and times them better. */
+        private const val BATCH = 4
+        /** Old clips checked against their voice per reading (it decodes each clip's sound). */
+        private const val OLD_CHECKS = 40
+        private const val METERED_BATCH = 3
         private const val MAX_AUDIO_BYTES = 14L * 1024 * 1024
 
         /** Why Gemini couldn't do what was asked, in the rider's words. */

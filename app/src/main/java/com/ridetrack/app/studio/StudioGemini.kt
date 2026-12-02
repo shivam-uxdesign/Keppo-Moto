@@ -49,7 +49,7 @@ class StudioGemini(private val preferred: () -> String?, private val onWorking: 
     suspend fun captions(audio: File, mime: String = "audio/mp4"): List<CaptionLine> {
         val bytes = audio.readBytes()
         // Hearing words needs no big model: the lite ones first (cheaper, a bigger free allowance).
-        val text = call(json = true, models = FirebaseTranscriber.LITE + FirebaseTranscriber.MODELS, timeoutMs = timeoutFor(bytes.size.toLong())) { m ->
+        val text = call(json = true, models = HEAR_MODELS, timeoutMs = timeoutFor(bytes.size.toLong())) { m ->
             m.generateContent(content { inlineData(bytes, mime); text(StudioText.CAPTIONS_PROMPT) }).text.orEmpty()
         }
         return StudioText.parseLines(text) ?: emptyList()
@@ -66,15 +66,15 @@ class StudioGemini(private val preferred: () -> String?, private val onWorking: 
      * Captions for several clips in one request (the free tier allows few requests a day): each
      * clip's lines, in the same order; null for a clip Gemini skipped, empty for no speech.
      */
-    suspend fun captionsBatch(audios: List<File>): List<List<CaptionLine>?> = hear(audios).map { it?.lines }
+    suspend fun captionsBatch(audios: List<File>, models: List<String> = HEAR_MODELS): List<List<CaptionLine>?> = hear(audios, models).map { it?.lines }
 
     /** What was said in each clip, and the sounds heard in it (scream, laugh…), in one request. */
     data class Heard(val lines: List<CaptionLine>, val sounds: List<String>)
 
-    suspend fun hear(audios: List<File>): List<Heard?> {
+    suspend fun hear(audios: List<File>, models: List<String> = HEAR_MODELS): List<Heard?> {
         if (audios.isEmpty()) return emptyList()
         val parts = audios.map { it.readBytes() }
-        val text = call(json = true, models = FirebaseTranscriber.LITE + FirebaseTranscriber.MODELS, timeoutMs = timeoutFor(parts.sumOf { it.size.toLong() })) { m ->
+        val text = call(json = true, models = models, timeoutMs = timeoutFor(parts.sumOf { it.size.toLong() })) { m ->
             m.generateContent(
                 content {
                     parts.forEachIndexed { i, bytes ->
@@ -532,4 +532,10 @@ object StudioText {
 }
 
 /** The models to try, in order: the one that worked last ([preferred], main list only) first, then [models]. */
-internal fun modelOrder(models: List<String>, preferred: String?): List<String> = (listOfNotNull(preferred) + models).distinct()
+internal fun modelOrder(models: List<String>, preferred: String?): List<String> = (listOfNotNull(preferred?.takeIf { it in models }) + models).distinct()
+
+/** Transcription: Flash-Lite first (cheap), then the full models. */
+val HEAR_MODELS: List<String> = FirebaseTranscriber.LITE + FirebaseTranscriber.MODELS
+
+/** A clip whose timings didn't fit the rider's voice: asked again with the full Flash models only. */
+val FULL_FLASH: List<String> = FirebaseTranscriber.MODELS.filter { "lite" !in it }
