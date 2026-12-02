@@ -82,12 +82,14 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPicture
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Subtitles
@@ -170,6 +172,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -282,6 +285,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var soundOpen by remember { mutableStateOf(false) }
     // "Ask Studio to change it": open while typing (the timeline hides, so the video fills what's left above the keyboard).
     var asking by remember { mutableStateOf(false) }
+    // Tool search (🔍 in the top bar): every tool by name, straight to it.
+    var finding by remember { mutableStateOf(false) }
     var askReply by remember { mutableStateOf<String?>(null) }
     var askIdeas by remember { mutableStateOf(false) }
     // Studio's suggestions (jump cuts it left in), and the ones the rider said to keep.
@@ -377,6 +382,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     val current by rememberUpdatedState(plan)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // A track's eye (hide all on it) or speaker (mute it), on its row's left edge.
+    fun eye(off: Boolean, set: (Boolean) -> Unit) = RowToggle(off, sound = false) { set(!off) }
+    fun speaker(k: TrackKind) = RowToggle(k in plan.mix.muted, sound = true) { vm.change(if (k in plan.mix.muted) "Unmute" else "Mute") { TrackEdits.mute(it, k) } }
     fun tick() = haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
 
     DisposableEffect(Unit) {
@@ -521,6 +529,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 }
             }
             Spacer(Modifier.weight(1f))
+            RoundIcon(Icons.Rounded.Search, "Find a tool") { full = false; asking = false; filterOpen = false; cutAt = null; voiceOn = false; vm.pick(null); finding = true }
             Box {
                 RoundIcon(Icons.Rounded.MoreHoriz, "More") { moreOpen = true }
                 androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
@@ -562,8 +571,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             when (dir) {
                                 Swipe.LEFT -> nextStyle(1)
                                 Swipe.RIGHT -> nextStyle(-1)
-                                Swipe.DOWN -> close()
-                                Swipe.UP -> Unit
+                                // Down: to the big preview (down again closes); up: back to editing.
+                                Swipe.DOWN -> if (full) close() else full = true
+                                Swipe.UP -> full = false
                             }
                         },
                     ),
@@ -926,8 +936,27 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             SmallIcon(Icons.AutoMirrored.Rounded.Redo, "Redo", enabled = s.canRedo) { undoBanner(vm.redo(), true) }
             SmallIcon(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (full) "Show the timeline" else "Bigger video") { full = !full }
         }
+        // The big preview: just the video, a way back to editing, and Ask Studio.
+        if (full) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClickLabel = "Edit") { full = false }.padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null, tint = RtColors.TextPrimary, modifier = Modifier.size(20.dp))
+                    Text("Edit", style = RtType.button, color = RtColors.TextPrimary)
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp).height(44.dp).clip(RoundedCornerShape(22.dp)).background(RtColors.Surface)
+                        .border(1.dp, RtColors.Outline, RoundedCornerShape(22.dp)).clickable(role = Role.Button, onClickLabel = "Change it") { vm.pick(null); full = false; asking = true }.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) { Text("Ask Studio to change it…", style = RtType.body, color = RtColors.TextTertiary) }
+            }
+        }
 
-        if (!full && !asking) {
+        if (!full) {
+            // While asking Studio the timeline steps aside, so the video fills what's left above the keyboard.
+            if (!asking) {
             // ---- the handle: drag it up for a taller timeline, down for a bigger video
             val maxTimeline = LocalConfiguration.current.screenHeightDp * 0.6f
             Box(
@@ -1140,7 +1169,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             if (plan.layers.isNotEmpty()) {
                                 val top = plan.layers.asReversed()
                                 val rows = Lanes.pack(top.map { Lanes.Span(it.startMs, it.endMs) })
-                                Rows(Lanes.count(rows), "Video on top", Icons.Rounded.Layers) {
+                                Rows(Lanes.count(rows), "Video on top", Icons.Rounded.Layers, eye(plan.layers.isNotEmpty() && plan.layers.all { it.hidden }) { h -> vm.change(if (h) "Hide videos on top" else "Show videos on top") { TrackEdits.hideAllLayers(it, h) } }) {
                                     top.forEachIndexed { n, l ->
                                         val selected = (s.pick as? TimelinePick.Layer)?.id == l.id
                                         androidx.compose.runtime.key(l.id) {
@@ -1161,7 +1190,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 }
                             }
                             val capRows = remember(caps) { Lanes.pack(caps.map { it.third }) }
-                            Rows(Lanes.count(capRows), "Captions", Icons.Rounded.ClosedCaption) {
+                            Rows(Lanes.count(capRows), "Captions", Icons.Rounded.ClosedCaption, eye(!s.options.captions) { h -> vm.setOptions { o -> o.copy(captions = !h) } }) {
                                 caps.forEachIndexed { n, (i, j, sp) ->
                                     val line = (plan.segments[i] as ClipSegment).lines[j]
                                     val selected = s.pick == TimelinePick.Caption(i, j)
@@ -1176,7 +1205,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             run {
                                 val top = plan.texts.asReversed()
                                 val rows = Lanes.pack(top.map { Lanes.Span(it.startMs, it.endMs) })
-                                Rows(Lanes.count(rows), "Text", Icons.Rounded.TextFields) {
+                                Rows(Lanes.count(rows), "Text", Icons.Rounded.TextFields, eye(plan.texts.isNotEmpty() && plan.texts.all { it.hidden }) { h -> vm.change(if (h) "Hide text" else "Show text") { TrackEdits.hideAllTexts(it, h) } }) {
                                     top.forEachIndexed { n, t ->
                                         val selected = (s.pick as? TimelinePick.Text)?.id == t.id
                                         androidx.compose.runtime.key(t.id) {
@@ -1193,7 +1222,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             if (plan.stickers.isNotEmpty()) {
                                 val top = plan.stickers.asReversed()
                                 val rows = Lanes.pack(top.map { Lanes.Span(it.startMs, it.endMs) })
-                                Rows(Lanes.count(rows), "Stickers", Icons.Rounded.EmojiEmotions) {
+                                Rows(Lanes.count(rows), "Stickers", Icons.Rounded.EmojiEmotions, eye(plan.stickers.isNotEmpty() && plan.stickers.all { it.hidden }) { h -> vm.change(if (h) "Hide stickers" else "Show stickers") { TrackEdits.hideAllStickers(it, h) } }) {
                                     top.forEachIndexed { n, st ->
                                         val selected = (s.pick as? TimelinePick.Sticker)?.id == st.id
                                         androidx.compose.runtime.key(st.id) {
@@ -1213,7 +1242,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 if (voiced.isNotEmpty()) {
                                     val muted = plan.mix.gain(TrackKind.CLIPS) == 0f
                                     val label = (if (s.engineFiles.isNotEmpty()) "Voice" else "Clip sound") + if (muted) " · muted" else ""
-                                    Rows(1, "Mic 1 · Voice", Icons.Rounded.Mic) {
+                                    Rows(1, "Mic 1 · Voice", Icons.Rounded.Mic, speaker(TrackKind.CLIPS)) {
                                         voiced.forEach { (i, seg) ->
                                             // A clip with words shows the words instead of the name (the row's icon names it).
                                             val name = if ((seg as ClipSegment).bit.lines.isNotEmpty()) (if (muted) "Muted" else "") else label
@@ -1259,7 +1288,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             listOf(TrackKind.DETACHED, TrackKind.ENGINE).forEach { kind ->
                                 val items = plan.audio.filter { it.kind == kind }
                                 if (items.isEmpty()) return@forEach
-                                Rows(1, if (kind == TrackKind.ENGINE) "Mic 2 · Engine" else "Sound", if (kind == TrackKind.ENGINE) Icons.Rounded.TwoWheeler else Icons.Rounded.GraphicEq) {
+                                Rows(1, if (kind == TrackKind.ENGINE) "Mic 2 · Engine" else "Sound", if (kind == TrackKind.ENGINE) Icons.Rounded.TwoWheeler else Icons.Rounded.GraphicEq, speaker(kind)) {
                                     items.forEach { a ->
                                         val selected = (s.pick as? TimelinePick.Audio)?.id == a.id
                                         val muted = plan.mix.gain(kind) == 0f
@@ -1310,18 +1339,18 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 }
                             }
                             if (s.takes.isNotEmpty()) {
-                                Rows(1, "Voice-over", Icons.Rounded.RecordVoiceOver) {
+                                Rows(1, "Voice-over", Icons.Rounded.RecordVoiceOver, speaker(TrackKind.VOICE_OVER)) {
                                     s.takes.forEach { t -> TrackBlock("Voice-over", t.startMs, t.durMs, 0, map, Color(0x5560A5FA), false, onClick = { mixer = true }) }
                                 }
                             }
                             if (s.musicUri != null) {
-                                Rows(1, "Music", Icons.Rounded.MusicNote) {
+                                Rows(1, "Music", Icons.Rounded.MusicNote, speaker(TrackKind.MUSIC)) {
                                     TrackBlock("♫ ${s.musicName ?: "Music"}", 0, plan.totalMs, 0, map, Color(0x5534D399), false, onClick = { mixer = true })
                                 }
                             }
                             plan.audio.filter { it.kind == TrackKind.MUSIC }.forEach { a ->
                                 val selected = (s.pick as? TimelinePick.Audio)?.id == a.id
-                                Rows(1, "Music", Icons.Rounded.MusicNote) {
+                                Rows(1, "Music", Icons.Rounded.MusicNote, speaker(TrackKind.MUSIC)) {
                                     TrackBlock(
                                         "♫ ${a.name ?: "Sound"}" + if (plan.mix.gain(TrackKind.MUSIC) == 0f) " · muted" else "", a.startMs, a.durMs, 0, map, Color(0x5534D399), selected,
                                         onClick = { vm.pick(if (selected) null else TimelinePick.Audio(a.id)) },
@@ -1349,6 +1378,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         Box(Modifier.offset { IntOffset((halfPx + gx - scroll.value).roundToInt(), 0) }.width(1.5.dp).fillMaxHeight().background(Color(0xFFFFD23F)))
                     }
                 }
+            }
             }
 
             // ---- tools: a tree of at most 5 icons per level (see docs/plans/editor-toolbar-plan.md)
@@ -1402,30 +1432,30 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             fun tabTree(tab: ToolTab): List<TNode> = when (tab) {
                 ToolTab.SOUND -> listOf(
                     leaf(Icons.Rounded.Tune, "Levels") { mixer = true },
-                    leaf(Icons.Rounded.Mic, "Voice-over") { voiceOn = true },
                     leaf(Icons.AutoMirrored.Rounded.VolumeDown, "Duck", on = plan.mix.duck) {
                         val on = !plan.mix.duck
                         vm.change(if (on) "Dip under voice" else "No dip under voice") { TrackEdits.duck(it, on) }
                         flash = if (on) "Engine and music dip while you talk" else "No dip while you talk"
                     },
-                    leaf(Icons.Rounded.MusicNote, "Sound") { soundOpen = true },
+                    leaf(Icons.Rounded.MusicNote, "Music") { soundOpen = true },
                     parent(Icons.Rounded.MoreVert, "More", listOfNotNull(
                         clipHere()?.let { k -> leaf(Icons.AutoMirrored.Rounded.CallSplit, "Detach clip sound") { vm.detach(k) } },
                     )),
                 )
                 ToolTab.TEXT -> listOf(
                     leaf(Icons.Rounded.TextFields, "Text") { active.pause(); typingId = null; typing = true },
-                    leaf(Icons.Rounded.Subtitles, "Caption") { ask = TextAsk.NewCaption },
-                    leaf(Icons.Rounded.ClosedCaption, "Caption look") { captionTab = CaptionTab.LOOK; captionLine = null; captionsOpen = true },
-                    leaf(if (s.options.captions) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (s.options.captions) "Hide captions" else "Show captions", on = !s.options.captions) { vm.setOptions { o -> o.copy(captions = !o.captions) } },
                     leaf(Icons.Rounded.EmojiEmotions, "Sticker") { addSticker = true },
+                )
+                ToolTab.CAPTIONS -> listOf(
+                    leaf(Icons.Rounded.ClosedCaption, "Look") { captionTab = CaptionTab.LOOK; captionLine = null; captionsOpen = true },
+                    leaf(Icons.Rounded.Subtitles, "Add a line") { ask = TextAsk.NewCaption },
+                    leaf(if (s.options.captions) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (s.options.captions) "Hide captions" else "Show captions", on = !s.options.captions) { vm.setOptions { o -> o.copy(captions = !o.captions) } },
                 )
                 ToolTab.STYLE -> {
                     // Every cut plain, or back to what Studio chose.
                     val plain = plan.segments.drop(1).filterIsInstance<ClipSegment>().filter { !it.tail && it.still == null }.let { cs -> cs.isNotEmpty() && cs.all { it.transition?.kind == TransitionKind.CUT } }
                     listOf(
                         leaf(Icons.Rounded.Palette, "Styles") { styleOpen = true },
-                        leaf(Icons.Rounded.Gradient, if (s.options.filter == RideFilter.NONE) "Filter" else s.options.filter.label, on = s.options.filter != RideFilter.NONE) { filterOpen = true },
                         parent(Icons.Rounded.Animation, "Transitions", listOf(
                             leaf(Icons.Rounded.Animation, "Choose", enabled = plan.segments.size > 1) { cutAt = 1; loopAt = plan.startOf(1) },
                             leaf(Icons.Rounded.ContentCut, "None", on = plain, enabled = plan.segments.size > 1) {
@@ -1433,10 +1463,12 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 flash = if (plain) "Studio's transitions are back" else "Plain cuts everywhere"
                             },
                         )),
-                        // What's on the video: the rider's, per Reel (a style never changes it), and their default for new Reels.
-                        run {
+                    )
+                }
+                // What's on the video: the rider's, per Reel (a style never changes it), and their default for new Reels.
+                ToolTab.ONVIDEO -> {
                             val ov = Overlays.of(plan, s.options)
-                            parent(Icons.Rounded.Layers, "On the video", listOf(
+                            listOf(
                                 parent(Icons.Rounded.Speed, "Speed: ${ov.speed.label}", SpeedShow.entries.map { show ->
                                     leaf(Icons.Rounded.Speed, show.label, on = ov.speed == show) { vm.setOverlays("Speed: ${show.label}") { it.copy(speed = show) } }
                                 }),
@@ -1452,17 +1484,18 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 )),
                                 leaf(Icons.Rounded.Verified, "Keppo mark", on = ov.mark) { vm.setOverlays(if (ov.mark) "No mark" else "Keppo mark") { it.copy(mark = !it.mark) } },
                                 leaf(Icons.Rounded.BookmarkAdd, "Use for new Reels") { vm.useOverlaysForNew(); flash = "New Reels start with these" },
-                            ))
-                        },
-                    )
+                            )
                 }
+                // Filters and Voice open straight away (see ToolTabs); nothing to list.
+                ToolTab.FILTERS, ToolTab.VOICE -> emptyList()
                 ToolTab.ADD -> listOf(
                     leaf(Icons.Rounded.VideoLibrary, "Clip") { adding = AddWhat.CLIP },
                     leaf(Icons.Rounded.PictureInPicture, "Video on top") { adding = AddWhat.LAYER },
                     leaf(Icons.Rounded.AcUnit, "Freeze frame") { vm.freeze() },
-                    leaf(Icons.Rounded.MusicNote, "Sound") { soundOpen = true },
-                    leaf(Icons.Rounded.Mic, "Voice-over") { voiceOn = true },
-                )
+                    // Markers and redline tags were only in an old menu the editor no longer showed.
+                    leaf(Icons.Rounded.Flag, "Marker") { vm.addMarker(); flash = "Marker at the playhead" },
+                    if (s.options.redlineLight) leaf(Icons.Rounded.Speed, "Tag redline") { vm.tagRedline() } else null,
+                ).filterNotNull()
             }
             fun toolTree(picked: TimelinePick?, seg: ClipSegment?): List<TNode> = when (val p = picked) {
                 null -> listOf(
@@ -1738,7 +1771,40 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         // Nothing selected: the tab's tools over five fixed tabs, one tap between them.
                         // Only once a tab is tapped do its tools appear above it; tapping it again hides them.
                         toolTab?.let { t -> ToolBar(tabTree(t), toolPath, onPath = { toolPath = it }, label = t.label) }
-                        ToolTabs(toolTab) { t -> toolTab = if (toolTab == t) null else t; toolPath = emptyList() }
+                        if (finding) ToolSearch(
+                            index = buildList {
+                                ToolTab.entries.forEach { t ->
+                                    if (t == ToolTab.FILTERS || t == ToolTab.VOICE) add(Found(t, emptyList(), null, t.label))
+                                    fun walk(nodes: List<TNode>, path: List<Int>, crumb: String) {
+                                        nodes.forEachIndexed { k, n ->
+                                            val c = "$crumb › ${n.label}"
+                                            add(Found(t, path + k, n, c))
+                                            n.kids?.let { walk(it, path + k, c) }
+                                        }
+                                    }
+                                    walk(unfoldMore(tabTree(t)), emptyList(), t.label)
+                                }
+                            },
+                            onPick = { f ->
+                                finding = false
+                                val n = f.node
+                                when {
+                                    n == null && f.tab == ToolTab.FILTERS -> filterOpen = true
+                                    n == null && f.tab == ToolTab.VOICE -> voiceOn = true
+                                    n != null && (n.kids != null || n.slider != null || n.panel != null) -> { toolTab = f.tab; toolPath = f.path }
+                                    n != null -> { toolTab = f.tab; toolPath = f.path.dropLast(1); n.action?.invoke() }
+                                }
+                            },
+                            onClose = { finding = false },
+                        )
+                        ToolTabs(toolTab) { t ->
+                            when (t) {
+                                ToolTab.FILTERS -> { toolTab = null; filterOpen = true }
+                                ToolTab.VOICE -> { toolTab = null; voiceOn = true }
+                                else -> { toolTab = if (toolTab == t) null else t }
+                            }
+                            toolPath = emptyList()
+                        }
                     } else {
                         // Something selected: only its tools, its name on the left, ✕ back to the tabs.
                         ToolBar(toolTree(picked, seg), toolPath, onPath = { toolPath = it }, label = pickLabel(picked), onClose = { vm.pick(null) })
@@ -2085,6 +2151,14 @@ private fun Placed(
         var dy by remember(x, y) { mutableFloatStateOf(0f) }
         var z by remember(scale) { mutableFloatStateOf(1f) }
         var r by remember(rotation) { mutableFloatStateOf(0f) }
+        // Snap to the middle (across and down) and to straight, with a buzz and a guide line.
+        var onX by remember { mutableStateOf(false) }
+        var onY by remember { mutableStateOf(false) }
+        var level by remember { mutableStateOf(true) }
+        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+        val near = with(LocalDensity.current) { 10.dp.toPx() }
+        if (onX) Box(Modifier.align(Alignment.Center).width(1.dp).fillMaxHeight().background(Color(0xFFF2D94E)))
+        if (onY) Box(Modifier.align(Alignment.Center).height(1.dp).fillMaxWidth().background(Color(0xFFF2D94E)))
         Box(
             Modifier.align(Alignment.Center)
                 .offset { IntOffset(((x - 0.5f) * wPx + dx).roundToInt(), ((y - 0.5f) * hPx + dy).roundToInt()) }
@@ -2097,6 +2171,21 @@ private fun Placed(
                         dy += pan.y * scale * z
                         z = (z * zoom).coerceIn(0.2f, 5f)
                         r += turn
+                        val cx = (x - 0.5f) * wPx + dx
+                        val cy = (y - 0.5f) * hPx + dy
+                        val sx = abs(cx) < near
+                        val sy = abs(cy) < near
+                        if ((sx && !onX) || (sy && !onY)) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                        if (sx) dx -= cx
+                        if (sy) dy -= cy
+                        onX = sx; onY = sy
+                        // Straight: within 3° of level, it sits level.
+                        val ang = ((rotation + r) % 360f + 360f) % 360f
+                        val off = listOf(0f, 90f, 180f, 270f, 360f).minByOrNull { abs(it - ang) }!! - ang
+                        val lv = abs(off) < 3f
+                        if (lv) r += off
+                        if (lv && !level && abs(turn) > 0f) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                        level = lv
                     }
                 }
                 .pointerInput(selected, "end") {
@@ -2106,6 +2195,7 @@ private fun Placed(
                         do {
                             val e = awaitPointerEvent()
                         } while (e.changes.any { it.pressed })
+                        onX = false; onY = false
                         if (dx != 0f || dy != 0f || z != 1f || r != 0f) onDone(dx / wPx, dy / hPx, z, r)
                     }
                 },
@@ -2254,13 +2344,16 @@ private fun RecordingPill(pos: () -> Long, from: Long, modifier: Modifier) {
     Pill("● Recording · ${clock((pos() - from).coerceAtLeast(0))}", modifier)
 }
 
-/** A group of timeline rows, [count] high, named on the left. Nothing at all when empty. */
+/** A track's switch on its row: off = hidden (eye) or muted (speaker). */
+private class RowToggle(val off: Boolean, val sound: Boolean, val flip: () -> Unit)
+
+/** A group of timeline rows, [count] high, named on the left (or its eye or speaker). Nothing at all when empty. */
 @Composable
-private fun Rows(count: Int, name: String, icon: ImageVector, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+private fun Rows(count: Int, name: String, icon: ImageVector, toggle: RowToggle? = null, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
     if (count <= 0) return
     Box(Modifier.fillMaxWidth().height(ROW * count)) {
         content()
-        RowName(name, icon)
+        RowName(name, icon, toggle)
     }
 }
 
@@ -2278,7 +2371,7 @@ private const val FAST_PX_PER_MS = 0.6f
 
 /** The fixed column of row names: an icon over the row's left edge, named for TalkBack. */
 @Composable
-private fun RowName(name: String, icon: ImageVector) {
+private fun RowName(name: String, icon: ImageVector, toggle: RowToggle? = null) {
     val left = LocalRowLeft.current
     Box(
         Modifier
@@ -2287,9 +2380,21 @@ private fun RowName(name: String, icon: ImageVector) {
             .width(ROW_NAME_W)
             .fillMaxHeight()
             .background(RtColors.Background)
-            .semantics { contentDescription = name },
+            .then(
+                if (toggle == null) Modifier.semantics { contentDescription = name }
+                else Modifier.clickable(role = Role.Switch, onClickLabel = if (toggle.off) (if (toggle.sound) "Unmute $name" else "Show $name") else (if (toggle.sound) "Mute $name" else "Hide $name"), onClick = toggle.flip)
+                    .semantics { contentDescription = name + if (toggle.off) (if (toggle.sound) ", muted" else ", hidden") else "" },
+            ),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, contentDescription = null, tint = RtColors.TextSecondary, modifier = Modifier.size(16.dp)) }
+    ) {
+        // Tracks that can be switched off show the switch (eye or speaker), as in Edits; the rest keep their icon.
+        val shown = when {
+            toggle == null -> icon
+            toggle.sound -> if (toggle.off) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp
+            else -> if (toggle.off) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility
+        }
+        Icon(shown, contentDescription = null, tint = if (toggle?.off == true) RtColors.TextTertiary else RtColors.TextSecondary, modifier = Modifier.size(16.dp))
+    }
 }
 
 /**
@@ -2695,11 +2800,12 @@ private class TSlider(val value: Float, val range: ClosedFloatingPointRange<Floa
  * icons spread across the width (never scrolling). A parent (small corner mark) opens its set; a
  * value opens a slider in place of the icons.
  */
+/** No "More": its tools follow on the next page instead (the tool bar and search index alike). */
+private fun unfoldMore(l: List<TNode>): List<TNode> = l.flatMap { n -> if (n.label == "More" && n.kids != null) unfoldMore(n.kids) else listOf(n.copyKids(n.kids?.let(::unfoldMore))) }
+
 @Composable
 private fun ToolBar(top0: List<TNode>, path: List<Int>, onPath: (List<Int>) -> Unit, label: String, onClose: (() -> Unit)? = null) {
-    // No "More": its tools follow on the next page instead.
-    fun unfold(l: List<TNode>): List<TNode> = l.flatMap { n -> if (n.label == "More" && n.kids != null) unfold(n.kids) else listOf(n.copyKids(n.kids?.let(::unfold))) }
-    val top = unfold(top0)
+    val top = unfoldMore(top0)
     var level = top
     val names = ArrayList<String>()
     var open: TNode? = null
@@ -2843,22 +2949,31 @@ private fun PanelActions(onCancel: () -> Unit, onApplyAll: (() -> Unit)?, onDone
 }
 
 /** The five areas of the editor, always at the bottom while nothing is selected. */
+/** The editor's one row of tools (it scrolls); each opens its own tools above it, or straight away. */
 private enum class ToolTab(val label: String, val icon: ImageVector) {
     STYLE("Style", Icons.Rounded.Palette),
     TEXT("Text", Icons.Rounded.TextFields),
+    CAPTIONS("Captions", Icons.Rounded.ClosedCaption),
+    ONVIDEO("On video", Icons.Rounded.Layers),
+    FILTERS("Filters", Icons.Rounded.Gradient),
     SOUND("Sound", Icons.Rounded.Tune),
+    VOICE("Voice", Icons.Rounded.Mic),
     ADD("Add", Icons.Rounded.Add),
 }
 
 @Composable
 private fun ToolTabs(selected: ToolTab?, onSelect: (ToolTab) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 4.dp).border(width = 0.5.dp, color = RtColors.Hairline, shape = RoundedCornerShape(0.dp)).padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().padding(top = 4.dp).border(width = 0.5.dp, color = RtColors.Hairline, shape = RoundedCornerShape(0.dp)).padding(vertical = 4.dp)
+            // fades at the right edge, so it reads as a row that scrolls
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent { drawContent(); drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(0.82f to Color.Black, 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn) }
+            .horizontalScroll(rememberScrollState()),
     ) {
         ToolTab.entries.forEach { t ->
             val on = t == selected
             Column(
-                Modifier.weight(1f).clickable(role = Role.Tab, onClickLabel = t.label) { onSelect(t) }.padding(vertical = 4.dp),
+                Modifier.width(68.dp).clickable(role = Role.Tab, onClickLabel = t.label) { onSelect(t) }.padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -3149,6 +3264,44 @@ private fun EditorAsk(vm: StudioViewModel, s: StudioState, reply: String?, ideas
             )
             Spacer(Modifier.width(8.dp))
             RoundIcon(Icons.Rounded.ArrowUpward, "Change it", primary = wish.isNotBlank()) { if (wish.isNotBlank() && s.planning == null) { onSend(wish); wish = "" } }
+        }
+    }
+}
+
+/** A tool found by search: its tab, where it sits (indices, as the tool bar walks them), the node and its trail. */
+private data class Found(val tab: ToolTab, val path: List<Int>, val node: TNode?, val crumb: String)
+
+/** Every tool by name: type a word ("fade", "speed", "marker") and tap one to go straight to it. */
+@Composable
+private fun ToolSearch(index: List<Found>, onPick: (Found) -> Unit, onClose: () -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    StudioSheet(true, onClose, "Find a tool") {
+        OutlinedTextField(
+            value = q, onValueChange = { q = it.take(40) }, singleLine = true,
+            placeholder = { Text("Fade, speed, font, marker…", style = RtType.body, color = RtColors.TextTertiary) },
+            textStyle = RtType.body.copy(color = RtColors.TextPrimary),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        )
+        val words = q.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val hits = index.filter { f -> f.node?.enabled != false && words.all { w -> f.crumb.lowercase().contains(w) } }.take(30)
+        Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+            hits.forEach { f ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { onPick(f) }.padding(vertical = 10.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(f.node?.icon ?: f.tab.icon, contentDescription = null, tint = RtColors.TextSecondary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(f.node?.label ?: f.tab.label, style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(f.crumb, style = RtType.caption, color = RtColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            if (hits.isEmpty()) Text("No tool by that name.", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(vertical = 10.dp))
         }
     }
 }
