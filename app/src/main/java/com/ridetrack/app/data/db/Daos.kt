@@ -167,6 +167,10 @@ interface MomentDao {
     @Query("UPDATE moments SET transcript = :text WHERE id = :id")
     suspend fun setTranscript(id: String, text: String)
 
+    /** These clips are written down again by the next run. */
+    @Query("UPDATE moments SET transcript = NULL WHERE id IN (:ids)")
+    suspend fun clearTranscripts(ids: List<String>)
+
     @Query("UPDATE moments SET keywords = :json WHERE id = :id")
     suspend fun setKeywords(id: String, json: String)
 

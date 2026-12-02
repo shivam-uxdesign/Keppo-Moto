@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -209,6 +210,11 @@ internal fun RideReels(
     route: @Composable (Modifier) -> Unit = {},
     /** The writing-down job right now (it runs in the background after a ride). */
     writing: com.ridetrack.app.transcribe.TranscribeRun = com.ridetrack.app.transcribe.TranscribeRun.IDLE,
+    /** The writing-down job's last problem, its retry time and the clips given up on. */
+    writingStatus: com.ridetrack.app.transcribe.TranscriptStatus = com.ridetrack.app.transcribe.TranscriptStatus(),
+    onTryAgain: () -> Unit = {},
+    onWithoutThem: () -> Unit = {},
+    onWhatsWrong: () -> Unit = {},
 ) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = RtDimens.screenPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -237,8 +243,8 @@ internal fun RideReels(
         val made = tiles.count { it.state in setOf(TileState.NEW, TileState.READY, TileState.POSTED) }
         val busy = tiles.count { it.state == TileState.MAKING || it.state == TileState.QUEUED }
         // Right after the ride: nothing made yet, and Studio is still on it.
-        val reading = made == 0 && (busy > 0 || working != null || ride.waiting != null || (ride.ideas.isEmpty() && ride.unread > 0))
-        if (reading) ReadingRide(ride, working, busy, writing)
+        val reading = made == 0 && (busy > 0 || working != null || ride.waiting != null || ride.suggesting || (ride.ideas.isEmpty() && ride.unread > 0))
+        if (reading) ReadingRide(ride, working, busy, writing, writingStatus, onTryAgain, onWithoutThem, onWhatsWrong)
 
         if (tiles.isNotEmpty()) {
             val new = tiles.count { it.state == TileState.NEW }
@@ -300,10 +306,77 @@ internal fun RideReels(
     }
 }
 
+/**
+ * What the after-ride card says about writing down what was said: working (it moves), waiting (it
+ * pulses, and says for what), stuck (it says so, with what to do), or done. Pure, unit-tested.
+ */
+internal object WritingLine {
+    enum class Kind { DONE, WORKING, WAITING, STUCK }
+
+    data class Line(
+        val kind: Kind,
+        val text: String,
+        /** A second, quieter line: what went wrong. */
+        val detail: String? = null,
+        val tryAgain: Boolean = false,
+        /** The button that goes on without the clips (its words differ when Gemini is out of requests). */
+        val without: String? = null,
+        val whatsWrong: Boolean = false,
+    )
+
+    fun of(
+        talking: Int,
+        unread: Int,
+        skipped: Int,
+        run: com.ridetrack.app.transcribe.TranscribeRun,
+        working: Boolean,
+        lastError: String?,
+        retryAt: Long?,
+        geminiFreeAt: Long?,
+        now: Long,
+        clock: (Long) -> String,
+    ): Line {
+        val left = "$unread clip${if (unread == 1) "" else "s"}"
+        return when {
+            unread == 0 && skipped > 0 -> Line(Kind.DONE, "What you said is written down · $skipped without words", tryAgain = true)
+            unread == 0 -> Line(Kind.DONE, "What you said is written down")
+            working || run == com.ridetrack.app.transcribe.TranscribeRun.WRITING ->
+                Line(Kind.WORKING, "Writing down what you said · ${(talking - unread).coerceAtLeast(0)} of $talking")
+            geminiFreeAt != null && geminiFreeAt > now ->
+                Line(Kind.WAITING, "Gemini is out of free requests · free again at ${clock(geminiFreeAt)}", without = "Make Reels now (no captions)")
+            run == com.ridetrack.app.transcribe.TranscribeRun.WAITING && lastError != null ->
+                Line(Kind.WAITING, "$left left · Gemini isn't answering", detail = lastError, tryAgain = true, without = "Make Reels without them", whatsWrong = true)
+            run == com.ridetrack.app.transcribe.TranscribeRun.WAITING && retryAt != null && retryAt > now ->
+                Line(Kind.WAITING, "$left left · trying again at ${clock(retryAt)}")
+            run == com.ridetrack.app.transcribe.TranscribeRun.WAITING -> Line(Kind.WAITING, "$left left · waiting for a connection")
+            else -> Line(
+                Kind.STUCK, "$left couldn't be written down", detail = lastError,
+                tryAgain = true, without = "Make Reels without them", whatsWrong = lastError != null,
+            )
+        }
+    }
+}
+
 /** Right after a ride: what Studio has done with it, and what it's doing now. */
 @Composable
-private fun ReadingRide(ride: StudioRide, working: String?, busy: Int, writing: com.ridetrack.app.transcribe.TranscribeRun) {
-    val active = writing == com.ridetrack.app.transcribe.TranscribeRun.WRITING || working != null || busy > 0
+private fun ReadingRide(
+    ride: StudioRide,
+    working: String?,
+    busy: Int,
+    writing: com.ridetrack.app.transcribe.TranscribeRun,
+    status: com.ridetrack.app.transcribe.TranscriptStatus,
+    onTryAgain: () -> Unit,
+    onWithoutThem: () -> Unit,
+    onWhatsWrong: () -> Unit,
+) {
+    val wait = com.ridetrack.app.transcribe.rememberGeminiWait()
+    val line = WritingLine.of(
+        talking = ride.talking, unread = ride.unread, skipped = ride.skipped, run = writing, working = working != null && ride.unread > 0,
+        lastError = status.lastError, retryAt = status.retryAt, geminiFreeAt = wait.captionsAt, now = wait.now,
+        clock = { com.ridetrack.app.transcribe.GeminiQuota.clock(it) },
+    )
+    val writingNow = line.kind == WritingLine.Kind.WORKING
+    val active = writingNow || (working != null && ride.unread == 0) || busy > 0 || ride.suggesting
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(RtColors.Surface)) {
     // Something is happening: a thin moving line along the top of the card.
     if (active) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = RtColors.Primary, trackColor = Color.Transparent)
@@ -315,33 +388,52 @@ private fun ReadingRide(ride: StudioRide, working: String?, busy: Int, writing: 
         Text(ride.waiting ?: "You can leave Studio: you'll get a note when your Reels are ready.", style = RtType.caption, color = if (ride.waiting != null) RtColors.Warning else RtColors.TextSecondary)
         Step(true, "Ride saved · ${Format.distance(ride.distanceM)}")
         Step(true, "${ride.clips} moments, ${ride.talking} with your voice")
-        val reading = ride.unread > 0
-        val writingNow = reading && (writing == com.ridetrack.app.transcribe.TranscribeRun.WRITING || working != null)
-        val done = (ride.clips - ride.unread).coerceAtLeast(0)
         Step(
-            !reading,
-            when {
-                !reading -> "What you said is written down"
-                writingNow -> "Writing down what you said · $done of ${ride.clips}"
-                writing == com.ridetrack.app.transcribe.TranscribeRun.WAITING -> "Writing down what you said · waiting for a connection"
-                else -> "Writing down what you said · ${ride.unread} left"
-            },
-            busy = writingNow,
+            line.kind == WritingLine.Kind.DONE, line.text,
+            busy = writingNow, waiting = line.kind == WritingLine.Kind.WAITING, stuck = line.kind == WritingLine.Kind.STUCK,
         )
-        if (writingNow && ride.clips > 0) {
+        line.detail?.let { Text(it, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 32.dp)) }
+        if (writingNow && ride.talking > 0) {
             androidx.compose.material3.LinearProgressIndicator(
-                progress = { done.toFloat() / ride.clips },
+                progress = { (ride.talking - ride.unread).coerceAtLeast(0).toFloat() / ride.talking },
                 modifier = Modifier.fillMaxWidth().padding(start = 32.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
                 color = RtColors.Primary, trackColor = RtColors.SurfaceRaised,
             )
         }
-        Step(false, working?.takeIf { !reading } ?: if (busy > 0) "Making your top Reels · $busy to go" else "Then: your top 3 Reels", busy = busy > 0)
+        // What to do when Gemini isn't working: ask again, go on without those clips, or see why.
+        if (line.tryAgain || line.without != null || line.whatsWrong) {
+            Row(Modifier.padding(start = 24.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (line.tryAgain) CardAction("Try again", onTryAgain)
+                line.without?.let { CardAction(it, onWithoutThem) }
+                if (line.whatsWrong) CardAction("What's wrong?", onWhatsWrong)
+            }
+        }
+        Step(
+            false,
+            when {
+                busy > 0 -> "Making your top Reels · $busy to go"
+                ride.suggesting -> "Gemini is choosing your top 3"
+                working != null && ride.unread == 0 -> working
+                line.kind == WritingLine.Kind.STUCK -> "Then: your top 3 Reels · waiting on the clips above"
+                else -> "Then: your top 3 Reels"
+            },
+            busy = busy > 0 || ride.suggesting || (working != null && ride.unread == 0),
+        )
     }
     }
 }
 
 @Composable
-private fun Step(done: Boolean, text: String, busy: Boolean = false) {
+private fun CardAction(label: String, onClick: () -> Unit) {
+    Text(
+        label, style = RtType.button, color = RtColors.Primary,
+        modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
+    )
+}
+
+/** A step: done (a tick), working (a spinner), waiting (a ring that breathes), stuck (a warning ring) or to come. */
+@Composable
+private fun Step(done: Boolean, text: String, busy: Boolean = false, waiting: Boolean = false, stuck: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
             when {
@@ -349,11 +441,25 @@ private fun Step(done: Boolean, text: String, busy: Boolean = false) {
                     Icon(Icons.Outlined.Check, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(14.dp))
                 }
                 busy -> CircularProgressIndicator(color = RtColors.Primary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                waiting -> {
+                    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "waiting")
+                    val a by pulse.animateFloat(
+                        0.25f, 1f,
+                        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween<Float>(900), androidx.compose.animation.core.RepeatMode.Reverse),
+                        label = "breathe",
+                    )
+                    Box(Modifier.size(20.dp).alpha(a).clip(CircleShape).border(2.dp, RtColors.Primary, CircleShape), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(RtColors.Primary))
+                    }
+                }
+                stuck -> Box(Modifier.size(20.dp).clip(CircleShape).border(2.dp, RtColors.Warning, CircleShape), contentAlignment = Alignment.Center) {
+                    Text("!", style = RtType.caption, color = RtColors.Warning)
+                }
                 else -> Box(Modifier.size(20.dp).clip(CircleShape).border(2.dp, RtColors.Outline, CircleShape))
             }
         }
         Spacer(Modifier.width(10.dp))
-        Text(text, style = RtType.body, color = if (done || busy) RtColors.TextPrimary else RtColors.TextSecondary)
+        Text(text, style = RtType.body, color = if (done || busy || waiting || stuck) RtColors.TextPrimary else RtColors.TextSecondary)
     }
 }
 

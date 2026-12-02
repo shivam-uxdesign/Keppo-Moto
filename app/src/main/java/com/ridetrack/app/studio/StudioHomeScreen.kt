@@ -136,6 +136,10 @@ data class StudioRide(
     val unread: Int = 0,
     /** Why ideas aren't there yet (waiting for Wi-Fi, Gemini's limit); null when not waiting. */
     val waiting: String? = null,
+    /** Talking clips Gemini kept leaving out: Reels go ahead without their words. */
+    val skipped: Int = 0,
+    /** Gemini is choosing the ride's top Reels in the background right now. */
+    val suggesting: Boolean = false,
 )
 
 /** What the Studio tab asks of its view model (a stand-in draws it in screenshots). */
@@ -146,6 +150,10 @@ internal interface StudioHomeActions {
     fun sendAllToJournal(rideId: String, done: (Int) -> Unit)
     fun picked(uris: List<android.net.Uri>, openRide: (String) -> Unit, openPhone: () -> Unit)
     /** Gemini suggests what to make from the ride, right here; [say] gets what went wrong. */
+    /** Asks Gemini again for the clips it left out or hasn't written down yet. */
+    fun tryWritingAgain(rideId: String) {}
+    /** Goes on without the clips not written down: the ride's top Reels are found and made now. */
+    fun makeWithoutThem(rideId: String) {}
     fun findIdeas(rideId: String, say: (String) -> Unit)
     /** Gemini writes [text] for the ride; it goes first in the ride's ideas and [written] gets its title. */
     fun ask(rideId: String, text: String, say: (String) -> Unit, written: (String) -> Unit)
@@ -166,10 +174,12 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
     val working: StateFlow<Map<String, String>> = _working.asStateFlow()
 
     /** Rides with at least 2 clips, newest first; null while loading. */
-    val rides: StateFlow<List<StudioRide>?> = kotlinx.coroutines.flow.combine(c.rides.observeCompleted(), c.reels.reels, plansChanged, c.transcripts.status) { rides, reels, _, _ -> rides to reels }.map { (rides, reels) ->
+    val rides: StateFlow<List<StudioRide>?> = kotlinx.coroutines.flow.combine(c.rides.observeCompleted(), c.reels.reels, plansChanged, c.transcripts.status, AfterRideWorker.jobs(c.appContext)) { rides, reels, _, _, _ -> rides to reels }.map { (rides, reels) ->
         val clips = c.moments.all().filter { it.kind == MomentKind.CLIP && it.file.isFile && (it.durationMillis ?: 0) >= 1_500 }.groupBy { it.rideId }
         val now = System.currentTimeMillis()
         val geminiAt = com.ridetrack.app.transcribe.GeminiQuota.freeAt(com.ridetrack.app.transcribe.GeminiQuota.STORY)?.takeIf { it > now }
+        val status = c.transcripts.status.value
+        val since = c.transcripts.since
         rides.mapNotNull { r ->
             val ms = clips[r.id].orEmpty()
             if (ms.size < 2) return@mapNotNull null
@@ -188,9 +198,10 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
                     peek = first?.let { sh -> fileOf[sh.clip]?.let { it to sh.inMs } },
                 )
             }
+            val after = if (ideas.isEmpty()) AfterRideWorker.state(c.appContext, r.id) else null
             val waiting = if (ideas.isEmpty()) {
                 when {
-                    !afterRideWaiting(r.id) -> null
+                    after == null || after == androidx.work.WorkInfo.State.RUNNING -> null
                     geminiAt != null -> "Gemini is free again at ${com.ridetrack.app.transcribe.GeminiQuota.clock(geminiAt)}"
                     else -> "Ideas are waiting for a connection"
                 }
@@ -200,8 +211,11 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
             StudioRide(
                 ideas = ideas,
                 made = madeIdeas.size,
-                unread = ms.count { StudioText.load(it.file) == null },
+                // Only what the background job writes down: talking clips not done yet (done, empty or given up on aren't).
+                unread = ms.count { RideEventType.VOICE in it.types && it.transcript == null && it.timeMillis >= since && StudioText.load(it.file) == null },
                 waiting = waiting,
+                skipped = ms.count { it.id in status.gaveUp },
+                suggesting = after == androidx.work.WorkInfo.State.RUNNING,
                 id = r.id,
                 name = r.name,
                 startMillis = r.startTimeMillis,
@@ -223,11 +237,23 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
         (0 until a.length()).mapNotNull { ScriptJson.read(a.optJSONObject(it)) }
     }.getOrDefault(emptyList())
 
-    /** The after-ride ideas are still waiting to run (for Wi-Fi, a connection, or Gemini). */
-    private fun afterRideWaiting(rideId: String): Boolean = runCatching {
-        androidx.work.WorkManager.getInstance(c.appContext).getWorkInfosForUniqueWork("studio-after-ride-$rideId").get()
-            .any { it.state == androidx.work.WorkInfo.State.ENQUEUED || it.state == androidx.work.WorkInfo.State.RUNNING }
-    }.getOrDefault(false)
+
+    override fun tryWritingAgain(rideId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ids = c.moments.all().filter { it.rideId == rideId && it.kind == MomentKind.CLIP && RideEventType.VOICE in it.types && (it.transcript == null || it.id in c.transcripts.status.value.gaveUp) }.map { it.id }
+            c.transcripts.tryAgain(ids, c.moments)
+        }
+    }
+
+    override fun makeWithoutThem(rideId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            // The clips still waiting stop holding the ride up; Try again still asks for them later.
+            val ids = c.moments.all().filter { it.rideId == rideId && it.kind == MomentKind.CLIP && RideEventType.VOICE in it.types && it.transcript == null }.map { it.id }
+            ids.forEach { c.moments.setTranscript(it, "") }
+            c.transcripts.giveUp(ids)
+            AfterRideWorker.schedule(c.appContext, rideId, now = true)
+        }
+    }
 
     /** Every idea of [rideId] not made yet, made in the background; [done] gets how many. */
     override fun makeAll(rideId: String, done: (Int) -> Unit) {
@@ -436,6 +462,7 @@ private fun StudioHomeBody(
     val maker by c.reelMaker.state.collectAsStateWithLifecycle()
     val seen by c.reelsSeen.seen.collectAsStateWithLifecycle()
     val writingRun by remember { c.transcripts.run }.collectAsStateWithLifecycle(initialValue = com.ridetrack.app.transcribe.TranscribeRun.IDLE)
+    val writingStatus by c.transcripts.status.collectAsStateWithLifecycle()
     val tiles = remember(rides, reels, maker, seen) {
         rides.orEmpty().associate { r -> r.id to RowTiles.build(r.id, reels, maker, seen) { id -> c.reels.cover(id).takeIf { it.isFile } } }
     }
@@ -467,6 +494,8 @@ private fun StudioHomeBody(
         },
         onMakeMore = { nav(com.ridetrack.app.ui.nav.Routes.makeMore(it)) },
         writing = writingRun,
+        writingStatus = writingStatus,
+        onWhatsWrong = { nav(com.ridetrack.app.ui.nav.Routes.profilePage(com.ridetrack.app.ui.profile.ProfilePage.MOMENTS)) },
         routeView = { id, m ->
             var pts by remember(id) { mutableStateOf<List<com.ridetrack.app.ui.components.GeoPoint>>(emptyList()) }
             LaunchedEffect(id) { pts = runCatching { c.routes.route(id) }.getOrDefault(emptyList()) }
@@ -529,6 +558,10 @@ internal fun StudioHomeContent(
     routeView: @Composable (rideId: String, Modifier) -> Unit = { _, _ -> },
     /** The writing-down job right now. */
     writing: com.ridetrack.app.transcribe.TranscribeRun = com.ridetrack.app.transcribe.TranscribeRun.IDLE,
+    /** The writing-down job's last problem, retry time and given-up clips. */
+    writingStatus: com.ridetrack.app.transcribe.TranscriptStatus = com.ridetrack.app.transcribe.TranscriptStatus(),
+    /** Where Gemini's setup and its problems are explained (You › Moments). */
+    onWhatsWrong: () -> Unit = {},
     /** The ride sheet over Studio (null: closed). */
     rideSheet: @Composable (ride: StudioRide?, close: () -> Unit) -> Unit = { _, _ -> },
 ) {
@@ -612,6 +645,10 @@ internal fun StudioHomeContent(
                 onMakeMore = { onMakeMore(ride.id) },
                 route = { m -> routeView(ride.id, m) },
                 writing = writing,
+                writingStatus = writingStatus,
+                onTryAgain = { vm.tryWritingAgain(ride.id) },
+                onWithoutThem = { vm.makeWithoutThem(ride.id) },
+                onWhatsWrong = onWhatsWrong,
                 modifier = Modifier.weight(1f).padding(top = 12.dp),
             )
             AskBar({ chatting = true }, Modifier.padding(horizontal = RtDimens.screenPadding, vertical = 10.dp))

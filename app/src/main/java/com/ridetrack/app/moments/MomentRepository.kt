@@ -126,6 +126,8 @@ class MomentRepository(private val context: Context, private val dao: MomentDao)
 
     suspend fun setTranscript(id: String, text: String) = dao.setTranscript(id, text)
 
+    suspend fun clearTranscripts(ids: List<String>) { if (ids.isNotEmpty()) dao.clearTranscripts(ids) }
+
     suspend fun setKeywords(id: String, list: List<MomentKeyword>) = dao.setKeywords(id, MomentKeywords.encode(list))
 
     /** Puts [fresh] keywords on a moment, replacing its keywords of the same kinds (own and removed ones stay). */
