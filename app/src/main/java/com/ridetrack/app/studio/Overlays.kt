@@ -107,6 +107,54 @@ object Overlays {
 
     data class Suggestion(val label: String, val set: Set)
 
+    // ---- the Share page's designs -----------------------------------------------------------
+
+    /** The live design on every clip (null = none). One speed only: a live design turns the speed badge off. */
+    fun live(o: StudioOptions, layout: com.ridetrack.app.share.MomentLayout?): StudioOptions =
+        o.copy(live = layout, speedBadge = if (layout != null) false else o.speedBadge)
+
+    /** A live design's detail on or off (at least one stays on). */
+    fun liveField(o: StudioOptions, f: com.ridetrack.app.share.MomentField): StudioOptions {
+        val now = o.liveFields
+        val want = if (f in now) now - f else now + f
+        return if (want.isEmpty()) o else o.copy(liveFields = want)
+    }
+
+    /** Ride card [style] from [atMs] for 3 s (shorter at the end). */
+    fun addCard(plan: StudioPlan, style: com.ridetrack.app.share.ShareStyle, atMs: Long, id: String): StudioPlan =
+        TextTools.addSticker(plan, StickerKind.CARD, atMs, id, style.name)
+
+    /** Ride card [id] in [style] instead. */
+    fun cardStyle(plan: StudioPlan, id: String, style: com.ridetrack.app.share.ShareStyle): StudioPlan =
+        plan.copy(stickers = plan.stickers.map { if (it.id == id && it.kind == StickerKind.CARD) it.copy(text = style.name) else it })
+
+    /**
+     * Ride card [style] at the end: over the stats card where there is one (it covers it), else
+     * the last 3 s before the loop back to the start.
+     */
+    fun endCard(plan: StudioPlan, style: com.ridetrack.app.share.ShareStyle, id: String): StudioPlan {
+        if (plan.totalMs <= 0) return plan
+        val starts = TimelineEdits.starts(plan)
+        val stats = plan.segments.indexOfFirst { it is StatsSegment }
+        val tail = plan.segments.indexOfFirst { it is ClipSegment && it.tail }
+        val (from, to) = when {
+            stats >= 0 -> starts[stats] to starts[stats] + plan.segments[stats].durMs
+            tail >= 0 -> (starts[tail] - END_CARD_MS).coerceAtLeast(0) to starts[tail]
+            else -> (plan.totalMs - END_CARD_MS).coerceAtLeast(0) to plan.totalMs
+        }
+        if (to - from < 500) return plan
+        return plan.copy(stickers = plan.stickers + StickerItem(id, StickerKind.CARD, from, to, text = style.name))
+    }
+
+    /** The ride card at the end of [plan] (ending in its last ~0.5 s before the loop), for "Use for new Reels". */
+    fun endCardOf(plan: StudioPlan): com.ridetrack.app.share.ShareStyle? {
+        val tail = plan.segments.indexOfFirst { it is ClipSegment && it.tail }
+        val end = if (tail >= 0) TimelineEdits.starts(plan)[tail] else plan.totalMs
+        return plan.stickers.lastOrNull { it.kind == StickerKind.CARD && !it.hidden && it.endMs >= end - 500 }?.let { ShareOnReel.styleOf(it) }
+    }
+
+    const val END_CARD_MS = 3_000L
+
     /** What new Reels start with, in words: the default [o] plus the default gauge and lean. */
     fun summary(o: StudioOptions, gauge: Boolean, lean: Boolean): String {
         val speed = when {

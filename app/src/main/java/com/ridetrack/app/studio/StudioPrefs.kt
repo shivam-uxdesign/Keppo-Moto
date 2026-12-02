@@ -38,11 +38,27 @@ class StudioPrefs(context: Context) {
             if (!prefs.getBoolean(OVERLAYS_V2, false)) {
                 val o = stored.copy(speedBadge = false, speedDash = false, redlineLight = false, cards = CardLook.CLEAN, intro = true, outro = true, map = true, watermark = true)
                 prefs.edit { putString(OPTIONS, ReelJson.writeOptionsJson(o)); putBoolean(OVERLAYS_V2, true); putBoolean("overlay_gauge", false); putBoolean("overlay_lean", false) }
-                return o
+                return withShareDesigns(o)
             }
-            return stored
+            return withShareDesigns(stored)
         }
         set(v) = prefs.edit { putString(OPTIONS, ReelJson.writeOptionsJson(v)) }
+
+    /**
+     * Once (2 Dec 2026): new Reels start with the Share page's designs, the Minimal live numbers
+     * and the Card at the end (the speed badge gives way to them). Reels made before keep theirs.
+     */
+    private fun withShareDesigns(o: StudioOptions): StudioOptions {
+        if (prefs.getBoolean(OVERLAYS_V3, false)) return o
+        val n = Overlays.live(o, com.ridetrack.app.share.MomentLayout.MINIMAL)
+        prefs.edit { putString(OPTIONS, ReelJson.writeOptionsJson(n)); putBoolean(OVERLAYS_V3, true); putString(END_CARD, com.ridetrack.app.share.ShareStyle.SOLID.name) }
+        return n
+    }
+
+    /** The ride card new Reels end on; null = none. Set by "Use for new Reels". */
+    var endCardByDefault: com.ridetrack.app.share.ShareStyle?
+        get() = prefs.getString(END_CARD, null)?.let { n -> com.ridetrack.app.share.ShareStyle.entries.firstOrNull { it.name == n } }
+        set(v) = prefs.edit { putString(END_CARD, v?.name) }
 
     /**
      * The default for new Reels' speed gauge and lean stickers (the rest of the default is in
@@ -145,6 +161,8 @@ class StudioPrefs(context: Context) {
 
     companion object {
         private const val OVERLAYS_V2 = "overlay_defaults_v2"
+        private const val OVERLAYS_V3 = "overlay_defaults_v3"
+        private const val END_CARD = "overlay_end_card"
         /** Marks shot-list lines that come from Storyboard templates. */
         const val STORYBOARD = "Storyboard · "
 

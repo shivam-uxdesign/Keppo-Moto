@@ -68,6 +68,10 @@ data class RenderInput(
     val leanAt: (Long) -> Int? = { null },
     /** How hard the engine revs (0..1) ms into a moment's clip; null where unknown. */
     val revAt: (String, Long) -> Float? = { _, _ -> null },
+    /** The Share page's live numbers for clip (moment id) at a wall time; null where there's nothing to show. */
+    val momentAt: (String, Long) -> com.ridetrack.app.share.MomentOverlay? = { _, _ -> null },
+    /** The whole ride for the Share page's ride cards; null for phone videos only. */
+    val shareCard: com.ridetrack.app.share.ShareCardData? = null,
 )
 
 /**

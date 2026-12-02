@@ -232,37 +232,33 @@ private fun CaptionGlyph(k: CaptionKind) {
 /** Which part of the captions sheet is showing. */
 internal enum class CaptionTab { LOOK, WORDS }
 
+/** The Captions card's tabs. */
+internal val CAPTION_TABS = listOf("Style", "Font", "Colour", "Position", "Words")
+
+/** The tab a caption tool opens on: the look's first, or the words. */
+internal fun captionCardTab(t: CaptionTab) = if (t == CaptionTab.LOOK) "Style" else "Words"
+
 /**
- * Captions in one sheet. Look: the kind, size, height, colours, font, words lighting up and a
- * dark band. Words: every line to fix (tap it), a word fixed everywhere, and Read this clip again.
+ * Captions in a half card, the video in view above. Style: the kind, words lighting up, a band,
+ * English under Hinglish. Font. Colour: text, background, the word being said. Position: size
+ * and height. Words: every line to fix (tap it), a word fixed everywhere, Read this clip again.
  */
 @Composable
-internal fun CaptionsSheet(
+internal fun CaptionsCard(
     vm: StudioViewModel,
     plan: StudioPlan,
-    visible: Boolean,
-    startTab: CaptionTab,
+    tab: String,
     editing: Pair<Int, Int>?,
-    onDismiss: () -> Unit,
+    onTab: (String) -> Unit,
+    onDone: () -> Unit,
 ) {
-    var tab by remember(visible, startTab) { mutableStateOf(startTab) }
-    var open by remember(visible, editing) { mutableStateOf(editing) }
+    var open by remember(editing) { mutableStateOf(editing) }
     val look = plan.captionLook
-    StudioSheet(visible, onDismiss) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised).padding(3.dp)) {
-            CaptionTab.entries.forEach { t ->
-                val on = t == tab
-                Text(
-                    if (t == CaptionTab.LOOK) "Look" else "Words",
-                    style = RtType.button,
-                    color = RtColors.TextPrimary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (on) RtColors.Surface else Color.Transparent).clickable { tab = t }.padding(vertical = 8.dp),
-                )
-            }
-        }
-        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (tab == CaptionTab.LOOK) {
+    HalfCard(title = "Captions", tabs = CAPTION_TABS, tab = tab, onTab = onTab, onDone = onDone) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Only styles with something behind the words have a background colour.
+            val kind = if (look.kind == CaptionKind.STYLE) plan.vibe.spec.caption else look.kind
+            if (tab == "Style") {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CaptionKind.entries.forEach { k ->
                         val on = look.kind == k
@@ -278,18 +274,22 @@ internal fun CaptionsSheet(
                         }
                     }
                 }
+                SwitchRow("Light up each word", "As it's said. Off: the whole line at once.", look.karaoke) { on -> vm.change("Captions words") { TextTools.captionLook(it) { l -> l.copy(karaoke = on) } } }
+                SwitchRow(if (kind == CaptionKind.PLAIN) "Box behind each line" else "Dark band behind", "So they read on any shot", look.box) { on -> vm.change("Captions band") { TextTools.captionLook(it) { l -> l.copy(box = on) } } }
+                SwitchRow("English under Hinglish", "A small English line under each Hinglish caption", look.english) { on -> vm.setEnglish(on) }
+            } else if (tab == "Position") {
                 LabelledSlider("Size", "${(look.size * 100).roundToInt()}%", look.size, 0.5f..2f, { v -> vm.drag { TextTools.captionLook(it) { l -> l.copy(size = v) } } }) { vm.endDrag("Captions size") }
                 LabelledSlider("Height", look.y?.let { "${(it * 100).roundToInt()}%" } ?: "Style's", look.y ?: Tok.CAPTION_Y, 0.1f..0.9f, { v -> vm.drag { TextTools.captionLook(it) { l -> l.copy(y = v) } } }) { vm.endDrag("Captions height") }
+            } else if (tab == "Colour") {
                 Text("Text colour", style = RtType.caption, color = RtColors.TextSecondary)
                 ColourDots(look.color) { c -> vm.change("Captions colour") { TextTools.captionLook(it) { l -> l.copy(color = c) } } }
-                // Only styles with something behind the words have a background colour.
-                val kind = if (look.kind == CaptionKind.STYLE) plan.vibe.spec.caption else look.kind
                 if (kind == CaptionKind.LABEL || kind == CaptionKind.CHAT || kind == CaptionKind.STRIP || (kind == CaptionKind.PLAIN && look.box)) {
                     Text("Background colour", style = RtType.caption, color = RtColors.TextSecondary)
                     ColourDots(look.background) { c -> vm.change("Captions background") { TextTools.captionLook(it) { l -> l.copy(background = c) } } }
                 }
                 Text("The word being said", style = RtType.caption, color = RtColors.TextSecondary)
                 ColourDots(look.highlight) { c -> vm.change("Captions highlight") { TextTools.captionLook(it) { l -> l.copy(highlight = c) } } }
+            } else if (tab == "Font") {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     fontChoices(plan.vibe).forEach { f ->
                         val on = f == look.font
@@ -302,9 +302,6 @@ internal fun CaptionsSheet(
                         )
                     }
                 }
-                SwitchRow("Light up each word", "As it's said. Off: the whole line at once.", look.karaoke) { on -> vm.change("Captions words") { TextTools.captionLook(it) { l -> l.copy(karaoke = on) } } }
-                SwitchRow(if (kind == CaptionKind.PLAIN) "Box behind each line" else "Dark band behind", "So they read on any shot", look.box) { on -> vm.change("Captions band") { TextTools.captionLook(it) { l -> l.copy(box = on) } } }
-                SwitchRow("English under Hinglish", "A small English line under each Hinglish caption", look.english) { on -> vm.setEnglish(on) }
             } else {
                 var from by remember { mutableStateOf("") }
                 var to by remember { mutableStateOf("") }

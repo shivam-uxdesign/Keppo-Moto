@@ -69,6 +69,9 @@ class StudioArt(
     /** The rider's colour for the style; null = the style's own. */
     private val accentOverride: Int? = null,
 ) {
+    /** The Share page's designs (live numbers, ride cards), made when a Reel first uses them. */
+    val share: ShareOnReel by lazy { ShareOnReel(context) }
+
     private val s = w / 540f
     private val W = w.toFloat()
     private val H = h.toFloat()
@@ -1276,6 +1279,8 @@ class StudioArt(
                 c.drawCircle(px, py, RING * s * pulse, p)
                 p.style = Paint.Style.FILL
             }
+            // Drawn whole-frame by [ShareOnReel.drawCard] (it needs the ride).
+            StickerKind.CARD -> Unit
         }
         c.restore()
         fade = 1f

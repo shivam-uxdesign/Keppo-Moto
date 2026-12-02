@@ -84,6 +84,14 @@ object ReelOverlay {
                 val rev = if (o.speedBadge && o.speedDash) revLevel(input, plan, i, seg, localMs, durMs) else null
                 art.drawClip(c, f, lines, if (o.speedBadge && !sticker) live.kmh else -1, live.clock, o.captions, opener, plan.captionLook, red, rev, o.speedDash)
                 seg.text?.let { t -> art.drawSectionText(c, plan.vibe, t, localMs) }
+                // The Share page's live design, with the ride's numbers at this frame.
+                val layout = o.live
+                if (layout != null && !seg.tail) {
+                    val wall = seg.bit.atMillis - seg.bit.inMs + seg.inMs + if (seg.still != null) 0 else localMs * seg.sourceMs / durMs.coerceAtLeast(1)
+                    // A clip from another ride has none of this ride's numbers.
+                    val ov = input.momentAt(seg.bit.momentId, wall)?.let { if (seg.bit.fromRide != null) it.copy(point = null, eventTypes = emptySet()) else it }
+                    if (ov != null) art.share.live(c, art.w, art.h, ov, o.liveFields, layout)
+                }
             }
             is TitleSegment -> art.drawTitle(c, f, input.card, o.map, o.cards.vibe)
             is StatsSegment -> art.drawStats(c, f, input.card, o.map, o.watermark, o.cards.vibe)
@@ -91,6 +99,10 @@ object ReelOverlay {
         layers?.invoke(c, global)
         // Text and stickers the rider placed on the timeline, in Reel time.
         plan.texts.forEach { t -> if (global in t.startMs until t.endMs) art.drawTextItem(c, plan.vibe, t, global - t.startMs, t.endMs - t.startMs) }
-        plan.stickers.forEach { st -> if (global in st.startMs until st.endMs) art.drawSticker(c, st, global - st.startMs, live.kmh, live.lean, plan.vibe) }
+        plan.stickers.forEach { st ->
+            if (global !in st.startMs until st.endMs) return@forEach
+            if (st.kind == StickerKind.CARD) input.shareCard?.let { d -> art.share.drawCard(c, art.w, art.h, st, d, global - st.startMs) }
+            else art.drawSticker(c, st, global - st.startMs, live.kmh, live.lean, plan.vibe)
+        }
     }
 }

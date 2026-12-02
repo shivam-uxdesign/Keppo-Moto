@@ -1054,7 +1054,7 @@ class StudioViewModel(
             it.copy(options = o.copy(lengthSec = if (o.lengthSec in lengths) o.lengthSec else lengths.last()), lengths = lengths)
         }
         // Settings carry to the next Reel, but what's on the video doesn't: its default changes only with "Use for new Reels".
-        if (!phoneOnly) c.studio.options = c.studio.options.let { d -> _state.value.options.copy(speedBadge = d.speedBadge, map = d.map, watermark = d.watermark, intro = d.intro, outro = d.outro) }
+        if (!phoneOnly) c.studio.options = c.studio.options.let { d -> _state.value.options.copy(speedBadge = d.speedBadge, map = d.map, watermark = d.watermark, intro = d.intro, outro = d.outro, live = d.live, liveFields = d.liveFields) }
         val now = _state.value.options
         if (reload && _state.value.timeline != null && (before.accent != now.accent || before.filter != now.filter || before.filterAmount != now.filterAmount || before.grain != now.grain || before.redlineStroke != now.redlineStroke)) refreshPreview()
         // Jump cuts and subtitles change how the ideas are made: plan them again.
@@ -1670,6 +1670,22 @@ class StudioViewModel(
         )
         c.studio.gaugeByDefault = set.speed == SpeedShow.GAUGE
         c.studio.leanByDefault = set.lean
+        val o = _state.value.options
+        c.studio.options = c.studio.options.copy(live = o.live, liveFields = o.liveFields)
+        c.studio.endCardByDefault = _state.value.plan?.let { Overlays.endCardOf(it) }
+    }
+
+    /** The live design (null = none) on this Reel. */
+    fun setLive(layout: com.ridetrack.app.share.MomentLayout?) = setOptions { Overlays.live(it, layout) }
+
+    /** A live design's detail on or off. */
+    fun toggleLiveField(f: com.ridetrack.app.share.MomentField) = setOptions { Overlays.liveField(it, f) }
+
+    /** Ride card [style] at the playhead, selected. */
+    fun addRideCard(style: com.ridetrack.app.share.ShareStyle) {
+        val id = newId("s")
+        change("Add ${style.label}") { Overlays.addCard(it, style, playheadMs, id) }
+        _state.update { it.copy(pick = TimelinePick.Sticker(id)) }
     }
 
     // ---- styles -------------------------------------------------------------------------------

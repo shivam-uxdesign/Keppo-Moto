@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -293,6 +294,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var card by remember { mutableStateOf<Pair<String, String>?>(null) }
     var trackAll by remember { mutableStateOf(false) }
     LaunchedEffect(s.pick) { if (s.pick !is TimelinePick.Text) card = null }
+    // The Overlays card (its tab), open over the lower half; null = closed.
+    var overlaysTab by remember { mutableStateOf<String?>(null) }
     var askReply by remember { mutableStateOf<String?>(null) }
     var askIdeas by remember { mutableStateOf(false) }
     // Studio's suggestions (jump cuts it left in), and the ones the rider said to keep.
@@ -774,7 +777,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         )
                     }
                 }
-                val stickersHere by remember(plan) { derivedStateOf(structuralEqualityPolicy()) { plan.stickers.filter { !it.hidden && pos in it.startMs until it.endMs } } }
+                val stickersHere by remember(plan) { derivedStateOf(structuralEqualityPolicy()) { plan.stickers.filter { !it.hidden && pos in it.startMs until it.endMs && (it.kind != StickerKind.CARD || (s.pick as? TimelinePick.Sticker)?.id == it.id) } } }
                 stickersHere.forEach { st ->
                     val selected = (s.pick as? TimelinePick.Sticker)?.id == st.id
                     Placed(
@@ -962,7 +965,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
 
         if (!full) {
             // While asking Studio the timeline steps aside, so the video fills what's left above the keyboard.
-            if (!asking && card == null) {
+            if (!asking && card == null && overlaysTab == null && !captionsOpen) {
             // ---- the handle: drag it up for a taller timeline, down for a bigger video
             val maxTimeline = LocalConfiguration.current.screenHeightDp * 0.6f
             Box(
@@ -1224,19 +1227,19 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     }
                                 }
                             }
-                            // Stickers
+                            // Overlays: ride cards and callouts (and stickers from before)
                             if (plan.stickers.isNotEmpty()) {
                                 val top = plan.stickers.asReversed()
                                 val rows = Lanes.pack(top.map { Lanes.Span(it.startMs, it.endMs) })
-                                Rows(Lanes.count(rows), "Stickers", Icons.Rounded.EmojiEmotions, eye(plan.stickers.isNotEmpty() && plan.stickers.all { it.hidden }) { h -> vm.change(if (h) "Hide stickers" else "Show stickers") { TrackEdits.hideAllStickers(it, h) } }) {
+                                Rows(Lanes.count(rows), "Overlays", Icons.Rounded.Layers, eye(plan.stickers.isNotEmpty() && plan.stickers.all { it.hidden }) { h -> vm.change(if (h) "Hide overlays" else "Show overlays") { TrackEdits.hideAllStickers(it, h) } }) {
                                     top.forEachIndexed { n, st ->
                                         val selected = (s.pick as? TimelinePick.Sticker)?.id == st.id
                                         androidx.compose.runtime.key(st.id) {
                                             TrackBlock(
-                                                if (st.kind == StickerKind.EMOJI) st.text else st.kind.label, st.startMs, st.endMs - st.startMs, rows[n], map, Color(0x55F472B6), selected, st.hidden,
+                                                when (st.kind) { StickerKind.EMOJI -> st.text; StickerKind.CARD -> ShareOnReel.styleOf(st).label; else -> st.kind.label }, st.startMs, st.endMs - st.startMs, rows[n], map, Color(0x55F472B6), selected, st.hidden,
                                                 onClick = { vm.pick(if (selected) null else TimelinePick.Sticker(st.id)) },
                                             snap = { r, d, dir -> blockSnap(r, d, dir) },
-                                        ) { ms, r -> vm.change("Move sticker") { p -> TrackEdits.stackSticker(TextTools.shiftSticker(p, st.id, ms), st.id, r) } }
+                                        ) { ms, r -> vm.change("Move overlay") { p -> TrackEdits.stackSticker(TextTools.shiftSticker(p, st.id, ms), st.id, r) } }
                                         }
                                     }
                                 }
@@ -1412,7 +1415,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     leaf(Icons.Rounded.AcUnit, "Freeze frame") { vm.freeze() },
                 )),
                 leaf(Icons.Rounded.TextFields, "Text") { active.pause(); typingId = null; typing = true },
-                leaf(Icons.Rounded.EmojiEmotions, "Sticker") { addSticker = true },
+                leaf(Icons.Rounded.Layers, "Overlay") { overlaysTab = "Ride cards" },
                 parent(Icons.Rounded.MusicNote, "Sound", listOf(
                     leaf(Icons.Rounded.MusicNote, "Music, sound") { soundOpen = true },
                     leaf(Icons.Rounded.Mic, "Voice-over") { voiceOn = true },
@@ -1450,7 +1453,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 )
                 ToolTab.TEXT -> listOf(
                     leaf(Icons.Rounded.TextFields, "Text") { active.pause(); typingId = null; typing = true },
-                    leaf(Icons.Rounded.EmojiEmotions, "Sticker") { addSticker = true },
                 )
                 ToolTab.CAPTIONS -> listOf(
                     leaf(Icons.Rounded.ClosedCaption, "Look") { captionTab = CaptionTab.LOOK; captionLine = null; captionsOpen = true },
@@ -1472,26 +1474,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     )
                 }
                 // What's on the video: the rider's, per Reel (a style never changes it), and their default for new Reels.
-                ToolTab.ONVIDEO -> {
-                            val ov = Overlays.of(plan, s.options)
-                            listOf(
-                                parent(Icons.Rounded.Speed, "Speed: ${ov.speed.label}", SpeedShow.entries.map { show ->
-                                    leaf(Icons.Rounded.Speed, show.label, on = ov.speed == show) { vm.setOverlays("Speed: ${show.label}") { it.copy(speed = show) } }
-                                }),
-                                leaf(Icons.Rounded.Explore, "Lean", on = ov.lean) { vm.setOverlays(if (ov.lean) "No lean" else "Lean") { it.copy(lean = !it.lean) } },
-                                leaf(Icons.Rounded.Whatshot, "Redline light", on = ov.redline) { vm.setOverlays(if (ov.redline) "No redline light" else "Redline light") { it.copy(redline = !it.redline) } },
-                                parent(Icons.Rounded.ViewDay, "Cards: ${ov.cards.label}", listOf(
-                                    parent(Icons.Rounded.Palette, "Look: ${ov.cards.label}", CardLook.entries.map { look ->
-                                        leaf(Icons.Rounded.Palette, look.label, on = ov.cards == look) { vm.setOverlays("Cards: ${look.label}") { it.copy(cards = look) } }
-                                    }),
-                                    leaf(Icons.Rounded.Title, "Title at the start", on = ov.title) { vm.setOverlays(if (ov.title) "No title card" else "Title card") { it.copy(title = !it.title) } },
-                                    leaf(Icons.Rounded.BarChart, "Stats at the end", on = ov.stats) { vm.setOverlays(if (ov.stats) "No stats card" else "Stats card") { it.copy(stats = !it.stats) } },
-                                    leaf(Icons.Rounded.Map, "Map on them", on = ov.map) { vm.setOverlays(if (ov.map) "No map" else "Map") { it.copy(map = !it.map) } },
-                                )),
-                                leaf(Icons.Rounded.Verified, "Keppo mark", on = ov.mark) { vm.setOverlays(if (ov.mark) "No mark" else "Keppo mark") { it.copy(mark = !it.mark) } },
-                                leaf(Icons.Rounded.BookmarkAdd, "Use for new Reels") { vm.useOverlaysForNew(); flash = "New Reels start with these" },
-                            )
-                }
+                // The Overlays card opens straight away (see ToolTabs); its tabs, for search.
+                ToolTab.ONVIDEO -> OVERLAY_TABS.map { t -> leaf(Icons.Rounded.Layers, t) { overlaysTab = t } }
                 // Filters and Voice open straight away (see ToolTabs); nothing to list.
                 ToolTab.FILTERS, ToolTab.VOICE -> emptyList()
                 ToolTab.ADD -> listOf(
@@ -1714,6 +1698,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     val hid = st?.hidden == true
                     listOfNotNull(
                         if (st?.kind == StickerKind.EMOJI) leaf(Icons.Rounded.EmojiEmotions, "Change") { addSticker = true } else null,
+                        if (st?.kind == StickerKind.CARD) leaf(Icons.Rounded.Style, "Design") { overlaysTab = "Ride cards" } else null,
                         parent(Icons.Rounded.ZoomIn, "Size", listOf(
                             leaf(Icons.Rounded.ZoomOut, "Smaller") { vm.change("Sticker size") { TextTools.scaleSticker(it, p.id, 0.85f) } },
                             leaf(Icons.Rounded.ZoomIn, "Bigger") { vm.change("Sticker size") { TextTools.scaleSticker(it, p.id, 1.18f) } },
@@ -1734,7 +1719,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             }
 
             val seg = (s.pick as? TimelinePick.Clip)?.let { plan.segments.getOrNull(it.index) as? ClipSegment }
-            val barKey = if (cutAt != null) "cut" else if (voiceOn) "voice" else if (filterOpen) "filter" else "${s.pick?.javaClass?.simpleName}:${(s.pick as? TimelinePick.Clip)?.index}:$clipTab"
+            val barKey = if (captionsOpen) "captions" else if (overlaysTab != null) "overlays" else if (cutAt != null) "cut" else if (voiceOn) "voice" else if (filterOpen) "filter" else "${s.pick?.javaClass?.simpleName}:${(s.pick as? TimelinePick.Clip)?.index}:$clipTab"
             androidx.compose.runtime.key(barKey) {
                 val cut = cutAt
                 val picked = s.pick
@@ -1762,6 +1747,38 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             onOpacity = { v -> vm.drag { TextTools.edit(it, id, trackAll) { t -> t.copy(opacity = v) } } },
                             onOpacityEnd = { vm.endDrag("Opacity") },
                             onType = { typingId = id; typing = true },
+                        )
+                    }
+                } else if (captionsOpen) {
+                    var capTab by remember(captionTab, captionLine) { mutableStateOf(captionCardTab(captionTab)) }
+                    CaptionsCard(vm, plan, capTab, captionLine, onTab = { capTab = it }, onDone = { captionsOpen = false })
+                } else if (overlaysTab != null) {
+                    val ovTab = overlaysTab ?: "Live"
+                    val selCard = (picked as? TimelinePick.Sticker)?.let { sp -> plan.stickers.firstOrNull { it.id == sp.id && it.kind == StickerKind.CARD } }
+                    val ovIn = remember(plan, s.options) { vm.overlayInput(plan) }
+                    // The live numbers at the playhead (or the first clip), for the design previews.
+                    val sample = remember(ovIn, plan) {
+                        ovIn?.let { inp ->
+                            val (k, l) = TimelineEdits.at(plan, pos)
+                            val cs = (plan.segments.getOrNull(k) as? ClipSegment) ?: plan.segments.filterIsInstance<ClipSegment>().firstOrNull()
+                            cs?.let { c -> inp.momentAt(c.bit.momentId, c.bit.atMillis - c.bit.inMs + c.inMs + if (c === plan.segments.getOrNull(k)) l else 0) }
+                        }
+                    }
+                    HalfCard(title = "Overlays", tabs = OVERLAY_TABS, tab = ovTab, onTab = { overlaysTab = it }, onDone = { overlaysTab = null }) {
+                        OverlaysCardBody(
+                            ovTab, s.options, Overlays.of(plan, s.options), selCard?.let { ShareOnReel.styleOf(it) }, art.share, sample, ovIn?.shareCard,
+                            OverlayActions(
+                                setLive = { l -> tick(); vm.setLive(l); flash = l?.let { "Live: ${it.label}" } ?: "No live design" },
+                                toggleField = { f -> tick(); vm.toggleLiveField(f) },
+                                pickCard = { st ->
+                                    tick()
+                                    if (selCard != null) vm.change("Card: ${st.label}") { Overlays.cardStyle(it, selCard.id, st) }
+                                    else { vm.addRideCard(st); flash = "${st.label} added at the playhead" }
+                                },
+                                addCallout = { k -> tick(); vm.addSticker(k); flash = "${k.label} added at the playhead" },
+                                setSet = { label, f -> tick(); vm.setOverlays(label, f) },
+                                useForNew = { vm.useOverlaysForNew(); flash = "New Reels start with these" },
+                            ),
                         )
                     }
                 } else if (cut != null) {
@@ -1831,6 +1848,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             when (t) {
                                 ToolTab.FILTERS -> { toolTab = null; filterOpen = true }
                                 ToolTab.VOICE -> { toolTab = null; voiceOn = true }
+                                ToolTab.ONVIDEO -> { toolTab = null; overlaysTab = "Live" }
                                 else -> { toolTab = if (toolTab == t) null else t }
                             }
                             toolPath = emptyList()
@@ -1970,7 +1988,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             SheetRow("A clip's own sound", "Tap the clip, then Detach sound: it can run past its cut") { soundOpen = false; flash = "Tap a clip, then Detach sound" }
             SheetRow("Volumes and the mix") { soundOpen = false; mixer = true }
         }
-        CaptionsSheet(vm, plan, captionsOpen, captionTab, captionLine) { captionsOpen = false }
         noisePick?.let { (audioId, atMs, horn) ->
             val current = plan.audio.firstOrNull { it.id == audioId }?.noise?.get(atMs) ?: NoiseChoice.REDUCE
             StudioSheet(true, { noisePick = null }, if (horn) "Horn in the engine sound" else "Bump in the engine sound") {
@@ -2248,6 +2265,8 @@ private fun StickerPreview(st: StickerItem, hidden: Boolean, selected: Boolean, 
         StickerKind.EMOJI -> Text(st.text.ifEmpty { "🔥" }, style = TextStyle(fontSize = (110 * unit).sp, color = if (hidden) Color.Transparent else Color.Unspecified), modifier = frame)
         StickerKind.ARROW -> Text("➜", style = TextStyle(fontSize = (140 * unit).sp, color = ink), modifier = frame)
         StickerKind.CIRCLE -> Box(frame.size((240 * unit).dp).border((5 * unit).dp, if (hidden) Color.Transparent else Color(Tok.YELLOW), CircleShape))
+        // A ride card is drawn whole-frame by the made video's code; this is just where to grab it.
+        StickerKind.CARD -> Box(frame.size((540 * unit).dp, (960 * unit).dp))
     }
 }
 
@@ -2984,7 +3003,7 @@ private enum class ToolTab(val label: String, val icon: ImageVector) {
     STYLE("Style", Icons.Rounded.Palette),
     TEXT("Text", Icons.Rounded.TextFields),
     CAPTIONS("Captions", Icons.Rounded.ClosedCaption),
-    ONVIDEO("On video", Icons.Rounded.Layers),
+    ONVIDEO("Overlays", Icons.Rounded.Layers),
     FILTERS("Filters", Icons.Rounded.Gradient),
     SOUND("Sound", Icons.Rounded.Tune),
     VOICE("Voice", Icons.Rounded.Mic),

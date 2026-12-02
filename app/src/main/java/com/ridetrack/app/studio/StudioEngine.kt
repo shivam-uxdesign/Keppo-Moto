@@ -60,6 +60,11 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
     var samples: List<TelemetrySample> = emptyList()
         private set
     var card: RideCard? = null
+    /** The ride as the Share page's ride cards show it; null for phone videos only. */
+    var shareCard: com.ridetrack.app.share.ShareCardData? = null
+        private set
+    /** The route for the live designs' mini-map (at most ~400 points). */
+    private var shareRoute: List<Pair<Double, Double>> = emptyList()
     var bits: List<Bit> = emptyList()
         private set
     /** Clips the rider left out. */
@@ -77,6 +82,8 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
         samples = withContext(Dispatchers.IO) { c.rides.track(rideId).samples }
         moments = c.moments.forRide(rideId)
         clips = moments.filter { it.kind == MomentKind.CLIP && it.file.isFile && (it.durationMillis ?: 0) >= 1_500 }.sortedBy { it.videoStartMillis }
+        shareCard = runCatching { com.ridetrack.app.share.ShareCardData.from(ride, c.bikes.get(ride.bikeId)?.displayName, samples) }.getOrNull()
+        shareRoute = samples.mapNotNull { s -> s.latitude?.let { la -> s.longitude?.let { lo -> la to lo } } }.let { pts -> if (pts.size <= 400) pts else pts.filterIndexed { i, _ -> i % (pts.size / 400 + 1) == 0 } }
         card = rideCard(ride.name, ride.startTimeMillis, ride.stats.distanceM, ride.durationMillis ?: 0, ride.stats.maxSpeedMps, moments.size)
         refreshBits()
         return null
@@ -415,6 +422,8 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             // The rider's default speed gauge and lean (what's on the video is theirs, not the style's).
             if (c.studio.gaugeByDefault) plan = Overlays.speed(plan, o, SpeedShow.GAUGE) { "ov${i}-${n++}" }.first
             if (c.studio.leanByDefault) plan = Overlays.lean(plan, true) { "ov${i}-${n++}" }
+            // The rider's ride card at the end (the Share page's Card to start with).
+            c.studio.endCardByDefault?.let { st -> plan = Overlays.endCard(plan, st, "ov${i}-${n++}") }
             // Sound on: the engine's sound only.
             if (sc.shape == SoundOn.SHAPE) plan = SoundOn.apply(plan, engineFiles()) { "so${i}-${n++}" }
             ContentPiece("p$i", sc, plan, planned.plannedMs, planned.fixes)
@@ -524,6 +533,8 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             speedAt = { StudioNumbers.speedAt(ride, it) },
             leanAt = { StudioNumbers.leanAt(ride, it) },
             // Only the redline light and the dash's rev bar need the revs (working them out takes a while).
+            momentAt = { id, wall -> liveOverlay(id, wall, ride) },
+            shareCard = shareCard,
             revAt = if (s.options.redlineLight || (s.options.speedBadge && s.options.speedDash)) { id, ms -> revAt(id, ms, wait = waitForRevs) } else { _, _ -> null },
             brand = c.styles.brand.value.takeIf { !it.empty },
             clockAt = { Format.timeOfDay(it).lowercase(Locale.getDefault()) },
@@ -537,6 +548,22 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             ),
             voice = voice,
             voiceLines = s.takes.flatMap { t -> t.lines.map { it.copy(startMs = it.startMs + t.startMs, endMs = it.endMs + t.startMs) } },
+        )
+    }
+
+    /** The Share page's live numbers over clip [id] at [wall] (its event, the time, the ride's numbers there). */
+    private fun liveOverlay(id: String, wall: Long, ride: List<TelemetrySample>): com.ridetrack.app.share.MomentOverlay {
+        val m = moments.firstOrNull { it.id == id }
+        return com.ridetrack.app.share.MomentOverlay(
+            eventTypes = m?.types.orEmpty().filter { it != RideEventType.VOICE }.toSet(),
+            eventValue = m?.peakValue,
+            timeText = Format.timeOfDay(wall),
+            dateText = Format.rideDate(wall).substringBefore(" ·"),
+            rideName = shareCard?.title ?: card?.title,
+            point = com.ridetrack.telemetry.moments.telemetryAt(ride, wall),
+            route = shareRoute,
+            demo = shareCard?.demo == true,
+            topSpeedMps = m?.topSpeedMps,
         )
     }
 

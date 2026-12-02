@@ -109,9 +109,15 @@ object TextTools {
         val (x, y) = when (kind) {
             StickerKind.SPEED -> 0.22f to 0.74f
             StickerKind.LEAN -> 0.64f to 0.74f
+            // A ride card is the whole frame, as the Share page draws it.
+            StickerKind.CARD -> 0.5f to 0.5f
             else -> 0.5f to 0.45f
         }
-        val len = if (kind == StickerKind.SPEED || kind == StickerKind.LEAN) plan.totalMs - start else 2_500
+        val len = when (kind) {
+            StickerKind.SPEED, StickerKind.LEAN -> plan.totalMs - start
+            StickerKind.CARD -> 3_000
+            else -> 2_500
+        }
         return plan.copy(stickers = plan.stickers + StickerItem(id, kind, start, minOf(start + len, plan.totalMs), x, y, text = text))
     }
 

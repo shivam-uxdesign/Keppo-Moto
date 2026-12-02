@@ -274,6 +274,9 @@ data class StudioOptions(
     /** The style it was made in (its id) and that style's version then; null for Reels made before styles were kept. */
     val styleId: String? = null,
     val styleVersion: Int? = null,
+    /** The Share page's live design on every clip (null = none: Reels made before overlays), and what it shows. */
+    val live: com.ridetrack.app.share.MomentLayout? = null,
+    val liveFields: Set<com.ridetrack.app.share.MomentField> = com.ridetrack.app.share.MomentField.DEFAULT,
 ) {
     /** The title card plays: the rider's choice (On the video), whatever the style. */
     val introOn: Boolean get() = intro
@@ -376,7 +379,8 @@ object LookJson {
 enum class CaptionKind(val label: String) { STYLE("Style"), PUNCH("Poster"), SERIF("Serif"), LABEL("Label"), CHAT("Chat"), PLAIN("Plain"), CLEAN("Clean"), TYPE("Type"), STRIP("Strip"), DASH("Dash") }
 
 /** Stickers: live ride numbers, emoji, and callouts. */
-enum class StickerKind(val label: String) { SPEED("Speed"), LEAN("Lean"), EMOJI("Emoji"), ARROW("Arrow"), CIRCLE("Circle") }
+/** [CARD] is one of the Share page's ride cards (its design's name in [StickerItem.text]), drawn over the whole frame. */
+enum class StickerKind(val label: String) { SPEED("Speed"), LEAN("Lean"), EMOJI("Emoji"), ARROW("Arrow"), CIRCLE("Circle"), CARD("Ride card") }
 
 /** A sticker on the video from [startMs] to [endMs], centred at [x], [y], [size] times normal, turned [rotation]°; [text] is the emoji. */
 data class StickerItem(
