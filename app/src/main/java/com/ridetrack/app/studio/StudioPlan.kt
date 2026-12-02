@@ -302,7 +302,14 @@ data class TextItem(
     val animOut: TextAnim = TextAnim.FADE,
     /** Hidden by the rider: kept on the timeline, left out of the preview and the made video. */
     val hidden: Boolean = false,
+    /** 0 (see-through) … 1 (solid). */
+    val opacity: Float = 1f,
+    /** A shadow, neon or glow round the letters (on every look but the style's own). */
+    val effect: TextEffect = TextEffect.NONE,
 )
+
+/** What sits round the letters of timeline text. */
+enum class TextEffect(val label: String) { NONE("None"), SHADOW("Shadow"), NEON("Neon"), GLOW("Glow") }
 
 /** How timeline text looks: the style's own, or plain, outlined, on a box, or handwritten. */
 enum class TextLook(val label: String) { STYLE("Style"), PLAIN("Plain"), OUTLINE("Outline"), BOX("Box"), HAND("Handwritten") }

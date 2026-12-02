@@ -50,6 +50,8 @@ import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Moving
 import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.RoundedCorner
 import androidx.compose.material.icons.rounded.SouthEast
@@ -287,6 +289,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var asking by remember { mutableStateOf(false) }
     // Tool search (🔍 in the top bar): every tool by name, straight to it.
     var finding by remember { mutableStateOf(false) }
+    // A tool's half card over the lower half (which card, which tab); "Apply to track" for text.
+    var card by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var trackAll by remember { mutableStateOf(false) }
+    LaunchedEffect(s.pick) { if (s.pick !is TimelinePick.Text) card = null }
     var askReply by remember { mutableStateOf<String?>(null) }
     var askIdeas by remember { mutableStateOf(false) }
     // Studio's suggestions (jump cuts it left in), and the ones the rider said to keep.
@@ -956,7 +962,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
 
         if (!full) {
             // While asking Studio the timeline steps aside, so the video fills what's left above the keyboard.
-            if (!asking) {
+            if (!asking && card == null) {
             // ---- the handle: drag it up for a taller timeline, down for a bigger video
             val maxTimeline = LocalConfiguration.current.screenHeightDp * 0.6f
             Box(
@@ -1687,14 +1693,12 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 is TimelinePick.Text -> {
                     val t = plan.texts.firstOrNull { it.id == p.id }
                     val hid = t?.hidden == true
-                    val ai = t?.animIn ?: TextAnim.FADE
-                    val ao = t?.animOut ?: TextAnim.FADE
                     listOf(
-                        leaf(Icons.Rounded.Edit, "Edit text") { active.pause(); typingId = p.id; typing = true },
-                        parent(Icons.Rounded.Animation, "Animate", listOf(
-                            leaf(Icons.Rounded.Animation, "In: ${ai.label}") { vm.change("Text in") { TextTools.anim(it, p.id, animIn = TextAnim.entries[(ai.ordinal + 1) % TextAnim.entries.size]) } },
-                            leaf(Icons.Rounded.Animation, "Out: ${ao.label}") { vm.change("Text out") { TextTools.anim(it, p.id, animOut = TextAnim.entries[(ao.ordinal + 1) % TextAnim.entries.size]) } },
-                        )),
+                        // Edit opens its card (font, colour, effects, background, animation, align); Transform and Opacity too.
+                        leaf(Icons.Rounded.Edit, "Edit") { active.pause(); card = "Text" to "Font" },
+                        leaf(Icons.Rounded.OpenWith, "Transform") { active.pause(); card = "Transform" to "Size" },
+                        leaf(Icons.Rounded.Opacity, "Opacity") { active.pause(); card = "Text" to "Effects" },
+                        leaf(Icons.Rounded.Keyboard, "Words") { active.pause(); typingId = p.id; typing = true },
                         parent(Icons.Rounded.Timer, "Time", timeKids(
                             { vm.change("Text time") { TimelineEdits.moveText(it, p.id, -500) } }, { vm.change("Text time") { TimelineEdits.moveText(it, p.id, 500) } },
                             { vm.change("Text length") { TimelineEdits.resizeText(it, p.id, -500) } }, { vm.change("Text length") { TimelineEdits.resizeText(it, p.id, 500) } },
@@ -1734,7 +1738,33 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             androidx.compose.runtime.key(barKey) {
                 val cut = cutAt
                 val picked = s.pick
-                if (cut != null) {
+                val cardText = (picked as? TimelinePick.Text)?.let { tp -> plan.texts.firstOrNull { it.id == tp.id } }
+                val openCard = card
+                if (openCard != null && cardText != null) {
+                    val (which, tab) = openCard
+                    val id = cardText.id
+                    HalfCard(
+                        title = if (which == "Transform") "Transform" else "Text",
+                        tabs = if (which == "Transform") TRANSFORM_TABS else TEXT_TABS,
+                        tab = tab, onTab = { card = which to it }, onDone = { card = null },
+                        applyToTrack = if (which == "Text") trackAll else null, onApplyToTrack = { trackAll = it },
+                    ) {
+                        if (which == "Transform") TransformBody(
+                            tab, cardText.size, cardText.rotation, cardText.x, cardText.y,
+                            onSize = { v -> vm.drag { TextTools.edit(it, id, false) { t -> t.copy(size = v) } } },
+                            onRotate = { v -> vm.drag { TextTools.edit(it, id, false) { t -> t.copy(rotation = v) } } },
+                            onX = { v -> vm.drag { TextTools.edit(it, id, false) { t -> t.copy(x = v) } } },
+                            onY = { v -> vm.drag { TextTools.edit(it, id, false) { t -> t.copy(y = v) } } },
+                            onEnd = { vm.endDrag("Move text") },
+                        ) else TextCardBody(
+                            cardText, plan.vibe, tab,
+                            edit = { label, f -> tick(); vm.change(label + if (trackAll) " (track)" else "") { TextTools.edit(it, id, trackAll, f) } },
+                            onOpacity = { v -> vm.drag { TextTools.edit(it, id, trackAll) { t -> t.copy(opacity = v) } } },
+                            onOpacityEnd = { vm.endDrag("Opacity") },
+                            onType = { typingId = id; typing = true },
+                        )
+                    }
+                } else if (cut != null) {
                     val tr = (plan.segments.getOrNull(cut) as? ClipSegment)?.transition ?: if (Cuts.plays(plan, cut)) Transition() else Transition(TransitionKind.CUT)
                     val at = plan.startOf(cut)
                     TransitionPicker(

@@ -1126,10 +1126,12 @@ class StudioArt(
         val (x, y) = Tok.place(t.x, t.y + f.dy)
         val px = W * x
         val py = H * y
-        c.save()
+        // See-through: the whole text (box and all) on a layer at its opacity.
+        if (t.opacity < 0.999f) c.saveLayerAlpha(0f, 0f, W, H, (t.opacity.coerceIn(0f, 1f) * 255).toInt()) else c.save()
         c.rotate(t.rotation, px, py)
         val k = t.size * f.scale
         c.scale(k, k, px, py)
+        textEffect = t.effect
         when (t.look) {
             TextLook.STYLE -> {
                 // The vibe's own entrance stands in for a plain fade in.
@@ -1151,13 +1153,27 @@ class StudioArt(
                 val bh = rows.size * lh + 2 * Tok.SP_M * s
                 val left = when (t.align) { TextAlignment.LEFT -> px; TextAlignment.CENTER -> px - bw / 2; TextAlignment.RIGHT -> px - bw }
                 fade = f.alpha
-                ink(bg, 1f); c.drawRoundRect(RectF(left, py - bh / 2, left + bw, py + bh / 2), Tok.R_MD * s, Tok.R_MD * s, p)
+                ink(bg, 1f); effectOn(bg, wide = true); c.drawRoundRect(RectF(left, py - bh / 2, left + bw, py + bh / 2), Tok.R_MD * s, Tok.R_MD * s, p); p.clearShadowLayer()
                 ink(ink, 1f)
                 rows.forEachIndexed { i, r -> c.drawText(words.slice(r).joinToString(" "), left + bw / 2, mid(py + (i - (rows.size - 1) / 2f) * lh), p) }
             }
         }
         c.restore()
+        textEffect = TextEffect.NONE
         fade = 1f
+    }
+
+    /** The effect round the letters of the text being drawn (shadow, neon, glow). */
+    private var textEffect = TextEffect.NONE
+
+    /** Sets [textEffect] on the paint for letters in [color]; neon is drawn twice (a wide glow, then a tight one). */
+    private fun effectOn(color: Int, wide: Boolean) {
+        when (textEffect) {
+            TextEffect.NONE -> Unit
+            TextEffect.SHADOW -> p.setShadowLayer(0.5f * s, 5f * s, 5f * s, Tok.alpha(Tok.INK, 0.85f))
+            TextEffect.NEON -> p.setShadowLayer((if (wide) 26f else 8f) * s, 0f, 0f, color)
+            TextEffect.GLOW -> p.setShadowLayer(30f * s, 0f, 0f, Tok.alpha(color, 0.9f))
+        }
     }
 
     /** Text in rows around ([x], [y]), aligned, with the soft shadow or an ink outline (8% of the size). */
@@ -1179,6 +1195,10 @@ class StudioArt(
             }
             if (shadow) soft()
             ink(color, 1f)
+            if (textEffect != TextEffect.NONE) {
+                effectOn(color, wide = true)
+                if (textEffect == TextEffect.NEON) { c.drawText(txt, x, by, p); effectOn(color, wide = false) }
+            }
             c.drawText(txt, x, by, p)
             p.clearShadowLayer()
         }

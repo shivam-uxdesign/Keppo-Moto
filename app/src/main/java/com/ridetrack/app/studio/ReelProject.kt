@@ -350,6 +350,7 @@ object ReelJson {
     private fun textItem(t: TextItem) = JSONObject().put("id", t.id).put("s", t.startMs).put("e", t.endMs).put("t", t.text).put("y", t.y.toDouble())
         .put("x", t.x.toDouble()).put("size", t.size.toDouble()).put("rot", t.rotation.toDouble()).put("look", t.look.name).put("color", t.color ?: JSONObject.NULL)
         .put("align", t.align.name).put("in", t.animIn.name).put("out", t.animOut.name).put("font", t.font.name).put("hidden", t.hidden)
+        .apply { if (t.opacity < 1f) put("opacity", t.opacity.toDouble()); if (t.effect != TextEffect.NONE) put("effect", t.effect.name) }
 
     private fun readTextItem(t: JSONObject) = TextItem(
         t.getString("id"), t.getLong("s"), t.getLong("e"), t.getString("t"), t.optDouble("y", 0.3).toFloat(),
@@ -361,6 +362,8 @@ object ReelJson {
         animOut = TextAnim.entries.firstOrNull { it.name == t.optString("out") } ?: TextAnim.FADE,
         font = FontChoice.entries.firstOrNull { it.name == t.optString("font") } ?: FontChoice.STYLE,
         hidden = t.optBoolean("hidden"),
+        opacity = t.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
+        effect = TextEffect.entries.firstOrNull { it.name == t.optString("effect") } ?: TextEffect.NONE,
     )
 
     private fun JSONObject.optDoubleOrNull(k: String): Double? = if (isNull(k) || !has(k)) null else optDouble(k)

@@ -15,6 +15,12 @@ object TextTools {
 
     fun color(plan: StudioPlan, id: String, color: Int?) = text(plan, id) { it.copy(color = color) }
 
+    /** Any change to text [id], or with [all] to every text on the track ("Apply to track"). */
+    fun edit(plan: StudioPlan, id: String, all: Boolean, f: (TextItem) -> TextItem) = plan.copy(texts = plan.texts.map { if (all || it.id == id) f(it) else it })
+
+    /** An effect wants letters of its own: the style's look becomes Plain. */
+    fun effect(t: TextItem, e: TextEffect) = t.copy(effect = e, look = if (e != TextEffect.NONE && t.look == TextLook.STYLE) TextLook.PLAIN else t.look)
+
     fun align(plan: StudioPlan, id: String, a: TextAlignment) = text(plan, id) { it.copy(align = a) }
 
     fun anim(plan: StudioPlan, id: String, animIn: TextAnim? = null, animOut: TextAnim? = null) =
