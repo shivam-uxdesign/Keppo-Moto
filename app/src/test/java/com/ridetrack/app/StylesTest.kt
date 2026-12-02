@@ -40,7 +40,7 @@ class StylesTest {
         "n1", "Night neon", Vibe.HYPE, about = "neon, punchy",
         captions = CaptionLook(CaptionKind.PLAIN, 1.3f, 0.8f, true), textLook = TextLook.OUTLINE, textColor = 0xFFFF00FF.toInt(),
         transition = Transition(TransitionKind.GLITCH), pace = 0.6f, punchIn = true, color = ClipColor(saturation = 0.4f, warmth = -0.3f),
-        speedBadge = false, speedSticker = true, intro = true, duck = false,
+        duck = false,
     )
 
     @Test
@@ -133,6 +133,9 @@ class StylesTest {
     @Test
     fun `styles are saved, shared as a code, and made from Gemini's answer`() {
         assertEquals(neon, StyleJson.read(StyleJson.write(neon)))
+        // A style saved when styles still held graphics reads fine, without them.
+        val old = org.json.JSONObject(StyleJson.write(neon).toString()).put("speedSticker", true).put("speedBadge", false).put("watermark", false)
+        assertEquals(neon, StyleJson.read(old))
         assertEquals(listOf(neon), StyleJson.readAll(StyleJson.writeAll(listOf(neon))))
         val code = StyleJson.code(neon)
         assertEquals(neon.copy(id = "x"), StyleJson.fromCode("Try my style: $code !", "x"))

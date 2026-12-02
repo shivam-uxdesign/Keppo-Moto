@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.ViewDay
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.BorderOuter
@@ -492,8 +493,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
         val st = list[styleAt]
         vm.styleOnTimeline(st)
         tick()
-        // A style never adds the speed; Speedtrap is where it's missed most, so say where it is.
-        flash = if (st.base == Vibe.SPEEDTRAP && vm.overlays()?.speed == SpeedShow.OFF) "‹  ${st.name}  ›  ·  Your speed as a dash: Style › On the video › Speed" else "‹  ${st.name}  ›"
+        // A style never adds graphics; one that suggests some (Speedtrap: the dash and the redline light) asks below the video.
+        flash = "‹  ${st.name}  ›"
     }
 
     Box(modifier.fingerTaps { fingers -> if (fingers == 2) undoBanner(vm.undo(), false) else if (fingers == 3) undoBanner(vm.redo(), true) }) {
@@ -889,6 +890,20 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     Text(said, style = RtType.bodyStrong, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 14.dp, vertical = 8.dp))
                 }
                 s.recordingAt?.let { RecordingPill({ pos }, it, Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) }
+                // What the style suggests putting on the video: never added until the rider taps it.
+                var noThanks by remember { mutableStateOf<Vibe?>(null) }
+                val suggestion = Overlays.of(plan, s.options).let { Overlays.suggestion(plan.vibe, it) }.takeIf { noThanks != plan.vibe }
+                if (suggestion != null) Row(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.75f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        suggestion.label, style = RtType.bodyStrong, color = Color.White,
+                        modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Add") { tick(); vm.setOverlays(suggestion.label.removeSuffix("?")) { suggestion.set } }.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
+                    )
+                    Text("Add", style = RtType.bodyStrong, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { tick(); vm.setOverlays(suggestion.label.removeSuffix("?")) { suggestion.set } }.padding(horizontal = 6.dp, vertical = 8.dp))
+                    Text("✕", style = RtType.bodyStrong, color = Color.White.copy(alpha = 0.7f), modifier = Modifier.clickable(role = Role.Button, onClickLabel = "No thanks") { noThanks = plan.vibe }.padding(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 8.dp))
+                }
                 if (cutAt != null && loopAt != null) {
                     val kind = (plan.segments.getOrNull(cutAt ?: 0) as? ClipSegment)?.transition?.kind ?: TransitionKind.STYLE
                     Pill("Looping the cut · ${kind.label}", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
@@ -1422,7 +1437,11 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     leaf(Icons.Rounded.Speed, show.label, on = ov.speed == show) { vm.setOverlays("Speed: ${show.label}") { it.copy(speed = show) } }
                                 }),
                                 leaf(Icons.Rounded.Explore, "Lean", on = ov.lean) { vm.setOverlays(if (ov.lean) "No lean" else "Lean") { it.copy(lean = !it.lean) } },
-                                parent(Icons.Rounded.ViewDay, "Cards", listOf(
+                                leaf(Icons.Rounded.Whatshot, "Redline light", on = ov.redline) { vm.setOverlays(if (ov.redline) "No redline light" else "Redline light") { it.copy(redline = !it.redline) } },
+                                parent(Icons.Rounded.ViewDay, "Cards: ${ov.cards.label}", listOf(
+                                    parent(Icons.Rounded.Palette, "Look: ${ov.cards.label}", CardLook.entries.map { look ->
+                                        leaf(Icons.Rounded.Palette, look.label, on = ov.cards == look) { vm.setOverlays("Cards: ${look.label}") { it.copy(cards = look) } }
+                                    }),
                                     leaf(Icons.Rounded.Title, "Title at the start", on = ov.title) { vm.setOverlays(if (ov.title) "No title card" else "Title card") { it.copy(title = !it.title) } },
                                     leaf(Icons.Rounded.BarChart, "Stats at the end", on = ov.stats) { vm.setOverlays(if (ov.stats) "No stats card" else "Stats card") { it.copy(stats = !it.stats) } },
                                     leaf(Icons.Rounded.Map, "Map on them", on = ov.map) { vm.setOverlays(if (ov.map) "No map" else "Map") { it.copy(map = !it.map) } },
@@ -1461,7 +1480,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     )),
                     parent(Icons.Rounded.MoreVert, "More", listOfNotNull(
                         leaf(Icons.Rounded.Flag, "Marker") { vm.addMarker() },
-                        if (plan.vibe.spec.redline) leaf(Icons.Rounded.Speed, "Tag redline") { vm.tagRedline() } else null,
+                        if (s.options.redlineLight) leaf(Icons.Rounded.Speed, "Tag redline") { vm.tagRedline() } else null,
                         leaf(Icons.Rounded.CropFree, "Safe zones", on = safe) { safe = !safe },
                     )),
                 )

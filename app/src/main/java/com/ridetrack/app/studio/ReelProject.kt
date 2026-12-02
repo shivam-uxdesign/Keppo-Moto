@@ -236,9 +236,15 @@ object ReelJson {
         .put("vibe", o.vibe.name).put("lengthSec", o.lengthSec).put("intro", o.intro).put("outro", o.outro).put("loopEnd", o.loopEnd)
         .put("map", o.map).put("captions", o.captions).put("watermark", o.watermark).put("seed", o.seed).put("bpm", o.bpm ?: JSONObject.NULL).put("teaser", o.teaser)
         .put("speedBadge", o.speedBadge).put("brand", o.brand).put("jumpCuts", o.jumpCuts).put("english", o.english).put("grain", o.grain ?: JSONObject.NULL).put("accent", o.accent ?: JSONObject.NULL).put("redlineStroke", o.redlineStroke).put("filter", o.filter.name).put("filterAmount", o.filterAmount.toDouble())
+        .put("speedDash", o.speedDash).put("redlineLight", o.redlineLight).put("cards", o.cards.name)
 
-    private fun readOptions(o: JSONObject) = StudioOptions(
-        vibe = o.optStringOrNull("vibe")?.let { n -> Vibe.entries.firstOrNull { it.name == n } } ?: Vibe.HYPE,
+    private fun readOptions(o: JSONObject): StudioOptions {
+        val vibe = o.optStringOrNull("vibe")?.let { n -> Vibe.entries.firstOrNull { it.name == n } } ?: Vibe.HYPE
+        return readOptions(o, vibe)
+    }
+
+    private fun readOptions(o: JSONObject, vibe: Vibe) = StudioOptions(
+        vibe = vibe,
         lengthSec = o.optInt("lengthSec", 30),
         intro = o.optBoolean("intro", false),
         outro = o.optBoolean("outro", true),
@@ -258,6 +264,10 @@ object ReelJson {
         redlineStroke = o.optBoolean("redlineStroke"),
         filter = RideFilter.entries.firstOrNull { it.name == o.optString("filter") } ?: RideFilter.NONE,
         filterAmount = o.optDouble("filterAmount", 1.0).toFloat().coerceIn(0f, 1f),
+        // Saved before these were overlays: they looked the way their style drew them.
+        speedDash = if (o.has("speedDash")) o.optBoolean("speedDash") else vibe.spec.redline,
+        redlineLight = if (o.has("redlineLight")) o.optBoolean("redlineLight") else vibe.spec.redline,
+        cards = CardLook.entries.firstOrNull { it.name == o.optString("cards") } ?: CardLook.of(vibe),
     )
 
     private fun segment(s: Segment): JSONObject = when (s) {

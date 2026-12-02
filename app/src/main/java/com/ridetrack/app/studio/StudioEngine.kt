@@ -368,7 +368,7 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             // The rider's default speed gauge and lean (what's on the video is theirs, not the style's).
             if (c.studio.gaugeByDefault) plan = Overlays.speed(plan, o, SpeedShow.GAUGE) { "ov${i}-${n++}" }.first
             if (c.studio.leanByDefault) plan = Overlays.lean(plan, true) { "ov${i}-${n++}" }
-            // Sound on: the engine's sound only, and the speed.
+            // Sound on: the engine's sound only.
             if (sc.shape == SoundOn.SHAPE) plan = SoundOn.apply(plan, engineFiles()) { "so${i}-${n++}" }
             ContentPiece("p$i", sc, plan, planned.plannedMs, planned.fixes)
         }
@@ -476,8 +476,8 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             options = s.options,
             speedAt = { StudioNumbers.speedAt(ride, it) },
             leanAt = { StudioNumbers.leanAt(ride, it) },
-            // Only the styles with the redline light need the revs (working them out takes a while).
-            revAt = if (plan.vibe.spec.redline) { id, ms -> revAt(id, ms, wait = waitForRevs) } else { _, _ -> null },
+            // Only the redline light and the dash's rev bar need the revs (working them out takes a while).
+            revAt = if (s.options.redlineLight || (s.options.speedBadge && s.options.speedDash)) { id, ms -> revAt(id, ms, wait = waitForRevs) } else { _, _ -> null },
             brand = c.styles.brand.value.takeIf { !it.empty },
             clockAt = { Format.timeOfDay(it).lowercase(Locale.getDefault()) },
             music = s.musicUri,

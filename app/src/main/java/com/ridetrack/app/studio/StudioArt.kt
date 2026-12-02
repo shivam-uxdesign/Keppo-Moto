@@ -136,7 +136,17 @@ class StudioArt(
         else -> geistMed
     }
 
-    private fun accent(v: Vibe): Int = accentOverride ?: v.spec.accent ?: Tok.WHITE
+    private fun accent(v: Vibe): Int = overlayAccent ?: accentOverride ?: v.spec.accent ?: Tok.WHITE
+
+    /** While an overlay draws in another look's design: the style's colour (else the design's own). */
+    private var overlayAccent: Int? = null
+
+    /** Runs [block] with overlays coloured by [style] (the Reel's look) while drawn in [design]'s layout. */
+    private inline fun <T> inAccentOf(style: Vibe, design: Vibe, block: () -> T): T {
+        val before = overlayAccent
+        overlayAccent = accentOverride ?: style.spec.accent ?: design.spec.accent
+        try { return block() } finally { overlayAccent = before }
+    }
 
     /** The style's colour, or null for Native's none (unless the rider picked one). */
     private fun accentOrNull(v: Vibe): Int? = accentOverride ?: v.spec.accent
@@ -238,7 +248,7 @@ class StudioArt(
      * A clip's graphics. [lines] are the captions in ms from the segment start (the clip's words and
      * any voice-over); [opener] shows on the Reel's first clip: the title label and the hook line.
      */
-    fun drawClip(c: Canvas, f: FrameAt, lines: List<CaptionLine>, kmh: Int, clock: String, captions: Boolean, opener: Opener? = null, look: CaptionLook = CaptionLook(), redline: Float = 0f, rev: Float? = null) {
+    fun drawClip(c: Canvas, f: FrameAt, lines: List<CaptionLine>, kmh: Int, clock: String, captions: Boolean, opener: Opener? = null, look: CaptionLook = CaptionLook(), redline: Float = 0f, rev: Float? = null, speedDash: Boolean = false) {
         val t = tq(f.vibe, f.localMs.toFloat())
         vignette(c, f.vibe)
         grain(c, f.vibe, f.localMs.toFloat())
@@ -246,9 +256,11 @@ class StudioArt(
             p.reset(); p.color = Tok.INK
             c.drawRect(0f, 0f, W, H * LETTERBOX, p); c.drawRect(0f, H * (1 - LETTERBOX), W, H, p)
         }
-        // The redline light sits on the video, under the text.
-        if (f.vibe.spec.redline && redline > 0f) redline(c, redline, redlineStroke, accent(f.vibe))
-        speedBadge(c, f.vibe, kmh, clock, rev)
+        // The redline light (an overlay: 0 when off) sits on the video, under the text.
+        if (redline > 0f) inAccentOf(f.vibe, Vibe.SPEEDTRAP) { redline(c, redline, redlineStroke, accent(Vibe.SPEEDTRAP)) }
+        // The speed: the clean badge, or the bike's dash with its rev bar, in the style's colour.
+        val design = if (speedDash) Vibe.SPEEDTRAP else Vibe.VLOG
+        inAccentOf(f.vibe, design) { speedBadge(c, design, kmh, clock, rev) }
         opener?.let { opening(c, f, it, t) }
         if (captions) caption(c, f.vibe, lines, t, look)
         edge(f)?.let { transition(c, f, it) }
@@ -1334,7 +1346,13 @@ class StudioArt(
     // ---- title and stats ---------------------------------------------------------------------
 
     /** The opening: the route draws itself under the title (or the title sits over the first clip). */
-    fun drawTitle(c: Canvas, f: FrameAt, card: RideCard, map: Boolean) {
+    fun drawTitle(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, design: Vibe = f.vibe) {
+        inAccentOf(f.vibe, design) { titleCard(c, f.copy(vibe = design), card, map) }
+        // The cut out of the card is the style's.
+        edge(f)?.let { transition(c, f, it) }
+    }
+
+    private fun titleCard(c: Canvas, f: FrameAt, card: RideCard, map: Boolean) {
         fade = 1f
         val t = tq(f.vibe, f.localMs.toFloat())
         val dur = f.durMs.toFloat()
@@ -1359,11 +1377,15 @@ class StudioArt(
             veil(c, Tok.INK, Tok.A_MID)
             headline(c, f.vibe, card.title, W / 2, H * TITLE_MID, titleSize(f.vibe), t, out, below = card.subtitle)
         }
-        edge(f)?.let { transition(c, f, it) }
     }
 
     /** The ending: the ride's numbers counting up in the vibe's type, the route faint behind them, the brand or the mark. */
-    fun drawStats(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, watermark: Boolean) {
+    fun drawStats(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, watermark: Boolean, design: Vibe = f.vibe) {
+        inAccentOf(f.vibe, design) { statsCard(c, f.copy(vibe = design), card, map, watermark) }
+        edge(f)?.let { transition(c, f, it) }
+    }
+
+    private fun statsCard(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, watermark: Boolean) {
         fade = 1f
         val v = f.vibe
         val t = tq(v, f.localMs.toFloat())
@@ -1400,7 +1422,6 @@ class StudioArt(
             c.drawText(it, W / 2, mid(H * MARK_Y), p)
         }
         fade = 1f
-        edge(f)?.let { transition(c, f, it) }
     }
 
     /** The ride's numbers in a 2×2 grid, counting up, in the vibe's type. */

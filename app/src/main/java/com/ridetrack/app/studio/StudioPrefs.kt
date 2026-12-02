@@ -36,7 +36,7 @@ class StudioPrefs(context: Context) {
             // Once (2 Dec 2026): what new Reels start with became the Keppo mark, the title card and the
             // stats card (with the map); the speed, gauge and lean are added per Reel. "Use for new Reels" changes it after.
             if (!prefs.getBoolean(OVERLAYS_V2, false)) {
-                val o = stored.copy(speedBadge = false, intro = true, outro = true, map = true, watermark = true)
+                val o = stored.copy(speedBadge = false, speedDash = false, redlineLight = false, cards = CardLook.CLEAN, intro = true, outro = true, map = true, watermark = true)
                 prefs.edit { putString(OPTIONS, ReelJson.writeOptionsJson(o)); putBoolean(OVERLAYS_V2, true); putBoolean("overlay_gauge", false); putBoolean("overlay_lean", false) }
                 return o
             }

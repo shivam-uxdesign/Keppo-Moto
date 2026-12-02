@@ -1343,7 +1343,7 @@ class StudioViewModel(
         if (draft != null) say("Carried on from your unsaved edit")
         publish(reload = true)
         // The redline light needs the revs from the engine sound: work them out in the background.
-        if (plan.vibe.spec.redline) viewModelScope.launch { this@StudioViewModel.engine.analyseRevs(); refreshPreview() }
+        if (needsRevs(_state.value.options)) viewModelScope.launch { this@StudioViewModel.engine.analyseRevs(); refreshPreview() }
         if (_state.value.otherBits.isEmpty()) viewModelScope.launch { loadOtherRides() }
     }
 
@@ -1632,6 +1632,8 @@ class StudioViewModel(
     // ---- what's on the video ----------------------------------------------------------------
 
     /** This Reel's overlays: speed (off, badge or gauge), lean, title card, stats card, map, the mark. */
+    private fun needsRevs(o: StudioOptions) = o.redlineLight || (o.speedBadge && o.speedDash)
+
     fun overlays(): Overlays.Set? = _state.value.plan?.let { Overlays.of(it, _state.value.options) }
 
     /** Changes this Reel's overlays (undoable); on the Post page the video is made again. */
@@ -1648,14 +1650,19 @@ class StudioViewModel(
             newOptions = o
             _state.update { it.copy(plan = p) }
         }
-        setOptions { o -> o.copy(speedBadge = newOptions.speedBadge, map = newOptions.map, watermark = newOptions.watermark, intro = newOptions.intro, outro = newOptions.outro) }
+        setOptions { o -> o.copy(speedBadge = newOptions.speedBadge, speedDash = newOptions.speedDash, redlineLight = newOptions.redlineLight, cards = newOptions.cards, map = newOptions.map, watermark = newOptions.watermark, intro = newOptions.intro, outro = newOptions.outro) }
+        // The redline light and the dash's rev bar follow the engine sound: work out the revs once.
+        if (needsRevs(newOptions)) viewModelScope.launch { this@StudioViewModel.engine.analyseRevs(); refreshPreview() }
         if (_state.value.step == StudioStep.READY) remake()
     }
 
     /** This Reel's overlays become the default for new Reels. */
     fun useOverlaysForNew() {
         val set = overlays() ?: return
-        c.studio.options = c.studio.options.copy(speedBadge = set.speed == SpeedShow.BADGE, map = set.map, watermark = set.mark, intro = set.title, outro = set.stats)
+        c.studio.options = c.studio.options.copy(
+            speedBadge = set.speed == SpeedShow.BADGE || set.speed == SpeedShow.DASH, speedDash = set.speed == SpeedShow.DASH,
+            redlineLight = set.redline, cards = set.cards, map = set.map, watermark = set.mark, intro = set.title, outro = set.stats,
+        )
         c.studio.gaugeByDefault = set.speed == SpeedShow.GAUGE
         c.studio.leanByDefault = set.lean
     }

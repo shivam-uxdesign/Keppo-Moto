@@ -80,11 +80,13 @@ object ReelOverlay {
                 // The speed shows once: not in the corner while a speed sticker shows it.
                 val sticker = plan.stickers.any { it.kind == StickerKind.SPEED && global in it.startMs until it.endMs }
                 val opener = input.opener.takeIf { seg.hook && !seg.tail }
-                art.drawClip(c, f, lines, if (o.speedBadge && !sticker) live.kmh else -1, live.clock, o.captions, opener, plan.captionLook, redline(input, plan, i, seg, localMs, durMs), revLevel(input, plan, i, seg, localMs, durMs))
+                val red = if (o.redlineLight) redline(input, plan, i, seg, localMs, durMs) else 0f
+                val rev = if (o.speedBadge && o.speedDash) revLevel(input, plan, i, seg, localMs, durMs) else null
+                art.drawClip(c, f, lines, if (o.speedBadge && !sticker) live.kmh else -1, live.clock, o.captions, opener, plan.captionLook, red, rev, o.speedDash)
                 seg.text?.let { t -> art.drawSectionText(c, plan.vibe, t, localMs) }
             }
-            is TitleSegment -> art.drawTitle(c, f, input.card, o.map)
-            is StatsSegment -> art.drawStats(c, f, input.card, o.map, o.watermark)
+            is TitleSegment -> art.drawTitle(c, f, input.card, o.map, o.cards.vibe)
+            is StatsSegment -> art.drawStats(c, f, input.card, o.map, o.watermark, o.cards.vibe)
         }
         layers?.invoke(c, global)
         // Text and stickers the rider placed on the timeline, in Reel time.

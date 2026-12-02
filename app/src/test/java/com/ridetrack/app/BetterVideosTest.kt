@@ -58,7 +58,7 @@ class BetterVideosTest {
     }
 
     @Test
-    fun `sound on pieces come from the fastest quiet stretches, engine only, speed on`() {
+    fun `sound on pieces come from the fastest quiet stretches, engine only, no graphics added`() {
         val fs = listOf(
             Footage("c1", "m1", 30_000, 0, "road", listOf(CaptionLine(1_000, 3_000, "dekho")), 92),
             Footage("c2", "m2", 6_000, 0, "road", emptyList(), 110), // too short
@@ -72,7 +72,7 @@ class BetterVideosTest {
         val done = SoundOn.apply(plan, mapOf("m1" to "file:///engine.m4a")) { "x" }
         assertEquals(0f, done.segments.filterIsInstance<ClipSegment>().single().volume)
         assertEquals(1, done.audio.count { it.kind == TrackKind.ENGINE })
-        assertTrue(done.stickers.any { it.kind == StickerKind.SPEED })
+        assertTrue(done.stickers.none { it.kind == StickerKind.SPEED })
         assertTrue(!done.mix.duck)
     }
 

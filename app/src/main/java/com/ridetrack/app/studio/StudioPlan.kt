@@ -265,6 +265,12 @@ data class StudioOptions(
     /** The rider's filter on the video (under every graphic), and how strong (0..1). */
     val filter: RideFilter = RideFilter.NONE,
     val filterAmount: Float = 1f,
+    /** The speed badge as the bike's dash (the number and a rev bar) instead of the clean badge. */
+    val speedDash: Boolean = false,
+    /** The redline light: the frame glows red-hot when the engine nears the redline. */
+    val redlineLight: Boolean = false,
+    /** How the title and stats cards look, whatever the style. */
+    val cards: CardLook = CardLook.CLEAN,
 ) {
     /** The title card plays: the rider's choice (On the video), whatever the style. */
     val introOn: Boolean get() = intro

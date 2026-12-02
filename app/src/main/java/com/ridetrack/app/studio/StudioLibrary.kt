@@ -204,15 +204,13 @@ fun StudioSettingsScreen(onBack: () -> Unit) {
             }
             Group("Every new video starts with") {
                 SwitchLine("Captions", "What you said, word by word", o.captions) { v -> set { it.copy(captions = v) } }
-                SwitchLine("Stats at the end", "Distance, top speed, time", o.outro) { v -> set { it.copy(outro = v) } }
                 SwitchLine("English subtitles", "A small English line under captions in other languages", o.english) { v -> set { it.copy(english = v) } }
                 SwitchLine("Jump cuts", "Long pauses, \u201cumm\u201ds and false starts cut from what you say", o.jumpCuts) { v -> set { it.copy(jumpCuts = v) } }
                 SwitchLine("Loop the ending", "Ends on the opening shot, so it plays on", o.loopEnd) { v -> set { it.copy(loopEnd = v) } }
-                if (o.vibe != Vibe.NATIVE) SwitchLine("Route opening", "A 2 s route sketch first (off is better for reach)", o.intro) { v -> set { it.copy(intro = v) } }
-                SwitchLine("Map", "The route behind the stats", o.map) { v -> set { it.copy(map = v) } }
-                SwitchLine("Speed in the corner", null, o.speedBadge) { v -> set { it.copy(speedBadge = v) } }
                 SwitchLine("Brand kit on the video", "Your logo, handle and font", o.brand) { v -> set { it.copy(brand = v) } }
-                SwitchLine("Keppo Moto mark", "Small, on the stats", o.watermark) { v -> set { it.copy(watermark = v) } }
+                // Graphics live in one place: the editor's On the video. Here, only what new Reels start with.
+                Text("On the video: ${Overlays.summary(o, prefs.gaugeByDefault, prefs.leanByDefault)}", style = RtType.body, color = RtColors.TextPrimary)
+                Text("Change it in any Reel: Style › On the video › Use for new Reels", style = RtType.caption, color = RtColors.TextSecondary)
             }
             Group("Series") {
                 seriesList.forEach { se -> LinkLine(se.name, if (se.active) "Ep ${se.nextEpisode} next" else "Off") { nav(Routes.series(se.id)) } }

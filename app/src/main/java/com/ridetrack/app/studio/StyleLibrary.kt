@@ -121,8 +121,8 @@ class StyleLibrary(private val context: Context) {
         }
         val art = StudioArt(context, w, h, accentOverride = s.accent)
         val f = FrameAt(vibe = s.base, localMs = 1_400, durMs = 4_000, hasPrev = false, hasNext = false)
-        // The speed always shows, in the style's own look (Speedtrap's dash…): whether it's on is the rider's choice.
-        art.drawClip(c, f, listOf(CaptionLine(0, 3_000, "Sixty five on the flyover")), 62, "6:21 pm", true, null, s.captions)
+        // No speed: graphics are overlays (On the video), not part of a style.
+        art.drawClip(c, f, listOf(CaptionLine(0, 3_000, "Sixty five on the flyover")), -1, "6:21 pm", true, null, s.captions)
         val t = TextItem("p", 0, 3_000, "Monsoon run", y = Tok.TITLE_Y, look = s.textLook, color = s.textColor, animIn = TextAnim.NONE, animOut = TextAnim.NONE)
         art.drawTextItem(c, s.base, t, 1_000, 3_000)
         out
