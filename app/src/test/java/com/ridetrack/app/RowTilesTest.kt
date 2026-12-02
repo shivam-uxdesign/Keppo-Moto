@@ -71,4 +71,12 @@ class RowTilesTest {
         assertEquals(listOf("4"), shown(ReelFilter.ALL, ReelSource.ASKED))
         assertEquals(listOf("1", "2", "3"), shown(ReelFilter.ALL, ReelSource.STUDIO))
     }
+
+    @Test
+    fun `a series episode shows its number and series`() {
+        val ep = reel("e", "r1", 5).copy(seriesId = "s1", series = "Monsoon Diaries", episode = 3)
+        val tiles = RowTiles.build("r1", listOf(ep, reel("o", "r1", 4)), com.ridetrack.app.studio.MakerState(), emptySet())
+        assertEquals("Ep 3 · Monsoon Diaries", tiles.first { it.id == "e" }.episode)
+        assertEquals(null, tiles.first { it.id == "o" }.episode)
+    }
 }

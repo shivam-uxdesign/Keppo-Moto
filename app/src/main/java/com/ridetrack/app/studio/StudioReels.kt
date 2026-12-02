@@ -101,7 +101,13 @@ data class RowTile(
     val why: String? = null,
     /** Asked across every ride: how many rides it's from. */
     val fromRides: Int = 0,
+    /** A series episode: "Ep 3 · Monsoon Diaries"; null otherwise. */
+    val episode: String? = null,
 )
+
+/** A Reel's episode label, "Ep 3 · Monsoon Diaries", when it's a series episode. Pure. */
+internal fun episodeLabel(p: ReelProject): String? =
+    p.seriesId?.let { "Ep ${p.episode}" + (p.series.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") }
 
 /**
  * A ride's row, newest first: what's being made and waiting (the rider's asks among them), what
@@ -111,7 +117,7 @@ object RowTiles {
     fun build(rideId: String, reels: List<ReelProject>, maker: MakerState, seen: Set<String>, cover: (String) -> File? = { null }): List<RowTile> {
         val making = maker.pieces.filter { (_, p) -> p.rideId == rideId }.map { (id, p) ->
             val now = id == maker.currentId
-            RowTile(id, p.title, if (p.asked) ReelSource.ASKED else ReelSource.STUDIO, if (now) TileState.MAKING else TileState.QUEUED, progress = if (now) maker.progress else null)
+            RowTile(id, p.title, if (p.asked) ReelSource.ASKED else ReelSource.STUDIO, if (now) TileState.MAKING else TileState.QUEUED, progress = if (now) maker.progress else null, episode = p.episode)
         }.sortedBy { if (it.state == TileState.MAKING) 0 else 1 }
         val failed = maker.failedPieces.filter { it.rideId == rideId && maker.pieces.values.none { p -> p.title == it.title && p.rideId == rideId } }.map {
             RowTile(it.id, it.title, if (it.asked) ReelSource.ASKED else ReelSource.STUDIO, TileState.FAILED, idea = it.idea ?: it.title, why = it.why)
@@ -124,7 +130,7 @@ object RowTiles {
                     p.id !in seen -> TileState.NEW
                     else -> TileState.READY
                 },
-                thumb = cover(p.id), durationMs = p.durationMs, fromRides = p.fromRides,
+                thumb = cover(p.id), durationMs = p.durationMs, fromRides = p.fromRides, episode = episodeLabel(p),
             )
         }
         return making + failed + made
@@ -499,7 +505,7 @@ private fun ReelTile(t: RowTile, rideThumb: File?, onOpen: () -> Unit, onRetry: 
     ) {
         Thumb(t.thumb ?: rideThumb, Modifier.fillMaxSize().alpha(if (ready) 1f else 0.3f))
         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, Color.Black.copy(alpha = 0.8f)))))
-        SourceTag(t.source, Modifier.align(Alignment.TopStart).padding(8.dp), t.fromRides)
+        SourceTag(t.source, Modifier.align(Alignment.TopStart).padding(8.dp), t.fromRides, episode = t.episode)
         if (t.state == TileState.NEW) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(9.dp).clip(CircleShape).background(RtColors.Primary).semantics { contentDescription = "New" })
         when (t.state) {
             TileState.MAKING, TileState.QUEUED -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -535,14 +541,14 @@ private fun ReelTile(t: RowTile, rideThumb: File?, onOpen: () -> Unit, onRetry: 
 
 /** Who made a Reel, as a small tag; [fromRides] > 1 adds "From N rides" (asked across every ride). */
 @Composable
-internal fun SourceTag(s: ReelSource, modifier: Modifier = Modifier, fromRides: Int = 0) {
+internal fun SourceTag(s: ReelSource, modifier: Modifier = Modifier, fromRides: Int = 0, episode: String? = null) {
     val (bg, fg) = when (s) {
         ReelSource.STUDIO -> RtColors.Primary to RtColors.OnPrimary
         ReelSource.ASKED -> Color(0xFFF4F4F5) to Color(0xFF0A0A0B)
         ReelSource.PLAN -> RtColors.PrimaryContainer to RtColors.Primary
         ReelSource.VIDEOS, ReelSource.YOURS -> Color.Black.copy(alpha = 0.65f) to Color.White
     }
-    Text(if (fromRides > 1) "From $fromRides rides" else s.label, style = RtType.caption, color = fg, maxLines = 1, modifier = modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 6.dp, vertical = 1.dp))
+    Text(episode ?: if (fromRides > 1) "From $fromRides rides" else s.label, style = RtType.caption, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 6.dp, vertical = 1.dp))
 }
 
 /** The bar at the bottom: ask for a Reel from this ride (opens the chat). */

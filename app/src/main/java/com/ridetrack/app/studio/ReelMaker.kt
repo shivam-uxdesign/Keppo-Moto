@@ -39,7 +39,7 @@ import org.json.JSONArray
 import java.io.File
 
 /** A piece being made or waiting: its title, its ride, and whether the rider asked for it in the chat. */
-data class PieceInfo(val title: String, val rideId: String?, val asked: Boolean)
+data class PieceInfo(val title: String, val rideId: String?, val asked: Boolean, val episode: String? = null)
 
 /** A piece that couldn't be made: enough to show it in its ride's row and try it again. */
 data class FailedPiece(val id: String, val title: String, val rideId: String?, val idea: String?, val asked: Boolean, val why: String)
@@ -166,7 +166,7 @@ class ReelMaker(
     private fun waiting(): List<Pair<String, String>> = synchronized(pending) { pending.map { it.project.id to it.project.title } }
 
     private fun piecesOf(): Map<String, PieceInfo> = (listOfNotNull(current) + synchronized(pending) { pending.toList() })
-        .associate { it.project.id to PieceInfo(it.project.title, it.project.rideId, it.project.asked) }
+        .associate { it.project.id to PieceInfo(it.project.title, it.project.rideId, it.project.asked, episodeLabel(it.project)) }
 
     /** Takes a failed piece off the list (tried again, or dismissed). */
     fun dismissFailed(id: String) = _state.update { s -> s.copy(failedPieces = s.failedPieces.filterNot { it.id == id }) }
