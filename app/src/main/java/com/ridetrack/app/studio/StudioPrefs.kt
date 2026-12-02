@@ -31,8 +31,18 @@ class StudioPrefs(context: Context) {
 
     /** The switches in Studio settings (stats, loop, map, captions…), the same for every ride. */
     var options: StudioOptions
-        get() = prefs.getString(OPTIONS, null)?.let { runCatching { ReelJson.readOptionsJson(it) }.getOrNull() } ?: StudioOptions()
-        set(v) = prefs.edit().putString(OPTIONS, ReelJson.writeOptionsJson(v)).apply()
+        get() {
+            val stored = prefs.getString(OPTIONS, null)?.let { runCatching { ReelJson.readOptionsJson(it) }.getOrNull() } ?: StudioOptions()
+            // Once (2 Dec 2026): what new Reels start with became the Keppo mark, the title card and the
+            // stats card (with the map); the speed, gauge and lean are added per Reel. "Use for new Reels" changes it after.
+            if (!prefs.getBoolean(OVERLAYS_V2, false)) {
+                val o = stored.copy(speedBadge = false, intro = true, outro = true, map = true, watermark = true)
+                prefs.edit { putString(OPTIONS, ReelJson.writeOptionsJson(o)); putBoolean(OVERLAYS_V2, true); putBoolean("overlay_gauge", false); putBoolean("overlay_lean", false) }
+                return o
+            }
+            return stored
+        }
+        set(v) = prefs.edit { putString(OPTIONS, ReelJson.writeOptionsJson(v)) }
 
     /**
      * The default for new Reels' speed gauge and lean stickers (the rest of the default is in
@@ -134,6 +144,7 @@ class StudioPrefs(context: Context) {
     }.getOrDefault(emptyList())
 
     companion object {
+        private const val OVERLAYS_V2 = "overlay_defaults_v2"
         /** Marks shot-list lines that come from Storyboard templates. */
         const val STORYBOARD = "Storyboard · "
 

@@ -266,8 +266,8 @@ data class StudioOptions(
     val filter: RideFilter = RideFilter.NONE,
     val filterAmount: Float = 1f,
 ) {
-    /** The route opening plays: Native has none. */
-    val introOn: Boolean get() = intro && vibe != Vibe.NATIVE
+    /** The title card plays: the rider's choice (On the video), whatever the style. */
+    val introOn: Boolean get() = intro
 }
 
 /**

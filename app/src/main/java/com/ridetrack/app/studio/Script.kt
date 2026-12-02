@@ -548,7 +548,8 @@ object ScriptWriter {
         if (placed.isEmpty()) return Planned(StudioPlan(emptyList(), vibe), fixes)
         val style = script.edit ?: EditStyle.guess(script.sections)
         val ending = script.sections.lastOrNull { it.kind == SectionKind.ENDING }?.form
-        val stats = options.outro && (ending == "stats")
+        // The stats card is the rider's (their default, or their choice on this Reel), not the script's.
+        val stats = options.outro
         // One take: no loop flash unless the script ends on one.
         val loop = options.loopEnd && (ending == "loop" || (ending == null && style != EditStyle.ONE_TAKE))
         // Fit the length: shorten long silent shots, then drop build/setup/turn shots, then the last shots.
