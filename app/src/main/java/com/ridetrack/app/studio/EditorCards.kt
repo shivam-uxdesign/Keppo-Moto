@@ -209,6 +209,8 @@ internal fun TextCardBody(t: TextItem, vibe: Vibe, tab: String, edit: (label: St
                 Text("${(op * 100).roundToInt()}%", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.width(44.dp))
             }
             if (t.effect != TextEffect.NONE && t.look == TextLook.STYLE) Text("Effects use letters of their own: the look is Plain.", style = RtType.caption, color = RtColors.TextTertiary)
+            CardOption(if (t.behind) "✓ Behind the rider" else "Behind the rider", t.behind, Modifier.fillMaxWidth()) { edit(if (t.behind) "Text in front" else "Text behind the rider") { it.copy(behind = !it.behind) } }
+            if (t.behind) Text("Shows behind you on clips with a cutout (Cutout tool); in front elsewhere.", style = RtType.caption, color = RtColors.TextTertiary)
         }
         "Background" -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TextLook.entries.forEach { l -> CardOption(if (l == TextLook.STYLE) "Style's own" else l.label, t.look == l, Modifier.width(150.dp)) { edit("Text look: ${l.label}") { it.copy(look = l) } } }

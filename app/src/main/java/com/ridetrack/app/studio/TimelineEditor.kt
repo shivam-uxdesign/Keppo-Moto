@@ -102,6 +102,7 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -301,6 +302,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var adjustTab by remember { mutableStateOf("Adjust") }
     /** The Sound card's tab; null when it's closed. */
     var soundCard by remember { mutableStateOf<String?>(null) }
+    /** The Cutout card's tab and the clip it's on; null when it's closed. */
+    var cutoutTab by remember { mutableStateOf<String?>(null) }
+    var cutIdx by remember { mutableIntStateOf(0) }
+    /** Finding the rider, per clip (by its segment). */
+    val cutWork = remember { androidx.compose.runtime.mutableStateMapOf<Int, CutoutWork>() }
+    /** Bumped when a clip's masks are made, so the preview picks them up. */
+    var maskVersion by remember { mutableIntStateOf(0) }
     // Selecting another adjustment block while the card is open: the card follows it.
     LaunchedEffect(s.pick) { (s.pick as? TimelinePick.Adjust)?.let { p -> if (adjustOpen is AdjustTarget.Item) adjustOpen = AdjustTarget.Item(p.id) } }
     var askReply by remember { mutableStateOf<String?>(null) }
@@ -402,6 +410,53 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     fun eye(off: Boolean, set: (Boolean) -> Unit) = RowToggle(off, sound = false) { set(!off) }
     fun speaker(k: TrackKind) = RowToggle(k in plan.mix.muted, sound = true) { vm.change(if (k in plan.mix.muted) "Unmute" else "Mute") { TrackEdits.mute(it, k) } }
     fun tick() = haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+
+    /** Cutout: a clip's file and the stretch its masks cover. */
+    fun cutSource(i: Int): Triple<android.net.Uri, Long, Long>? {
+        val cs = (s.timeline?.segments?.getOrNull(i) as? ClipSegment)?.takeIf { CutoutMasks.fits(it) } ?: return null
+        val uri = files[cs.bit.momentId] ?: cs.bit.source?.let(android.net.Uri::parse) ?: return null
+        val (a, b) = CutoutMasks.range(cs)
+        return Triple(uri, a, b)
+    }
+
+    /** Cutout: the clip's masks, from the cache (null until they're made). */
+    fun cutMasks(i: Int): MaskTrack? = cutSource(i)?.let { (u, a, b) -> CutoutMasks.cached(context, u, a, b) }
+
+    /** Cutout: find the rider on clip [i] (Auto), then [then]. */
+    fun findRider(i: Int, then: (MaskTrack) -> Unit = {}) {
+        val (u, a, b) = cutSource(i) ?: run { cutWork[i] = CutoutWork(false, note = "This clip can't be cut out (a freeze frame or played backwards)."); return }
+        if (cutWork[i]?.working == true) return
+        cutWork[i] = CutoutWork(true, 0f)
+        scope.launch {
+            val t = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                CutoutMasks.make(context, u, a, b) { p -> scope.launch { cutWork[i] = CutoutWork(true, p) } }
+            }
+            maskVersion++
+            cutWork[i] = when {
+                t == null -> CutoutWork(false, note = "Couldn't read this clip. Try again.")
+                t.cover() < 0.02f -> CutoutWork(false, note = "Couldn't find anyone here: try Custom.")
+                else -> CutoutWork(false, note = "Found the rider.")
+            }
+            t?.let(then)
+        }
+    }
+
+    /** Cutout: follow [box] through clip [i] (Custom). */
+    fun followBox(i: Int, box: CutBox) {
+        findRider(i) { _ ->
+            val (u, a, b) = cutSource(i) ?: return@findRider
+            cutWork[i] = CutoutWork(true, 0f)
+            scope.launch {
+                val track = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    CutoutMasks.follow(context, u, a, b, box) { p -> scope.launch { cutWork[i] = CutoutWork(true, p) } }
+                }
+                cutWork[i] = if (track.isEmpty()) CutoutWork(false, note = "Couldn't follow it. Try a bigger box.") else CutoutWork(false, note = "Following it through the clip.")
+                if (track.isNotEmpty()) vm.change("Follow the box") { p ->
+                    p.copy(segments = p.segments.mapIndexed { k, sg -> if (k == i && sg is ClipSegment) sg.copy(cutout = sg.cutout?.copy(track = track)) else sg })
+                }
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         val l = object : Player.Listener { override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying } }
@@ -609,6 +664,35 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 // turn and flip, never zoomed less than the made video's fill; the look as one colour
                 // matrix (Red only as a shader where the phone can).
                 val cutShader = remember { PreviewEffects.cutShader() }
+                // The camera on the picture (scale x, scale y, move x, move y, turn), as the made video has it.
+                fun camXf(w: Float, h: Float): FloatArray {
+                    val (fi, fl) = TimelineEdits.at(plan, pos)
+                    val fseg = plan.segments.getOrNull(fi) as? ClipSegment
+                    val fcs = fseg?.takeIf { !it.tail }
+                    val cam = fseg?.let { seg ->
+                        val c0 = art.camera(Cuts.frameAt(plan, fi, fl, seg.durMs))
+                        if (fcs == null || fcs.frame.isEmpty() && fcs.box == null) c0 else ClipTools.frameAt(fcs, fl).let { f ->
+                            val free = ClipTools.free(fcs)
+                            val room = ClipTools.room(f.zoom, free)
+                            val k0 = if (free) maxOf(c0.k, art.fill(c0)) * f.zoom else c0.k * f.zoom
+                            c0.copy(k = k0, x = c0.x - f.x * art.w * room, y = c0.y - f.y * art.h * room, free = free)
+                        }
+                    }
+                    val turned = fcs != null && (fcs.rotation == 90 || fcs.rotation == 270)
+                    val k = (cam?.let { if (it.free) it.k else maxOf(it.k, art.fill(it)) } ?: 1f) * crop.z * (if (turned) maxOf(h / w, w / h) else 1f)
+                    return floatArrayOf(k * (if (fcs?.flip == true) -1f else 1f), k, (cam?.x ?: 0f) * unit + crop.x, (cam?.y ?: 0f) * unit + crop.y, (cam?.deg ?: 0f) + crop.r + (fcs?.rotation ?: 0))
+                }
+                // Cutout: the clip's mask at the playhead (a picture), and its look.
+                val cutNow by remember(plan, maskVersion) {
+                    derivedStateOf(structuralEqualityPolicy()) {
+                        val (ci, cl) = TimelineEdits.at(plan, pos)
+                        val c = (plan.segments.getOrNull(ci) as? ClipSegment)?.takeIf { it.cutout != null && CutoutMasks.fits(it) }
+                        val t = c?.let { cutMasks(ci) }
+                        if (c == null || t == null) null else CutoutMasks.frame(c.cutout!!, t, c.inMs + cl * c.sourceMs / c.durMs.coerceAtLeast(1), t.w, t.h, 0, false)?.let { f -> Triple(c.cutout, f.bytes, f.w to f.h) }
+                    }
+                }
+                val cutBitmap = remember(cutNow?.second) { cutNow?.let { (_, b, wh) -> CutoutPreview.bitmap(wh.first, wh.second, b) } }
+                val cutoutShader = remember { CutoutPreview.shader() }
                 // Split, Blur and Luma fade change the picture: on a layer of their own, round the camera.
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
@@ -623,24 +707,11 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 ) {
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
-                        val (fi, fl) = TimelineEdits.at(plan, pos)
-                        val fseg = plan.segments.getOrNull(fi) as? ClipSegment
-                        val fcs = fseg?.takeIf { !it.tail }
-                        val cam = fseg?.let { seg ->
-                            val c0 = art.camera(Cuts.frameAt(plan, fi, fl, seg.durMs))
-                            if (fcs == null || fcs.frame.isEmpty() && fcs.box == null) c0 else ClipTools.frameAt(fcs, fl).let { f ->
-                                val free = ClipTools.free(fcs)
-                                val room = ClipTools.room(f.zoom, free)
-                                val k0 = if (free) maxOf(c0.k, art.fill(c0)) * f.zoom else c0.k * f.zoom
-                                c0.copy(k = k0, x = c0.x - f.x * art.w * room, y = c0.y - f.y * art.h * room, free = free)
-                            }
-                        }
-                        val turned = fcs != null && (fcs.rotation == 90 || fcs.rotation == 270)
-                        val k = (cam?.let { if (it.free) it.k else maxOf(it.k, art.fill(it)) } ?: 1f) * crop.z * (if (turned) maxOf(size.height / size.width, size.width / size.height) else 1f)
-                        scaleX = k * (if (fcs?.flip == true) -1f else 1f); scaleY = k
-                        translationX = (cam?.x ?: 0f) * unit + crop.x
-                        translationY = (cam?.y ?: 0f) * unit + crop.y
-                        rotationZ = (cam?.deg ?: 0f) + crop.r + (fcs?.rotation ?: 0)
+                        val x = camXf(size.width, size.height)
+                        scaleX = x[0]; scaleY = x[1]
+                        translationX = x[2]
+                        translationY = x[3]
+                        rotationZ = x[4]
                     },
                 ) {
                     val redOnly = if (RideFilters.keepsRed(s.options.filter)) s.options.filterAmount else 0f
@@ -650,6 +721,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     val adjNow by remember(plan) { derivedStateOf(structuralEqualityPolicy()) { plan.shown().let { sp -> Adjusts.at(sp, TimelineEdits.at(sp, pos).first, pos) } } }
                     Box(Modifier.fillMaxSize().graphicsLayer {
                         renderEffect = if (android.os.Build.VERSION.SDK_INT >= 33) AdjustPreview.effect(adjNow, size.width, size.height, adjShader)?.asComposeRenderEffect() else null
+                    }) {
+                    Box(Modifier.fillMaxSize().graphicsLayer {
+                        renderEffect = if (android.os.Build.VERSION.SDK_INT >= 33) CutoutPreview.effect(cutNow?.first, cutBitmap, size.width, size.height, cutoutShader)?.asComposeRenderEffect() else null
                     }) {
                     AndroidView(
                         factory = { ctx ->
@@ -674,6 +748,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             b.asImageBitmap(), contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                             colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(Looks.matrix(plan.vibe, cs?.color, s.options.filter, s.options.filterAmount))),
                         )
+                    }
                     }
                     }
                 }
@@ -702,8 +777,25 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             val nc = c.nativeCanvas
                             nc.save()
                             nc.scale(size.width / art.w, size.height / art.h)
-                            ReelOverlay.draw(nc, art, shown, oi, ol, seg.durMs, overlayIn, live, ReelOverlay.voiceLines(overlayIn, shown, oi, seg.durMs))
+                            ReelOverlay.draw(nc, art, shown, oi, ol, seg.durMs, overlayIn, live, ReelOverlay.voiceLines(overlayIn, shown, oi, seg.durMs), skipBehind = cutBitmap != null)
                             nc.restore()
+                            // Text behind the rider: drawn, then the rider (the mask, where the camera puts it) cut out of it.
+                            val mb = cutBitmap
+                            if (mb != null && shown.texts.any { it.behind }) {
+                                val g = nc.saveLayer(null, null)
+                                nc.save()
+                                nc.scale(size.width / art.w, size.height / art.h)
+                                ReelOverlay.drawBehind(nc, art, shown, shown.startOf(oi) + ol)
+                                nc.restore()
+                                val x = camXf(size.width, size.height)
+                                val m = CutoutPreview.fill(mb.width, mb.height, size.width, size.height)
+                                m.postTranslate(-size.width / 2, -size.height / 2)
+                                m.postScale(x[0], x[1])
+                                m.postRotate(x[4])
+                                m.postTranslate(size.width / 2 + x[2], size.height / 2 + x[3])
+                                nc.drawBitmap(mb, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT) })
+                                nc.restoreToCount(g)
+                            }
                         }
                     }
                 }
@@ -979,7 +1071,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
 
         if (!full) {
             // While asking Studio the timeline steps aside, so the video fills what's left above the keyboard.
-            if (!asking && card == null && overlaysTab == null && !captionsOpen && adjustOpen == null && soundCard == null) {
+            if (!asking && card == null && overlaysTab == null && !captionsOpen && adjustOpen == null && soundCard == null && cutoutTab == null) {
             // ---- the handle: drag it up for a taller timeline, down for a bigger video
             val maxTimeline = LocalConfiguration.current.screenHeightDp * 0.6f
             Box(
@@ -1511,6 +1603,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 // The Overlays card opens straight away (see ToolTabs); its tabs, for search.
                 ToolTab.ONVIDEO -> OVERLAY_TABS.map { t -> leaf(Icons.Rounded.Layers, t) { overlaysTab = t } }
                 // The Adjust card opens straight away; its tabs and a new block, for search.
+                ToolTab.CUTOUT -> CUTOUT_TABS.map { t -> leaf(Icons.Rounded.Person, t) { cutIdx = TimelineEdits.at(plan, pos).first; cutoutTab = t } }
                 ToolTab.ADJUST -> ADJUST_TABS.map { t -> leaf(Icons.Rounded.Tune, t) { adjustTab = t; adjustOpen = vm.adjustTarget() } } +
                     leaf(Icons.Rounded.Add, "Adjustment block") { adjustOpen = AdjustTarget.Item(vm.addAdjustBlock()); adjustTab = "Adjust" }
                 // Filters and Voice open straight away (see ToolTabs); nothing to list.
@@ -1581,6 +1674,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         parent(Icons.Rounded.Contrast, "Look", listOf(
                             leaf(Icons.Rounded.Contrast, "Colour") { clipTab = ClipTab.LOOK },
                             leaf(Icons.Rounded.Tune, "Adjust", on = seg?.adjust != null) { adjustTab = "Adjust"; adjustOpen = AdjustTarget.Clip(i) },
+                            leaf(Icons.Rounded.Person, "Cutout", on = seg?.cutout != null) { cutIdx = i; cutoutTab = "Auto" },
                             leaf(Icons.Rounded.Crop, "Crop") { clipTab = ClipTab.FRAME },
                             leaf(Icons.Rounded.Animation, "Transition") { if (i == 0) flash = "The first clip has no cut before it" else { cutAt = i; vm.pick(null); loopAt = plan.startOf(i) } },
                         )),
@@ -1775,7 +1869,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             }
 
             val seg = (s.pick as? TimelinePick.Clip)?.let { plan.segments.getOrNull(it.index) as? ClipSegment }
-            val barKey = if (soundCard != null) "soundcard" else if (adjustOpen != null) "adjust" else if (captionsOpen) "captions" else if (overlaysTab != null) "overlays" else if (cutAt != null) "cut" else if (voiceOn) "voice" else if (filterOpen) "filter" else "${s.pick?.javaClass?.simpleName}:${(s.pick as? TimelinePick.Clip)?.index}:$clipTab"
+            val barKey = if (cutoutTab != null) "cutout" else if (soundCard != null) "soundcard" else if (adjustOpen != null) "adjust" else if (captionsOpen) "captions" else if (overlaysTab != null) "overlays" else if (cutAt != null) "cut" else if (voiceOn) "voice" else if (filterOpen) "filter" else "${s.pick?.javaClass?.simpleName}:${(s.pick as? TimelinePick.Clip)?.index}:$clipTab"
             androidx.compose.runtime.key(barKey) {
                 val cut = cutAt
                 val picked = s.pick
@@ -1803,6 +1897,37 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             onOpacity = { v -> vm.drag { TextTools.edit(it, id, trackAll) { t -> t.copy(opacity = v) } } },
                             onOpacityEnd = { vm.endDrag("Opacity") },
                             onType = { typingId = id; typing = true },
+                        )
+                    }
+                } else if (cutoutTab != null) {
+                    val ci = cutIdx
+                    val ccs = plan.segments.getOrNull(ci) as? ClipSegment
+                    val tabNow = cutoutTab ?: "Auto"
+                    val clipMs = ccs?.let { c -> val st = TimelineEdits.starts(plan).getOrElse(ci) { 0L }; c.inMs + ((pos - st).coerceIn(0, c.durMs) * c.sourceMs / c.durMs.coerceAtLeast(1)) } ?: 0L
+                    var still by remember(ci) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                    var stillAt by remember(ci) { mutableLongStateOf(clipMs) }
+                    LaunchedEffect(ci, tabNow, clipMs / 500) {
+                        if (tabNow == "Custom") cutSource(ci)?.let { (u, _, _) ->
+                            stillAt = clipMs
+                            still = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CutoutMasks.still(context, u, clipMs) }
+                        }
+                    }
+                    val clipTexts = plan.texts.filter { t -> val st = TimelineEdits.starts(plan).getOrElse(ci) { 0L }; t.endMs > st && t.startMs < st + (ccs?.durMs ?: 0L) }
+                    fun setCut(label: String, f: (Cutout?) -> Cutout?) = vm.change(label) { p -> p.copy(segments = p.segments.mapIndexed { k, sg -> if (k == ci && sg is ClipSegment) sg.copy(cutout = f(sg.cutout)) else sg }) }
+                    HalfCard(title = "Cutout · clip ${plan.segments.take(ci + 1).count { it is ClipSegment && !it.tail }}", tabs = CUTOUT_TABS, tab = tabNow, onTab = { cutoutTab = it }, onDone = { cutoutTab = null }) {
+                        CutoutCardBody(
+                            tabNow, ccs?.cutout, cutWork[ci], still, stillAt, clipTexts,
+                            CutoutActions(
+                                set = { label, f -> tick(); setCut(label, f) },
+                                setAll = { label, f ->
+                                    tick()
+                                    vm.change(label) { p -> p.copy(segments = p.segments.map { sg -> if (sg is ClipSegment && CutoutMasks.fits(sg)) sg.copy(cutout = f(sg.cutout)) else sg }) }
+                                    plan.segments.forEachIndexed { k, sg -> if (sg is ClipSegment && CutoutMasks.fits(sg) && f(sg.cutout) != null) findRider(k) }
+                                },
+                                behind = { id, on -> tick(); vm.change(if (on) "Text behind the rider" else "Text in front") { p -> p.copy(texts = p.texts.map { if (it.id == id) it.copy(behind = on) else it }) } },
+                                find = { findRider(ci) },
+                                follow = { b -> followBox(ci, b) },
+                            ),
                         )
                     }
                 } else if (soundCard != null) {
@@ -1948,6 +2073,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 ToolTab.VOICE -> { toolTab = null; voiceOn = true }
                                 ToolTab.ONVIDEO -> { toolTab = null; overlaysTab = "Live" }
                                 ToolTab.ADJUST -> { toolTab = null; adjustTab = "Adjust"; adjustOpen = vm.adjustTarget() }
+                                ToolTab.CUTOUT -> { toolTab = null; cutIdx = TimelineEdits.at(plan, pos).first; cutoutTab = "Auto" }
                                 else -> { toolTab = if (toolTab == t) null else t }
                             }
                             toolPath = emptyList()
@@ -3105,7 +3231,8 @@ private enum class ToolTab(val label: String, val icon: ImageVector) {
     ONVIDEO("Overlays", Icons.Rounded.Layers),
     ADJUST("Adjust", Icons.Rounded.Tune),
     FILTERS("Filters", Icons.Rounded.Gradient),
-    SOUND("Sound", Icons.Rounded.Tune),
+    CUTOUT("Cutout", Icons.Rounded.Person),
+    SOUND("Sound", Icons.Rounded.GraphicEq),
     VOICE("Voice", Icons.Rounded.Mic),
     ADD("Add", Icons.Rounded.Add),
 }

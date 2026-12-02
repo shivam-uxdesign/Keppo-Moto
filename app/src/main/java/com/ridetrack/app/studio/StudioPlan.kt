@@ -103,6 +103,8 @@ data class ClipSegment(
     val curve: List<VolumePoint> = emptyList(),
     /** Its own picture adjustments (Adjust opened on the clip); null = none. */
     val adjust: Adjust? = null,
+    /** The rider cut out from the background (Auto or a followed box); null = none. */
+    val cutout: Cutout? = null,
 ) : Segment {
     /** How much of the clip this plays, in its own ms (more than [durMs] when sped up). */
     val sourceMs: Long get() = if (still != null) 0 else Speed.sourceMs(durMs, speed, steps)
@@ -311,6 +313,8 @@ data class TextItem(
     val opacity: Float = 1f,
     /** A shadow, neon or glow round the letters (on every look but the style's own). */
     val effect: TextEffect = TextEffect.NONE,
+    /** Behind the rider, on clips with a cutout. */
+    val behind: Boolean = false,
 )
 
 /** What sits round the letters of timeline text. */

@@ -57,6 +57,11 @@ object ReelOverlay {
      * Draws the frame on [c] (sized as [art]). [voLines] are the voice-over's captions timed from
      * the segment's start; [layers] draws layers (made frame by frame) under the text, by Reel time.
      */
+    /** The text that goes behind the rider, at [global] (Reel time). */
+    fun drawBehind(c: Canvas, art: StudioArt, plan: StudioPlan, global: Long) {
+        plan.texts.forEach { t -> if (t.behind && global in t.startMs until t.endMs) art.drawTextItem(c, plan.vibe, t, global - t.startMs, t.endMs - t.startMs) }
+    }
+
     fun draw(
         c: Canvas,
         art: StudioArt,
@@ -68,6 +73,8 @@ object ReelOverlay {
         live: Live,
         voLines: List<CaptionLine> = emptyList(),
         layers: ((Canvas, Long) -> Unit)? = null,
+        /** The clip's text that goes behind the rider is drawn elsewhere ([drawBehind]). */
+        skipBehind: Boolean = false,
     ) {
         val seg = plan.segments.getOrNull(i) ?: return
         val o = input.options
@@ -98,7 +105,7 @@ object ReelOverlay {
         }
         layers?.invoke(c, global)
         // Text and stickers the rider placed on the timeline, in Reel time.
-        plan.texts.forEach { t -> if (global in t.startMs until t.endMs) art.drawTextItem(c, plan.vibe, t, global - t.startMs, t.endMs - t.startMs) }
+        plan.texts.forEach { t -> if (global in t.startMs until t.endMs && !(skipBehind && t.behind)) art.drawTextItem(c, plan.vibe, t, global - t.startMs, t.endMs - t.startMs) }
         plan.stickers.forEach { st ->
             if (global !in st.startMs until st.endMs) return@forEach
             if (st.kind == StickerKind.CARD) input.shareCard?.let { d -> art.share.drawCard(c, art.w, art.h, st, d, global - st.startMs) }

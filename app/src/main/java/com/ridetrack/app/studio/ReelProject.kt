@@ -301,6 +301,7 @@ object ReelJson {
             .put("transition", s.transition?.let { LookJson.transition(it) } ?: JSONObject.NULL)
             .apply { if (s.curve.isNotEmpty()) put("curve", curve(s.curve)) }
             .apply { s.adjust?.let { put("adjust", Adjusts.toJson(it)) } }
+            .apply { s.cutout?.let { put("cutout", Cutouts.toJson(it)) } }
         is TitleSegment -> JSONObject().put("type", "title").put("dur", s.durMs)
         is StatsSegment -> JSONObject().put("type", "stats").put("dur", s.durMs)
     }
@@ -332,6 +333,7 @@ object ReelJson {
             transition = o.optJSONObject("transition")?.let { LookJson.transition(it) },
             curve = readCurve(o.optJSONArray("curve")),
             adjust = o.optJSONObject("adjust")?.let { runCatching { Adjusts.fromJson(it) }.getOrNull() },
+            cutout = o.optJSONObject("cutout")?.let { runCatching { Cutouts.fromJson(it) }.getOrNull() },
         )
         "title" -> TitleSegment(o.getLong("dur"))
         "stats" -> StatsSegment(o.getLong("dur"))
@@ -360,7 +362,7 @@ object ReelJson {
     private fun textItem(t: TextItem) = JSONObject().put("id", t.id).put("s", t.startMs).put("e", t.endMs).put("t", t.text).put("y", t.y.toDouble())
         .put("x", t.x.toDouble()).put("size", t.size.toDouble()).put("rot", t.rotation.toDouble()).put("look", t.look.name).put("color", t.color ?: JSONObject.NULL)
         .put("align", t.align.name).put("in", t.animIn.name).put("out", t.animOut.name).put("font", t.font.name).put("hidden", t.hidden)
-        .apply { if (t.opacity < 1f) put("opacity", t.opacity.toDouble()); if (t.effect != TextEffect.NONE) put("effect", t.effect.name) }
+        .apply { if (t.opacity < 1f) put("opacity", t.opacity.toDouble()); if (t.effect != TextEffect.NONE) put("effect", t.effect.name); if (t.behind) put("behind", true) }
 
     private fun readTextItem(t: JSONObject) = TextItem(
         t.getString("id"), t.getLong("s"), t.getLong("e"), t.getString("t"), t.optDouble("y", 0.3).toFloat(),
@@ -374,6 +376,7 @@ object ReelJson {
         hidden = t.optBoolean("hidden"),
         opacity = t.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
         effect = TextEffect.entries.firstOrNull { it.name == t.optString("effect") } ?: TextEffect.NONE,
+        behind = t.optBoolean("behind"),
     )
 
     private fun JSONObject.optDoubleOrNull(k: String): Double? = if (isNull(k) || !has(k)) null else optDouble(k)

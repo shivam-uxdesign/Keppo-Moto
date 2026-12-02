@@ -104,6 +104,15 @@ class StudioRenderer(private val context: Context) {
      */
     suspend fun render(input: RenderInput, output: File, onProgress: (Int) -> Unit): Result<Rendered> {
         val plan = input.plan
+        // Cutouts: the rider found on each clip first (kept in the cache, so usually done already).
+        masks = withContext(Dispatchers.IO) {
+            plan.segments.mapIndexedNotNull { i, seg ->
+                val cs = (seg as? ClipSegment)?.takeIf { it.cutout != null && CutoutMasks.fits(it) } ?: return@mapIndexedNotNull null
+                val uri = uriOf(input, cs.bit) ?: return@mapIndexedNotNull null
+                val (a, b) = CutoutMasks.range(cs)
+                CutoutMasks.make(context, uri, a, b)?.let { i to it }
+            }.toMap()
+        }
         val extras = input.music != null || input.voice != null || plan.audio.isNotEmpty() || plan.layers.any { it.volume > 0f }
         val hasLayers = plan.layers.isNotEmpty()
         val first = if (hasLayers) LayerMode.COMPOSITE else LayerMode.NONE
@@ -475,12 +484,14 @@ class StudioRenderer(private val context: Context) {
         val beatMs = o.bpm?.takeIf { it in 50..200 }?.let { 60_000L / it }
         val frameAt = { localMs: Long -> Cuts.frameAt(plan, i, localMs, dur, beatMs) }
         val clipStart = clip.bit.atMillis - clip.bit.inMs
+        val cut = cs?.cutout
+        val cutTrack = if (cut != null && CutoutMasks.fits(cs)) masks[i] else null
         val overlay = SegmentOverlay(overlayBitmap(art.w, art.h), clock) { c, localMs ->
             // The clip's own time runs at its speed; a freeze holds its moment.
             val live = (seg as? ClipSegment)?.let { cseg -> ReelOverlay.liveAt(input, cseg, clipStart + from + if (cs?.still != null) 0 else localMs * srcLen / dur.coerceAtLeast(1)) }
                 ?: ReelOverlay.Live(-1, "", null)
             // Layers drawn frame by frame (the slower way) go under the text.
-            ReelOverlay.draw(c, art, plan, i, localMs, dur, input, live, voLines) { lc, global -> drawer?.draw(lc, global) }
+            ReelOverlay.draw(c, art, plan, i, localMs, dur, input, live, voLines, { lc, global -> drawer?.draw(lc, global) }, skipBehind = cutTrack != null)
         }
         val video = ArrayList<Effect>()
         // Speed first, so everything after sees the Reel's own time.
@@ -489,6 +500,10 @@ class StudioRenderer(private val context: Context) {
             video += ScaleAndRotateTransformation.Builder().setRotationDegrees((360 - cs.rotation).toFloat()).setScale(if (cs.flip) -1f else 1f, 1f).build()
         }
         video += Presentation.createForWidthAndHeight(art.w, art.h, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
+        // Cutout: the rider's mask rides along in the picture (see CutoutMaskEffect).
+        if (cut != null && cutTrack != null) {
+            video += CutoutMaskEffect { us -> CutoutMasks.frame(cut, cutTrack, from + clock.localMs(us) * srcLen / dur.coerceAtLeast(1), art.w, art.h, cs!!.rotation, cs.flip) }
+        }
         if (seg is ClipSegment) {
             video += MatrixTransformation { us ->
                 val local = clock.localMs(us)
@@ -507,6 +522,11 @@ class StudioRenderer(private val context: Context) {
         video += filterEffects(o)
         // Adjust: the clip's own and the adjustment blocks over this stretch, frame by frame.
         if (Adjusts.touches(plan, i, segStart, dur)) video += AdjustEffect { us -> Adjusts.at(plan, i, segStart + clock.localMs(us)) }
+        // Cutout: the background changed, the "behind" text drawn there, the rider on top.
+        if (cut != null && cutTrack != null) {
+            val behind = plan.texts.any { it.behind && it.endMs > segStart && it.startMs < segStart + dur }
+            video += CutoutLookEffect(cut, if (behind) { c: Canvas, us: Long -> ReelOverlay.drawBehind(c, art, plan, segStart + clock.localMs(us)) } else null)
+        }
         video += OverlayEffect(listOf(overlay))
 
         // Talking clips at full volume, riding noise softer, the title and stats silent; short fades at the
@@ -638,6 +658,9 @@ class StudioRenderer(private val context: Context) {
      * would run out of memory).
      */
     private var shared: Bitmap? = null
+
+    /** Each cut-out segment's rider masks, made before the video. */
+    private var masks: Map<Int, MaskTrack> = emptyMap()
 
     private fun overlayBitmap(w: Int, h: Int): Bitmap =
         shared?.takeIf { it.width == w && it.height == h && !it.isRecycled } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { shared = it }
