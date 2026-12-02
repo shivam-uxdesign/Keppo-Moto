@@ -38,6 +38,32 @@ object StudioBatch {
         c.reelMaker.enqueue(jobs, service)
         return jobs.size
     }
+
+    /**
+     * The ride's top 3 from its saved ideas (a long reel, the best moment, your story), as the
+     * after-ride job picks them; ones made or being made already are skipped. How many were queued.
+     */
+    suspend fun makeTop(c: AppContainer, rideId: String, service: Boolean): Int {
+        val engine = StudioEngine(c, rideId)
+        if (engine.load() != null) return 0
+        val scripts = engine.loadPlan() ?: return 0
+        val made = engine.madeIdeas()
+        val waiting = c.reelMaker.state.value.let { m -> m.next.map { it.second }.toSet() + listOfNotNull(m.current) }
+        val fs = engine.footage().associateBy { it.momentId }
+        val talks = { sc: Script ->
+            sc.sections.any { sec -> sec.shots.any { sh -> fs[sh.clip]?.lines?.any { l -> l.startMs < sh.outMs && l.endMs > sh.inMs } == true } }
+        }
+        val s = StudioState(
+            title = engine.card?.title.orEmpty(), options = c.studio.options,
+            musicUri = c.studio.music?.first?.let(android.net.Uri::parse), musicName = c.studio.music?.second,
+        )
+        val jobs = TopSlots.pick(IdeaGroups.group(engine.pieces(scripts)) { it.script }, { it.script }, talks)
+            .map { it.second }
+            .filter { it.script.title !in made && it.script.title !in waiting }
+            .mapNotNull { engine.job(it, s) }
+        c.reelMaker.enqueue(jobs, service)
+        return jobs.size
+    }
 }
 
 /**

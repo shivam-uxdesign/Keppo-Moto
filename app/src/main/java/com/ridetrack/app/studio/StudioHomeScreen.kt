@@ -147,6 +147,8 @@ internal interface StudioHomeActions {
     fun hide(rideId: String, title: String)
     fun unhide(rideId: String, title: String)
     fun makeAll(rideId: String, done: (Int) -> Unit)
+    /** The ride's top 3 from its ideas, made in the background; [done] gets how many were queued. */
+    fun makeTop(rideId: String, done: (Int) -> Unit) {}
     fun sendAllToJournal(rideId: String, done: (Int) -> Unit)
     fun picked(uris: List<android.net.Uri>, openRide: (String) -> Unit, openPhone: () -> Unit)
     /** Gemini suggests what to make from the ride, right here; [say] gets what went wrong. */
@@ -256,6 +258,10 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
     }
 
     /** Every idea of [rideId] not made yet, made in the background; [done] gets how many. */
+    override fun makeTop(rideId: String, done: (Int) -> Unit) {
+        viewModelScope.launch { done(StudioBatch.makeTop(c, rideId, service = true)) }
+    }
+
     override fun makeAll(rideId: String, done: (Int) -> Unit) {
         viewModelScope.launch { done(StudioBatch.makeAll(c, rideId, service = true)) }
     }
@@ -649,6 +655,7 @@ internal fun StudioHomeContent(
                 onTryAgain = { vm.tryWritingAgain(ride.id) },
                 onWithoutThem = { vm.makeWithoutThem(ride.id) },
                 onWhatsWrong = onWhatsWrong,
+                onMakeTop = { vm.makeTop(ride.id) { n -> note = if (n == 0) "They're made or being made already" else "Making $n: they'll show here as they're ready" } },
                 modifier = Modifier.weight(1f).padding(top = 12.dp),
             )
             AskBar({ chatting = true }, Modifier.padding(horizontal = RtDimens.screenPadding, vertical = 10.dp))

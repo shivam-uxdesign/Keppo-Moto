@@ -215,6 +215,8 @@ internal fun RideReels(
     onTryAgain: () -> Unit = {},
     onWithoutThem: () -> Unit = {},
     onWhatsWrong: () -> Unit = {},
+    /** Makes the ride's top 3 from its ideas (shown when it has ideas and no Reels). */
+    onMakeTop: () -> Unit = {},
 ) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = RtDimens.screenPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -260,13 +262,30 @@ internal fun RideReels(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(20.dp)).padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(if (ride.talking == 0) "No talking on this ride" else "No Reels from this ride yet", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                val n = ride.ideas.size
                 Text(
-                    if (ideas.isEmpty()) "${ride.clips} clips. Studio reads them and suggests what to make, or ask for something below."
-                    else "Make more below: its ideas, its moments and what you said. Or ask for something.",
+                    when {
+                        n > 0 -> "$n idea${if (n == 1) "" else "s"} ready, no Reels yet"
+                        ride.talking == 0 -> "No talking on this ride"
+                        else -> "No Reels from this ride yet"
+                    },
+                    style = RtType.bodyStrong, color = RtColors.TextPrimary,
+                )
+                Text(
+                    when {
+                        n > 2 -> "Studio makes the top 3: a long reel, the best moment and your story. Or pick your own in Make more."
+                        n > 0 -> "Studio makes ${if (n == 1) "it" else "both"} for you, or open Make more to change ${if (n == 1) "it" else "them"} first."
+                        else -> "${ride.clips} clips. Studio reads them and suggests what to make, or ask for something below."
+                    },
                     style = RtType.caption, color = RtColors.TextSecondary,
                 )
-                if (ideas.isEmpty()) {
+                if (n > 0) {
+                    Text(
+                        if (n > 2) "Make the top 3" else if (n == 1) "Make it" else "Make both", style = RtType.button, color = RtColors.OnPrimary,
+                        modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(RtColors.Primary).clickable(role = Role.Button, onClick = onMakeTop).padding(horizontal = 18.dp, vertical = 10.dp),
+                    )
+                }
+                if (n == 0) {
                     Text(
                         "Find ideas", style = RtType.button, color = RtColors.OnPrimary,
                         modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(RtColors.Primary).clickable(role = Role.Button, onClick = onFindIdeas).padding(horizontal = 18.dp, vertical = 10.dp),
