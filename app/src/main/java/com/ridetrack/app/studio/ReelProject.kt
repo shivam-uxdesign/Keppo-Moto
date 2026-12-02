@@ -133,6 +133,8 @@ object ReelJson {
         put("markers", JSONArray().apply { p.plan.markers.forEach { m -> put(JSONObject().put("id", m.id).put("at", m.atMs).put("label", m.label)) } })
         put("redlines", JSONArray().apply { p.plan.redlines.forEach { r -> put(JSONObject().put("id", r.id).put("from", r.startMs).put("to", r.endMs)) } })
         put("openerLifted", p.plan.openerLifted)
+        put("adjusts", JSONArray().apply { p.plan.adjusts.forEach { put(Adjusts.itemJson(it)) } })
+        if (!p.plan.sound.empty) put("sound", SoundLines.toJson(p.plan.sound))
         put("takes", JSONArray().apply { p.takes.forEach { t -> put(JSONObject().put("start", t.startMs).put("dur", t.durMs).put("file", t.file).put("lines", lines(t.lines))) } })
         put("tips", JSONArray().apply { p.tips.forEach { t -> put(JSONObject().put("text", t.text).put("action", t.action?.name ?: JSONObject.NULL).put("nextRide", t.nextRide)) } })
         put("durationMs", p.durationMs)
@@ -197,6 +199,8 @@ object ReelJson {
                 markers = o.optJSONArray("markers")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { m -> Marker(m.getString("id"), m.getLong("at"), m.optString("label")) } } }.orEmpty(),
                 redlines = o.optJSONArray("redlines")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { r -> RedlineTag(r.getString("id"), r.getLong("from"), r.getLong("to")) } } }.orEmpty(),
                 openerLifted = o.optBoolean("openerLifted"),
+                sound = SoundLines.fromJson(o.optJSONObject("sound")),
+                adjusts = o.optJSONArray("adjusts")?.let { a -> (0 until a.length()).mapNotNull { runCatching { Adjusts.itemFrom(a.getJSONObject(it)) }.getOrNull() } }.orEmpty(),
             ),
             takes = o.optJSONArray("takes")?.let { a ->
                 (0 until a.length()).map { i -> a.getJSONObject(i).let { t -> SavedTake(t.getLong("start"), t.getLong("dur"), t.getString("file"), readLines(t.optJSONArray("lines"))) } }
@@ -296,6 +300,7 @@ object ReelJson {
             .put("color", JSONObject().put("exp", s.color.exposure.toDouble()).put("con", s.color.contrast.toDouble()).put("sat", s.color.saturation.toDouble()).put("warm", s.color.warmth.toDouble()).put("look", s.color.look))
             .put("transition", s.transition?.let { LookJson.transition(it) } ?: JSONObject.NULL)
             .apply { if (s.curve.isNotEmpty()) put("curve", curve(s.curve)) }
+            .apply { s.adjust?.let { put("adjust", Adjusts.toJson(it)) } }
         is TitleSegment -> JSONObject().put("type", "title").put("dur", s.durMs)
         is StatsSegment -> JSONObject().put("type", "stats").put("dur", s.durMs)
     }
@@ -326,6 +331,7 @@ object ReelJson {
             color = o.optJSONObject("color")?.let { c -> ClipColor(c.optDouble("exp", 0.0).toFloat(), c.optDouble("con", 0.0).toFloat(), c.optDouble("sat", 0.0).toFloat(), c.optDouble("warm", 0.0).toFloat(), c.optBoolean("look", true)) } ?: ClipColor(),
             transition = o.optJSONObject("transition")?.let { LookJson.transition(it) },
             curve = readCurve(o.optJSONArray("curve")),
+            adjust = o.optJSONObject("adjust")?.let { runCatching { Adjusts.fromJson(it) }.getOrNull() },
         )
         "title" -> TitleSegment(o.getLong("dur"))
         "stats" -> StatsSegment(o.getLong("dur"))

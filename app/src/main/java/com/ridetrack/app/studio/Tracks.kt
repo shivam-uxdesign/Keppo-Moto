@@ -343,6 +343,6 @@ object TrackEdits {
         }
         val stickers = plan.stickers.mapNotNull { s -> if (s.startMs >= total - 250) null else s.copy(endMs = minOf(s.endMs, total)) }
         val redlines = plan.redlines.filter { it.startMs < total }.map { it.copy(endMs = minOf(it.endMs, total)) }
-        return plan.copy(layers = layers, audio = audio, markers = plan.markers.filter { it.atMs <= total }, stickers = stickers, redlines = redlines)
+        return plan.copy(layers = layers, audio = audio, markers = plan.markers.filter { it.atMs <= total }, stickers = stickers, redlines = redlines, adjusts = Adjusts.clamp(plan))
     }
 }

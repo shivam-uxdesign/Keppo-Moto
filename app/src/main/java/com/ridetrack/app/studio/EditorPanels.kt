@@ -351,7 +351,7 @@ internal val LOOK_PRESETS: List<Pair<String, ClipColor>> = listOf(
 private val PRESET_TINT = listOf(Color(0xFF3A3A40), Color(0xFFE0533D), Color(0xFFE8A048), Color(0xFF4F8FD8), Color(0xFF9A9AA0), Color(0xFF8B5A7A))
 
 /** Which adjustment the dial is on. */
-internal enum class Adjust(val label: String, val get: (ClipColor) -> Float, val set: (ClipColor, Float) -> ClipColor) {
+internal enum class ColourDial(val label: String, val get: (ClipColor) -> Float, val set: (ClipColor, Float) -> ClipColor) {
     LIGHT("Light", { it.exposure }, { c, v -> c.copy(exposure = v) }),
     CONTRAST("Contrast", { it.contrast }, { c, v -> c.copy(contrast = v) }),
     SATURATION("Saturation", { it.saturation }, { c, v -> c.copy(saturation = v) }),
@@ -370,7 +370,7 @@ internal fun LookPanel(
     onPreset: (String, ClipColor) -> Unit,
     onBack: () -> Unit,
 ) {
-    var adj by remember { mutableStateOf(Adjust.SATURATION) }
+    var adj by remember { mutableStateOf(ColourDial.SATURATION) }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         PanelHead("Look", "${adj.label.uppercase()} ${signed(adj.get(c))}", onBack)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -393,7 +393,7 @@ internal fun LookPanel(
             modifier = Modifier.padding(horizontal = 8.dp),
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Adjust.entries.forEach { a ->
+            ColourDial.entries.forEach { a ->
                 RoundChoice(a.label, a == adj, { adj = a }) {
                     Box(Modifier.size(48.dp).background(RtColors.SurfaceRaised), contentAlignment = Alignment.Center) {
                         Text(signed(a.get(c)), style = RtType.caption, color = if (a.get(c) == 0f) RtColors.TextSecondary else Color.White)

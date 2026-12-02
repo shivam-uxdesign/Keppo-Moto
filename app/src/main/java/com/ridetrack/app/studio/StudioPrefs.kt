@@ -55,6 +55,11 @@ class StudioPrefs(context: Context) {
         return n
     }
 
+    /** The rider's saved Adjust presets, in the order saved. */
+    var adjustPresets: List<AdjustPreset>
+        get() = Adjusts.presetsFrom(prefs.getString("adjust_presets", null))
+        set(v) = prefs.edit { putString("adjust_presets", Adjusts.presetsJson(v)) }
+
     /** The ride card new Reels end on; null = none. Set by "Use for new Reels". */
     var endCardByDefault: com.ridetrack.app.share.ShareStyle?
         get() = prefs.getString(END_CARD, null)?.let { n -> com.ridetrack.app.share.ShareStyle.entries.firstOrNull { it.name == n } }

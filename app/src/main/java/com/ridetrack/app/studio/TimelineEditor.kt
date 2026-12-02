@@ -296,6 +296,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     LaunchedEffect(s.pick) { if (s.pick !is TimelinePick.Text) card = null }
     // The Overlays card (its tab), open over the lower half; null = closed.
     var overlaysTab by remember { mutableStateOf<String?>(null) }
+    // The Adjust card: what it changes (the whole Reel, a block, a clip) and its tab; null = closed.
+    var adjustOpen by remember { mutableStateOf<AdjustTarget?>(null) }
+    var adjustTab by remember { mutableStateOf("Adjust") }
+    /** The Sound card's tab; null when it's closed. */
+    var soundCard by remember { mutableStateOf<String?>(null) }
+    // Selecting another adjustment block while the card is open: the card follows it.
+    LaunchedEffect(s.pick) { (s.pick as? TimelinePick.Adjust)?.let { p -> if (adjustOpen is AdjustTarget.Item) adjustOpen = AdjustTarget.Item(p.id) } }
     var askReply by remember { mutableStateOf<String?>(null) }
     var askIdeas by remember { mutableStateOf(false) }
     // Studio's suggestions (jump cuts it left in), and the ones the rider said to keep.
@@ -638,6 +645,12 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 ) {
                     val redOnly = if (RideFilters.keepsRed(s.options.filter)) s.options.filterAmount else 0f
                     val redSet = remember { floatArrayOf(-1f) }
+                    // Adjust on the picture (the same shader as the made video, Android 13+): changes only at block edges and cuts.
+                    val adjShader = remember { AdjustPreview.shader() }
+                    val adjNow by remember(plan) { derivedStateOf(structuralEqualityPolicy()) { plan.shown().let { sp -> Adjusts.at(sp, TimelineEdits.at(sp, pos).first, pos) } } }
+                    Box(Modifier.fillMaxSize().graphicsLayer {
+                        renderEffect = if (android.os.Build.VERSION.SDK_INT >= 33) AdjustPreview.effect(adjNow, size.width, size.height, adjShader)?.asComposeRenderEffect() else null
+                    }) {
                     AndroidView(
                         factory = { ctx ->
                             (android.view.LayoutInflater.from(ctx).inflate(com.ridetrack.app.R.layout.moment_popup_player, null) as PlayerView).also { v -> v.player = active }
@@ -661,6 +674,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             b.asImageBitmap(), contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                             colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(Looks.matrix(plan.vibe, cs?.color, s.options.filter, s.options.filterAmount))),
                         )
+                    }
                     }
                 }
                 }
@@ -965,7 +979,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
 
         if (!full) {
             // While asking Studio the timeline steps aside, so the video fills what's left above the keyboard.
-            if (!asking && card == null && overlaysTab == null && !captionsOpen) {
+            if (!asking && card == null && overlaysTab == null && !captionsOpen && adjustOpen == null && soundCard == null) {
             // ---- the handle: drag it up for a taller timeline, down for a bigger video
             val maxTimeline = LocalConfiguration.current.screenHeightDp * 0.6f
             Box(
@@ -1244,6 +1258,22 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     }
                                 }
                             }
+                            // Adjustment blocks
+                            if (plan.adjusts.isNotEmpty()) {
+                                val rows = Lanes.pack(plan.adjusts.map { Lanes.Span(it.startMs, it.endMs) })
+                                Rows(Lanes.count(rows), "Adjust", Icons.Rounded.Tune, eye(plan.adjusts.all { it.hidden }) { h -> vm.change(if (h) "Hide adjustments" else "Show adjustments") { Adjusts.hideAll(it, h) } }) {
+                                    plan.adjusts.forEachIndexed { n, ad ->
+                                        val selected = (s.pick as? TimelinePick.Adjust)?.id == ad.id
+                                        androidx.compose.runtime.key(ad.id) {
+                                            TrackBlock(
+                                                if (ad.whole) "Whole Reel" else ad.name.ifBlank { "Adjust" }, ad.startMs, ad.endMs - ad.startMs, rows[n], map, Color(0x5564B5F6), selected, ad.hidden,
+                                                onClick = { vm.pick(if (selected) null else TimelinePick.Adjust(ad.id)) },
+                                                snap = { r, d, dir -> blockSnap(r, d, dir) },
+                                            ) { ms, _ -> vm.change("Move adjustment") { p -> Adjusts.shift(p, ad.id, ms) } }
+                                        }
+                                    }
+                                }
+                            }
                             // Your voice: each clip's own sound (its mic), on a row of its own
                             run {
                                 val starts = TimelineEdits.starts(plan)
@@ -1252,6 +1282,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     val muted = plan.mix.gain(TrackKind.CLIPS) == 0f
                                     val label = (if (s.engineFiles.isNotEmpty()) "Voice" else "Clip sound") + if (muted) " · muted" else ""
                                     Rows(1, "Mic 1 · Voice", Icons.Rounded.Mic, speaker(TrackKind.CLIPS)) {
+                                        LinePoints(plan.sound.lines[SoundLine.VOICE].orEmpty(), map, Color(0xFF7DD3FC)) { soundCard = "Voice & engine" }
                                         voiced.forEach { (i, seg) ->
                                             // A clip with words shows the words instead of the name (the row's icon names it).
                                             val name = if ((seg as ClipSegment).bit.lines.isNotEmpty()) (if (muted) "Muted" else "") else label
@@ -1298,6 +1329,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 val items = plan.audio.filter { it.kind == kind }
                                 if (items.isEmpty()) return@forEach
                                 Rows(1, if (kind == TrackKind.ENGINE) "Mic 2 · Engine" else "Sound", if (kind == TrackKind.ENGINE) Icons.Rounded.TwoWheeler else Icons.Rounded.GraphicEq, speaker(kind)) {
+                                    if (kind == TrackKind.ENGINE) LinePoints(plan.sound.lines[SoundLine.ENGINE].orEmpty(), map, Color(0xFFF97316)) { soundCard = "Voice & engine" }
                                     items.forEach { a ->
                                         val selected = (s.pick as? TimelinePick.Audio)?.id == a.id
                                         val muted = plan.mix.gain(kind) == 0f
@@ -1399,7 +1431,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 is TimelinePick.Audio -> when (plan.audio.firstOrNull { it.id == p.id }?.kind) { TrackKind.ENGINE -> "Mic 2 · Engine"; TrackKind.MUSIC -> "Music"; else -> "Sound" }
                 is TimelinePick.Caption -> "Caption"
                 is TimelinePick.Text -> "Text"
-                is TimelinePick.Sticker -> "Sticker"
+                is TimelinePick.Sticker -> "Overlay"
+                is TimelinePick.Adjust -> "Adjustment"
                 is TimelinePick.Marker -> "Marker"
                 else -> "Selected"
             }
@@ -1416,6 +1449,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 )),
                 leaf(Icons.Rounded.TextFields, "Text") { active.pause(); typingId = null; typing = true },
                 leaf(Icons.Rounded.Layers, "Overlay") { overlaysTab = "Ride cards" },
+                leaf(Icons.Rounded.Tune, "Adjustment") { adjustOpen = AdjustTarget.Item(vm.addAdjustBlock()); adjustTab = "Adjust" },
                 parent(Icons.Rounded.MusicNote, "Sound", listOf(
                     leaf(Icons.Rounded.MusicNote, "Music, sound") { soundOpen = true },
                     leaf(Icons.Rounded.Mic, "Voice-over") { voiceOn = true },
@@ -1439,8 +1473,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 vm.pick(TimelinePick.Clip(k))
             }
             fun tabTree(tab: ToolTab): List<TNode> = when (tab) {
-                ToolTab.SOUND -> listOf(
-                    leaf(Icons.Rounded.Tune, "Levels") { mixer = true },
+                ToolTab.SOUND -> SOUND_TABS.map { t -> leaf(if (t == "Voice & engine") Icons.Rounded.GraphicEq else Icons.Rounded.Tune, t) { soundCard = t } } + listOf(
+                    leaf(Icons.Rounded.Tune, "Mixer") { mixer = true },
                     leaf(Icons.AutoMirrored.Rounded.VolumeDown, "Duck", on = plan.mix.duck) {
                         val on = !plan.mix.duck
                         vm.change(if (on) "Dip under voice" else "No dip under voice") { TrackEdits.duck(it, on) }
@@ -1476,12 +1510,17 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 // What's on the video: the rider's, per Reel (a style never changes it), and their default for new Reels.
                 // The Overlays card opens straight away (see ToolTabs); its tabs, for search.
                 ToolTab.ONVIDEO -> OVERLAY_TABS.map { t -> leaf(Icons.Rounded.Layers, t) { overlaysTab = t } }
+                // The Adjust card opens straight away; its tabs and a new block, for search.
+                ToolTab.ADJUST -> ADJUST_TABS.map { t -> leaf(Icons.Rounded.Tune, t) { adjustTab = t; adjustOpen = vm.adjustTarget() } } +
+                    leaf(Icons.Rounded.Add, "Adjustment block") { adjustOpen = AdjustTarget.Item(vm.addAdjustBlock()); adjustTab = "Adjust" }
                 // Filters and Voice open straight away (see ToolTabs); nothing to list.
                 ToolTab.FILTERS, ToolTab.VOICE -> emptyList()
                 ToolTab.ADD -> listOf(
                     leaf(Icons.Rounded.VideoLibrary, "Clip") { adding = AddWhat.CLIP },
                     leaf(Icons.Rounded.PictureInPicture, "Video on top") { adding = AddWhat.LAYER },
                     leaf(Icons.Rounded.AcUnit, "Freeze frame") { vm.freeze() },
+                    leaf(Icons.Rounded.Layers, "Overlay") { overlaysTab = "Ride cards" },
+                    leaf(Icons.Rounded.Tune, "Adjustment") { adjustOpen = AdjustTarget.Item(vm.addAdjustBlock()); adjustTab = "Adjust" },
                     // Markers and redline tags were only in an old menu the editor no longer showed.
                     leaf(Icons.Rounded.Flag, "Marker") { vm.addMarker(); flash = "Marker at the playhead" },
                     if (s.options.redlineLight) leaf(Icons.Rounded.Speed, "Tag redline") { vm.tagRedline() } else null,
@@ -1541,6 +1580,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         )),
                         parent(Icons.Rounded.Contrast, "Look", listOf(
                             leaf(Icons.Rounded.Contrast, "Colour") { clipTab = ClipTab.LOOK },
+                            leaf(Icons.Rounded.Tune, "Adjust", on = seg?.adjust != null) { adjustTab = "Adjust"; adjustOpen = AdjustTarget.Clip(i) },
                             leaf(Icons.Rounded.Crop, "Crop") { clipTab = ClipTab.FRAME },
                             leaf(Icons.Rounded.Animation, "Transition") { if (i == 0) flash = "The first clip has no cut before it" else { cutAt = i; vm.pick(null); loopAt = plan.startOf(i) } },
                         )),
@@ -1693,6 +1733,22 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         )),
                     )
                 }
+                is TimelinePick.Adjust -> {
+                    val ad = plan.adjusts.firstOrNull { it.id == p.id }
+                    val hid = ad?.hidden == true
+                    listOf(
+                        leaf(Icons.Rounded.Tune, "Edit") { adjustTab = "Adjust"; adjustOpen = AdjustTarget.Item(p.id) },
+                        parent(Icons.Rounded.Timer, "Time", timeKids(
+                            { vm.change("Adjustment time") { Adjusts.shift(it, p.id, -500) } }, { vm.change("Adjustment time") { Adjusts.shift(it, p.id, 500) } },
+                            { vm.change("Adjustment length") { Adjusts.resize(it, p.id, -500) } }, { vm.change("Adjustment length") { Adjusts.resize(it, p.id, 500) } },
+                        )),
+                        parent(Icons.Rounded.MoreVert, "More", listOf(
+                            leaf(Icons.Rounded.ContentCopy, "Duplicate") { vm.duplicateAdjust(p.id) },
+                            leaf(if (hid) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (hid) "Show" else "Hide", on = hid) { vm.change(if (hid) "Show adjustment" else "Hide adjustment") { Adjusts.hide(it, p.id, !hid) } },
+                            leaf(Icons.Rounded.Delete, "Delete", danger = true) { vm.change("Delete adjustment") { Adjusts.delete(it, p.id) }; vm.pick(null) },
+                        )),
+                    )
+                }
                 is TimelinePick.Sticker -> {
                     val st = plan.stickers.firstOrNull { it.id == p.id }
                     val hid = st?.hidden == true
@@ -1719,7 +1775,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             }
 
             val seg = (s.pick as? TimelinePick.Clip)?.let { plan.segments.getOrNull(it.index) as? ClipSegment }
-            val barKey = if (captionsOpen) "captions" else if (overlaysTab != null) "overlays" else if (cutAt != null) "cut" else if (voiceOn) "voice" else if (filterOpen) "filter" else "${s.pick?.javaClass?.simpleName}:${(s.pick as? TimelinePick.Clip)?.index}:$clipTab"
+            val barKey = if (soundCard != null) "soundcard" else if (adjustOpen != null) "adjust" else if (captionsOpen) "captions" else if (overlaysTab != null) "overlays" else if (cutAt != null) "cut" else if (voiceOn) "voice" else if (filterOpen) "filter" else "${s.pick?.javaClass?.simpleName}:${(s.pick as? TimelinePick.Clip)?.index}:$clipTab"
             androidx.compose.runtime.key(barKey) {
                 val cut = cutAt
                 val picked = s.pick
@@ -1747,6 +1803,48 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             onOpacity = { v -> vm.drag { TextTools.edit(it, id, trackAll) { t -> t.copy(opacity = v) } } },
                             onOpacityEnd = { vm.endDrag("Opacity") },
                             onType = { typingId = id; typing = true },
+                        )
+                    }
+                } else if (soundCard != null) {
+                    val kinds = buildList {
+                        add(TrackKind.CLIPS)
+                        if (s.takes.isNotEmpty()) add(TrackKind.VOICE_OVER)
+                        if (s.musicUri != null || plan.audio.any { it.kind == TrackKind.MUSIC }) add(TrackKind.MUSIC)
+                        if (plan.audio.any { it.kind == TrackKind.DETACHED }) add(TrackKind.DETACHED)
+                        if (plan.audio.any { it.kind == TrackKind.ENGINE }) add(TrackKind.ENGINE)
+                        if (plan.layers.any { it.volume > 0f }) add(TrackKind.LAYERS)
+                    }
+                    HalfCard(title = "Sound", tabs = SOUND_TABS, tab = soundCard ?: "Volume", onTab = { soundCard = it }, onDone = { soundCard = null }) {
+                        SoundCardBody(
+                            soundCard ?: "Volume", plan, kinds, pos,
+                            SoundActions(
+                                dragMix = { f -> vm.drag { it.copy(mix = f(it.mix)) } },
+                                dragShape = { f -> vm.drag { it.copy(sound = f(it.sound)) } },
+                                end = { label -> vm.endDrag(label) },
+                                setMix = { label, f -> tick(); vm.change(label) { it.copy(mix = f(it.mix)) } },
+                                setShape = { label, f -> tick(); vm.change(label) { it.copy(sound = f(it.sound)) } },
+                                seek = { ms -> seekTo(ms) },
+                            ),
+                        )
+                    }
+                } else if (adjustOpen != null) {
+                    val t = adjustOpen ?: AdjustTarget.Item("")
+                    val a = Adjusts.get(plan, t)
+                    var presets by remember { mutableStateOf(vm.adjustPresets()) }
+                    val title = when (t) {
+                        is AdjustTarget.Clip -> "Adjust · clip ${plan.segments.take(t.index + 1).count { it is ClipSegment && !it.tail }}"
+                        is AdjustTarget.Item -> plan.adjusts.firstOrNull { it.id == t.id }?.takeIf { !it.whole }?.let { "Adjust · ${it.name.ifBlank { "block" }}" } ?: "Adjust · whole Reel"
+                    }
+                    HalfCard(title = title, tabs = ADJUST_TABS, tab = adjustTab, onTab = { adjustTab = it }, onDone = { adjustOpen = null }) {
+                        AdjustCardBody(
+                            adjustTab, a, presets,
+                            AdjustActions(
+                                drag = { f -> vm.drag { Adjusts.edit(it, t, f) } },
+                                end = { label -> vm.endDrag(label) },
+                                set = { label, f -> tick(); vm.change(label) { Adjusts.edit(it, t, f) } },
+                                savePreset = { val n = vm.saveAdjustPreset(a); presets = vm.adjustPresets(); flash = "Saved as $n" },
+                                deletePreset = { p -> vm.deleteAdjustPreset(p); presets = vm.adjustPresets(); flash = "${p.name} deleted" },
+                            ),
                         )
                     }
                 } else if (captionsOpen) {
@@ -1849,6 +1947,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 ToolTab.FILTERS -> { toolTab = null; filterOpen = true }
                                 ToolTab.VOICE -> { toolTab = null; voiceOn = true }
                                 ToolTab.ONVIDEO -> { toolTab = null; overlaysTab = "Live" }
+                                ToolTab.ADJUST -> { toolTab = null; adjustTab = "Adjust"; adjustOpen = vm.adjustTarget() }
                                 else -> { toolTab = if (toolTab == t) null else t }
                             }
                             toolPath = emptyList()
@@ -3004,6 +3103,7 @@ private enum class ToolTab(val label: String, val icon: ImageVector) {
     TEXT("Text", Icons.Rounded.TextFields),
     CAPTIONS("Captions", Icons.Rounded.ClosedCaption),
     ONVIDEO("Overlays", Icons.Rounded.Layers),
+    ADJUST("Adjust", Icons.Rounded.Tune),
     FILTERS("Filters", Icons.Rounded.Gradient),
     SOUND("Sound", Icons.Rounded.Tune),
     VOICE("Voice", Icons.Rounded.Mic),
@@ -3352,5 +3452,17 @@ private fun ToolSearch(index: List<Found>, onPick: (Found) -> Unit, onClose: () 
             }
             if (hits.isEmpty()) Text("No tool by that name.", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(vertical = 10.dp))
         }
+    }
+}
+
+/** The Sound card's points on a row: a ◆ at each, over the blocks; tap one to open the graph. */
+@Composable
+private fun LinePoints(points: List<VolumePoint>, map: TimeMap, ink: Color, onOpen: () -> Unit) {
+    points.forEach { p ->
+        Text(
+            "◆", color = ink, fontSize = 11.sp,
+            modifier = Modifier.offset { IntOffset(map.x(p.atMs).roundToInt() - 5.dp.roundToPx(), 0) }.zIndex(3f)
+                .clickable(role = Role.Button, onClickLabel = "Open the voice and engine lines", onClick = onOpen),
+        )
     }
 }

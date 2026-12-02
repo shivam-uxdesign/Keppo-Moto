@@ -13,6 +13,8 @@ sealed interface TimelinePick {
     data class Clips(val indices: Set<Int>) : TimelinePick
     data class Marker(val id: String) : TimelinePick
     data class Sticker(val id: String) : TimelinePick
+    /** An adjustment block. */
+    data class Adjust(val id: String) : TimelinePick
 }
 
 /**

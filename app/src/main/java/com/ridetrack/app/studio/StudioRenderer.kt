@@ -277,27 +277,31 @@ class StudioRenderer(private val context: Context) {
         val sequences = ArrayList<EditedMediaItemSequence>()
         val total = plan.totalMs
         val talk = plan.talkingRanges() + voiceRanges(input)
+        val shape = plan.sound
+        // The Sound card: a track's line and fades on the Reel's clock, and whether it dips under the voice.
+        fun line(k: TrackKind, reelMs: Long) = SoundLines.level(shape, k, reelMs, total)
+        fun dips(k: TrackKind, level: Float): (Long) -> Float =
+            if (mix.duck && SoundLines.ducks(shape, k)) GainProcessor.ducking(talk, shape.duckLevel ?: level) else { _ -> 1f }
         input.voice?.let { wav ->
             val g = mix.gain(TrackKind.VOICE_OVER)
-            sequences += EditedMediaItemSequence(listOf(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav))).setEffects(Effects(listOf(GainProcessor { g }), emptyList())).build()))
+            sequences += EditedMediaItemSequence(listOf(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav))).setEffects(Effects(listOf(GainProcessor { us -> g * line(TrackKind.VOICE_OVER, us / 1000) }), emptyList())).build()))
         }
         input.music?.let { uri ->
-            val duck = if (mix.duck) GainProcessor.ducking(talk, input.duck) else { _ -> 1f }
+            val duck = dips(TrackKind.MUSIC, input.duck)
             val g = mix.gain(TrackKind.MUSIC)
             val music = EditedMediaItem.Builder(MediaItem.fromUri(uri))
                 .setRemoveVideo(true)
                 // The song fades in and out at the ends, and dips while the rider talks.
-                .setEffects(Effects(listOf(GainProcessor { us -> MUSIC_LEVEL * g * duck(us) * fade(us / 1000, total) }), emptyList()))
+                .setEffects(Effects(listOf(GainProcessor { us -> MUSIC_LEVEL * g * duck(us) * fade(us / 1000, total) * line(TrackKind.MUSIC, us / 1000) }), emptyList()))
                 .build()
             sequences += EditedMediaItemSequence(listOf(music), true)
         }
         // Detached sounds, the engine mic, and layers' own sound, each lined up on its own track.
-        val engineDuck = if (mix.duck) GainProcessor.ducking(talk, 0.35f) else { _ -> 1f }
         plan.audio.forEach { au ->
             val g = mix.gain(au.kind)
             if (g == 0f) return@forEach
             val uri = au.file?.let(Uri::parse) ?: uriOf(input, au.bit) ?: return@forEach
-            val ducked = au.kind == TrackKind.ENGINE || au.kind == TrackKind.MUSIC
+            val duck = dips(au.kind, 0.35f)
             // The engine mic's horns and bumps turned down (or as the rider chose for each).
             val cleanEngine = if (au.kind == TrackKind.ENGINE && au.file != null) {
                 EngineNoises.ofUri(context, au.file).takeIf { it.isNotEmpty() }?.let { EngineCleanProcessor(it, au.noise, au.inMs) }
@@ -305,13 +309,14 @@ class StudioRenderer(private val context: Context) {
                 null
             }
             sequences += audioSequence(au.startMs, uri, au.inMs, au.durMs, clean = mix.cleanVoice && au.kind == TrackKind.DETACHED, extra = listOfNotNull(cleanEngine)) { local ->
-                TrackEdits.levelAt(au, local) * g * if (ducked) engineDuck((au.startMs + local) * 1000) else 1f
+                TrackEdits.levelAt(au, local) * g * duck((au.startMs + local) * 1000) * line(au.kind, au.startMs + local)
             }
         }
         plan.layers.filter { it.volume > 0f }.forEach { l ->
             val g = mix.gain(TrackKind.LAYERS) * l.volume
             val uri = uriOf(input, l.bit) ?: return@forEach
-            if (g > 0f) sequences += audioSequence(l.startMs, uri, l.inMs, l.durMs, clean = false) { local -> g * fade(local, l.durMs, 80) }
+            val duck = dips(TrackKind.LAYERS, 0.35f)
+            if (g > 0f) sequences += audioSequence(l.startMs, uri, l.inMs, l.durMs, clean = false) { local -> g * fade(local, l.durMs, 80) * duck((l.startMs + local) * 1000) * line(TrackKind.LAYERS, l.startMs + local) }
         }
         return sequences
     }
@@ -500,6 +505,8 @@ class StudioRenderer(private val context: Context) {
         if (cs != null && !cs.color.plain) video += colour(cs.color)
         // The rider's filter: on the video, under every graphic.
         video += filterEffects(o)
+        // Adjust: the clip's own and the adjustment blocks over this stretch, frame by frame.
+        if (Adjusts.touches(plan, i, segStart, dur)) video += AdjustEffect { us -> Adjusts.at(plan, i, segStart + clock.localMs(us)) }
         video += OverlayEffect(listOf(overlay))
 
         // Talking clips at full volume, riding noise softer, the title and stats silent; short fades at the
@@ -512,7 +519,8 @@ class StudioRenderer(private val context: Context) {
         val g = plan.mix.gain(TrackKind.CLIPS)
         // The clip's own volume line, if the rider drew one.
         val curve = (seg as? ClipSegment)?.curve.orEmpty()
-        val audio = GainProcessor { us -> level * g * VolumeCurve.at(curve, us / 1000) * fade(us / 1000, dur, 60) * underVoice(us) }
+        val total = plan.totalMs
+        val audio = GainProcessor { us -> level * g * VolumeCurve.at(curve, us / 1000) * fade(us / 1000, dur, 60) * underVoice(us) * SoundLines.level(plan.sound, TrackKind.CLIPS, segStart + us / 1000, total) }
         // A still or a reversed copy has no sound of its own (silence fills in).
         val silent = cs?.still != null || (cs?.reverse != null && File(cs.reverse).isFile)
         if (!sound || silent) {

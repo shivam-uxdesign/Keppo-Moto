@@ -1675,6 +1675,38 @@ class StudioViewModel(
         c.studio.endCardByDefault = _state.value.plan?.let { Overlays.endCardOf(it) }
     }
 
+    // ---- Adjust -------------------------------------------------------------------------------
+
+    fun adjustPresets(): List<AdjustPreset> = c.studio.adjustPresets
+
+    /** [a] saved as a preset ("Preset 1", "Preset 2"…); its name. */
+    fun saveAdjustPreset(a: Adjust): String {
+        val list = c.studio.adjustPresets
+        var n = list.size + 1
+        while (list.any { it.name == "Preset $n" }) n++
+        c.studio.adjustPresets = list + AdjustPreset("Preset $n", a)
+        return "Preset $n"
+    }
+
+    fun deleteAdjustPreset(p: AdjustPreset) { c.studio.adjustPresets = c.studio.adjustPresets.filter { it.name != p.name } }
+
+    /** A new adjustment block at the playhead, selected. */
+    fun addAdjustBlock(): String {
+        val id = newId("adj")
+        change("Add adjustment") { Adjusts.add(it, playheadMs, id) }
+        _state.update { it.copy(pick = TimelinePick.Adjust(id)) }
+        return id
+    }
+
+    /** What Adjust opened from the tool row changes: the selected block, else the whole-Reel block (made on the first change). */
+    fun adjustTarget(): AdjustTarget {
+        val plan = _state.value.plan
+        (_state.value.pick as? TimelinePick.Adjust)?.let { return AdjustTarget.Item(it.id) }
+        return AdjustTarget.Item(plan?.let { Adjusts.wholeReel(it)?.id } ?: newId("adj"))
+    }
+
+    fun duplicateAdjust(id: String) = change("Duplicate adjustment") { Adjusts.duplicate(it, id, newId("adj")) }
+
     /** The live design (null = none) on this Reel. */
     fun setLive(layout: com.ridetrack.app.share.MomentLayout?) = setOptions { Overlays.live(it, layout) }
 

@@ -101,6 +101,8 @@ data class ClipSegment(
     val transition: Transition? = null,
     /** Its own sound's volume over time: points from the clip's start on the Reel (empty = steady at [volume]). */
     val curve: List<VolumePoint> = emptyList(),
+    /** Its own picture adjustments (Adjust opened on the clip); null = none. */
+    val adjust: Adjust? = null,
 ) : Segment {
     /** How much of the clip this plays, in its own ms (more than [durMs] when sped up). */
     val sourceMs: Long get() = if (still != null) 0 else Speed.sourceMs(durMs, speed, steps)
@@ -582,6 +584,10 @@ data class StudioPlan(
     val redlines: List<RedlineTag> = emptyList(),
     /** The title and series label are texts on the timeline (editable), not drawn on the first clip by the style. */
     val openerLifted: Boolean = false,
+    /** Adjustment blocks: picture adjustments over a stretch of the Reel (or all of it). */
+    val adjusts: List<AdjustItem> = emptyList(),
+    /** The Sound card: voice and engine lines, fades, what dips under the voice. */
+    val sound: SoundShape = SoundShape(),
 ) {
     val totalMs: Long = segments.sumOf { it.durMs }
     /** The clips the rider chose (the loop tail and the flash-forward teaser are not among them). */
@@ -591,8 +597,8 @@ data class StudioPlan(
 
     /** The plan as it plays: hidden layers, text and stickers left out. */
     fun shown(): StudioPlan =
-        if (layers.none { it.hidden } && texts.none { it.hidden } && stickers.none { it.hidden }) this
-        else copy(layers = layers.filter { !it.hidden }, texts = texts.filter { !it.hidden }, stickers = stickers.filter { !it.hidden })
+        if (layers.none { it.hidden } && texts.none { it.hidden } && stickers.none { it.hidden } && adjusts.none { it.hidden }) this
+        else copy(layers = layers.filter { !it.hidden }, texts = texts.filter { !it.hidden }, stickers = stickers.filter { !it.hidden }, adjusts = adjusts.filter { !it.hidden })
 
     /** Composition-time ranges where the rider is talking (the music dips there). */
     fun talkingRanges(): List<LongRange> {
