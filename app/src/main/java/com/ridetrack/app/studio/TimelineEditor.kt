@@ -1483,7 +1483,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                             val from = starts[i]
                                             val to = from + seg.durMs
                                             if (items.none { it.startMs < to && it.startMs + it.durMs > from }) {
-                                                TrackBlock("No engine sound for this clip", from, seg.durMs, 0, map, Color(0x1AFFFFFF), false, onClick = { mixer = true })
+                                                TrackBlock("No engine sound for this clip", from, seg.durMs, 0, map, Color(0x1AFFFFFF), false, onClick = { flash = "No engine sound on this clip" })
                                             }
                                         }
                                     }
@@ -1516,12 +1516,12 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             }
                             if (s.takes.isNotEmpty()) {
                                 Rows(1, "Voice-over", Icons.Rounded.RecordVoiceOver, speaker(TrackKind.VOICE_OVER)) {
-                                    s.takes.forEach { t -> TrackBlock("Voice-over", t.startMs, t.durMs, 0, map, Color(0x5560A5FA), false, onClick = { mixer = true }) }
+                                    s.takes.forEachIndexed { ti, t -> TrackBlock("Voice-over", t.startMs, t.durMs, 0, map, Color(0x5560A5FA), s.pick == TimelinePick.Take(ti), onClick = { vm.pick(TimelinePick.Take(ti)) }) }
                                 }
                             }
                             if (s.musicUri != null) {
                                 Rows(1, "Music", Icons.Rounded.MusicNote, speaker(TrackKind.MUSIC)) {
-                                    TrackBlock("♫ ${s.musicName ?: "Music"}", 0, plan.totalMs, 0, map, Color(0x5534D399), false, onClick = { mixer = true })
+                                    TrackBlock("♫ ${s.musicName ?: "Music"}", 0, plan.totalMs, 0, map, Color(0x5534D399), s.pick == TimelinePick.Music, onClick = { vm.pick(TimelinePick.Music) })
                                 }
                             }
                             plan.audio.filter { it.kind == TrackKind.MUSIC }.forEach { a ->
@@ -1569,6 +1569,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 is TimelinePick.Sticker -> "Overlay"
                 is TimelinePick.Adjust -> "Adjustment"
                 is TimelinePick.Marker -> "Marker"
+                is TimelinePick.Take -> "Voice-over ${p.index + 1}"
+                TimelinePick.Music -> "Music"
                 else -> "Selected"
             }
             fun leaf(icon: ImageVector, label: String, danger: Boolean = false, on: Boolean = false, enabled: Boolean = true, action: () -> Unit) = TNode(icon, label, danger, on, enabled, action = action)
@@ -1787,6 +1789,17 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         )),
                     )
                 }
+                is TimelinePick.Take -> {
+                    val t = s.takes.getOrNull(p.index)
+                    listOf(
+                        leaf(Icons.AutoMirrored.Rounded.VolumeUp, "Volume") { mixer = true },
+                        leaf(Icons.Rounded.Delete, "Delete", danger = true) { if (t != null) { vm.deleteTake(t); flash = "Voice-over deleted" }; vm.pick(null) },
+                    )
+                }
+                TimelinePick.Music -> listOf(
+                    leaf(Icons.Rounded.MusicNote, "Replace") { soundOpen = true },
+                    leaf(Icons.AutoMirrored.Rounded.VolumeUp, "Volume") { mixer = true },
+                )
                 is TimelinePick.Audio -> {
                     val a = plan.audio.firstOrNull { it.id == p.id }
                     val faded = (a?.fadeInMs ?: 0) > 0
@@ -2217,23 +2230,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     )
                 }
             }
-            Text(
-                when {
-                    cutAt != null -> "Tap a transition: the cut plays on a loop. Done when you like it."
-                    filterOpen -> "Tap a filter: it shows on the video. It goes under every graphic."
-                    s.pick == null -> "Tap the video to play, swipe it for another style. Drag a caption up or down to move the captions. Hold a block on the timeline to drag it. Pinch the timeline to zoom."
-                    else -> when (s.pick) {
-                        is TimelinePick.Clip -> "Drag the white edges to trim. Split cuts at the playhead."
-                        is TimelinePick.Clips -> "Tap clips to add or take them out of the selection."
-                        is TimelinePick.Layer -> "Drag the layer on the video to move it, pinch to resize. On the timeline, hold it and drag up to put it over the others."
-                        is TimelinePick.Audio -> "A sound can run past its cut. Dip here and Full here shape its volume."
-                        is TimelinePick.Text -> "Drag the text on the video to place it; pinch to size and turn."
-                        else -> "Layers show as stills here; they play in the saved video."
-                    }
-                },
-                style = RtType.caption,
-                color = RtColors.TextTertiary,
-            )
             s.toast?.let { Text(it, style = RtType.caption, color = RtColors.TextPrimary) }
         }
     }

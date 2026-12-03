@@ -15,6 +15,10 @@ sealed interface TimelinePick {
     data class Sticker(val id: String) : TimelinePick
     /** An adjustment block. */
     data class Adjust(val id: String) : TimelinePick
+    /** A voice-over take (by its place in the list). */
+    data class Take(val index: Int) : TimelinePick
+    /** The Reel's music track (the one picked for the whole Reel, not a placed song). */
+    data object Music : TimelinePick
 }
 
 /**
