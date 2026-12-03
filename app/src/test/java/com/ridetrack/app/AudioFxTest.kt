@@ -18,6 +18,12 @@ import com.ridetrack.app.studio.SoundShape
 import com.ridetrack.app.studio.Spectral
 import com.ridetrack.app.studio.StudioPlan
 import com.ridetrack.app.studio.Vibe
+import com.ridetrack.app.studio.SoundTarget
+import com.ridetrack.app.studio.Spectro
+import com.ridetrack.app.studio.eqResponse
+import com.ridetrack.app.studio.fxOf
+import com.ridetrack.app.studio.overloads
+import com.ridetrack.app.studio.withFx
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -147,5 +153,35 @@ class AudioFxTest {
         assertTrue(second.fixes.isEmpty())
         assertEquals(f, (q.segments[0] as ClipSegment).fx)
         assertTrue(!SoundFx().active && f.active && f.prepared)
+    }
+
+    @Test
+    fun `the EQ curve matches what plays, and the sound picture finds a tone's pitch`() {
+        assertEquals(0.0, eqResponse(List(5) { 0f }, 1_000.0), 1e-9)
+        assertEquals(6.0, eqResponse(listOf(0f, 0f, 6f, 0f, 0f), 1_000.0), 0.2)
+        assertEquals(-12.0, eqResponse(listOf(-12f, 0f, 0f, 0f, 0f), 30.0), 1.5)
+        val pic = Spectro.of(tone(2_000.0, 0.5, 1.0), rate, 20, 64)
+        val row = (0 until 64).maxBy { r -> pic[r * 20 + 10] }
+        val hz = Spectro.hzAt((row + 0.5f) / 64, rate)
+        assertTrue(hz in 1_700f..2_400f, "found $hz")
+        assertEquals(0.25f, Spectro.yOf(Spectro.hzAt(0.25f, rate), rate), 1e-3f)
+    }
+
+    @Test
+    fun `overloads count each run at full scale once`() {
+        assertEquals(2, overloads(floatArrayOf(0.2f, 1f, 1f, 0.5f, 0.99f, 0.3f)))
+        assertEquals(0, overloads(floatArrayOf(0.2f, 0.9f)))
+    }
+
+    @Test
+    fun `each sound keeps its own Audio FX, and all off leaves none`() {
+        val bit = Bit("a#0", "a", 10_000, 0, 10_000, 1, emptyList(), 40.0, 3f)
+        val p = StudioPlan(listOf(ClipSegment(bit, 0, 3_000, emptyList(), hook = false), ClipSegment(bit, 3_000, 3_000, emptyList(), hook = false)), Vibe.HYPE)
+        val on = SoundFx(windOn = true)
+        val q = withFx(p, SoundTarget.Clip(1), on)
+        assertEquals(on, fxOf(q, SoundTarget.Clip(1)))
+        assertEquals(null, fxOf(q, SoundTarget.Clip(0)))
+        assertEquals(null, fxOf(withFx(q, SoundTarget.Clip(1), on.allOff()), SoundTarget.Clip(1)))
+        assertEquals(on, fxOf(withFx(p, SoundTarget.Take(0), on), SoundTarget.Take(3)))
     }
 }

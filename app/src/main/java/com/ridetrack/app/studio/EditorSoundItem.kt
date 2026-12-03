@@ -21,7 +21,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** The Sound card's tabs: it works on one sound (the one selected on the timeline). */
-internal val SOUND_ITEM_TABS = listOf("Volume", "Ducking", "Add")
+internal val SOUND_ITEM_TABS = listOf("Volume", "Audio FX", "Ducking", "Add")
 
 /** The one sound the Sound card is on. */
 internal sealed interface SoundTarget {
@@ -77,8 +77,10 @@ internal fun SoundItemBody(
     act: SoundActions,
     onAddMusic: () -> Unit,
     onNote: (String) -> Unit,
+    onCompare: (Boolean) -> Unit = {},
 ) {
     when (tab) {
+        "Audio FX" -> { AudioFxTab(target, vm, s, plan, posMs, onCompare, act.seek, onNote); return }
         "Ducking" -> SoundCardBody("Ducking", plan, kinds, posMs, act)
         "Add" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CardOption("Music or a sound from your phone", false, Modifier.fillMaxWidth(), onClick = onAddMusic)

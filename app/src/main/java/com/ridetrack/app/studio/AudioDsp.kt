@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -362,4 +363,54 @@ object Resample {
 fun peaks(x: FloatArray, rate: Int, stepMs: Int = 20): FloatArray {
     val step = (rate * stepMs / 1000).coerceAtLeast(1)
     return FloatArray((x.size + step - 1) / step) { k -> var m = 0f; for (i in k * step until min(x.size, (k + 1) * step)) m = max(m, abs(x[i])); m }
+}
+
+/** The EQ's whole response (dB) at [hz], as [FxChannel] plays it (for the curve on the card). */
+fun eqResponse(eq: List<Float>, hz: Double, rate: Int = 48_000): Double =
+    eq.mapIndexed { k, d ->
+        if (d == 0f) 0.0 else 20 * kotlin.math.log10(when (k) {
+            0 -> Biquad.lowShelf(rate, EQ_BANDS_HZ[0].toDouble(), d.toDouble())
+            4 -> Biquad.highShelf(rate, EQ_BANDS_HZ[4].toDouble().coerceAtMost(rate * 0.45), d.toDouble())
+            else -> Biquad.peak(rate, EQ_BANDS_HZ[k].toDouble(), d.toDouble(), 1.0)
+        }.gainAt(hz, rate))
+    }.sum()
+
+/** A sound's picture for Fix a sound: time across, pitch up (log, [LO_HZ]..[hiHz]), loudness 0..1. */
+object Spectro {
+    const val LO_HZ = 50.0
+    private const val N = 1024
+
+    fun hiHz(rate: Int) = minOf(rate / 2.0, 16_000.0)
+
+    /** [cols]×[rows] values (row 0 at the top, the highest pitch), 0 quiet .. 1 loudest. */
+    fun of(x: FloatArray, rate: Int, cols: Int, rows: Int): FloatArray {
+        val out = FloatArray(cols * rows)
+        if (x.isEmpty()) return out
+        val fft = Fft(N)
+        val win = DoubleArray(N) { 0.5 - 0.5 * cos(2 * PI * it / N) }
+        val re = DoubleArray(N); val im = DoubleArray(N)
+        val hi = hiHz(rate)
+        // Each row's bins.
+        val edges = IntArray(rows + 1) { r -> (LO_HZ * (hi / LO_HZ).pow(1.0 - r.toDouble() / rows) * N / rate).toInt().coerceIn(1, N / 2) }
+        var top = -200.0
+        val db = DoubleArray(cols * rows)
+        for (c in 0 until cols) {
+            val mid = ((c + 0.5) * x.size / cols).toInt()
+            for (k in 0 until N) { val i = mid - N / 2 + k; re[k] = (if (i in x.indices) x[i].toDouble() else 0.0) * win[k]; im[k] = 0.0 }
+            fft.transform(re, im)
+            for (r in 0 until rows) {
+                val a = edges[r + 1]; val b = maxOf(edges[r], a + 1)
+                var m = 0.0
+                for (k in a until b) m = maxOf(m, re[k] * re[k] + im[k] * im[k])
+                val v = 10 * log10(m + 1e-12)
+                db[c * rows + r] = v; top = maxOf(top, v)
+            }
+        }
+        for (c in 0 until cols) for (r in 0 until rows) out[r * cols + c] = ((db[c * rows + r] - (top - 80)) / 80).coerceIn(0.0, 1.0).toFloat()
+        return out
+    }
+
+    /** The pitch at [y] (0 top .. 1 bottom) and back. */
+    fun hzAt(y: Float, rate: Int): Float = (LO_HZ * (hiHz(rate) / LO_HZ).pow(1.0 - y)).toFloat()
+    fun yOf(hz: Float, rate: Int): Float = (1.0 - ln(hz.coerceAtLeast(1f) / LO_HZ) / ln(hiHz(rate) / LO_HZ)).toFloat().coerceIn(0f, 1f)
 }

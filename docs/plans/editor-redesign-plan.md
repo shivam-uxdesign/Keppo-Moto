@@ -841,6 +841,13 @@ The owner wants real control over sound: everything manual, with sliders; anythi
 
 **Build steps (any order):** (a) `SoundFx`, the chain, the light tools, meter, hold-to-compare, Every clip; (b) loudness + limiter; (c) the model, prepared copies, Noise and Voice ↔ Background; (d) waveform zoom, spectrogram, Fix a sound, horns on every sound.
 
+**As built (3 Dec), where it differs:**
+- **Preview isn't instant.** Media3 1.5's preview player can't take a per-item processor chain, so clips with Audio FX are made into their own sound file with the export's exact chain (`soundMix(fxClips = true)`) and played on a third player, with those clips muted on the picture player. A change is heard ~1 s later (more for a long clip). Hold: original unmutes the clip and mutes the FX sound.
+- Noise uses a spectral noise print (learnt from the marked second, else the quietest part); the model does Voice ↔ Background. Prepared copies (cache/audiofx) are made in the tab's background with progress, and again before export if missing.
+- Low cut is a slider (0–300 Hz) rather than steps.
+- Ready for Reels is a switch at the top of the Audio FX tab (it's Reel-wide).
+- Music (the Reel's track and songs on rows) gets Wind, EQ, Even out and Soften S only.
+
 **Test:** settings survive save/load, split, speed, slip; preview and saved video match (same processors); EQ/compressor/limiter maths on test tones; a 2 kHz tone boxed and lowered by 12 dB; loudness lands within 1 LU of −14; an old Reel renders byte-for-byte the same sound. On the phone: a windy helmet clip, a horn over engine, a horn over speech, a 60 s clip's prepared copy time.
 
 ---

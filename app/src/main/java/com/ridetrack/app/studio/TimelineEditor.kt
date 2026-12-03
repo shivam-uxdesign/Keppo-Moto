@@ -2042,6 +2042,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             ),
                             onAddMusic = { pickSoundFile.launch(arrayOf("audio/*")) },
                             onNote = { flash = it },
+                            onCompare = { preview.original = it },
                         )
                     }
                 } else if (adjustOpen != null) {
