@@ -746,7 +746,7 @@ Every phase:
 
 ### Phase 3b: one tray, every tool a card
 - Style, Filters, Voice, Add (with Replace) and Reel become cards. Search becomes a card.
-- **Waits on owner questions 4 and 5** (volume lines, what tray Adjust makes). Phases 1a–3a and 4 don't.
+- Owner questions 4 and 5 are answered (3 Dec): per-item volume lines with the timeline visible under the card; tray Adjust makes new blocks.
 - The Sound card absorbs the Mixer and the Add sound sheet, and Solo goes. It's now the only editor for fades (each sound at its own edges, N2) and the voice and engine lines. The other volume-line editors are removed; existing values keep playing.
 - **The Pauses card is built here (N1):** this clip's suggested cuts (Play / Keep / Cut), Remove pauses, speech blocks, and "Every clip" for the whole-Reel list with Cut all (today's Studio suggests sheet, `TimelineEditor.kt:2257-2290`). Until phase 6 it opens from the Ask links and from the old clip tree's Trim leaf, so the Reel-wide cuts never disappear.
 - Studio suggests moves into Ask, including the style's graphics suggestion.
@@ -837,7 +837,9 @@ Every phase:
 - Q2: no Post in the editor. A **Save** button saves and goes back to the previous screen (the Studio page), which has the Post button.
 - Q3: style-made cutouts are offered in Studio suggests, as recommended.
 - Q5: **yes**: tray Adjust makes a new numbered block from the playhead; "Whole Reel" in the header.
-- Q4: under discussion (a combined volume view opened from both places).
+- Q4: **volume lines live on each item only** (clip, voice take, music, the engine sound under each clip). No whole-Reel voice/engine lines: their points are split onto the items once. Tray › Sound with nothing selected selects the clip under the playhead and opens its Sound card; a selected item's Volume opens the same card. Points move with their item. Ducking, Reel-edge fades and "Every clip" stay whole-Reel.
+- **Per-clip cards keep a short timeline visible** (video on top, the clip and sound rows in the middle, the card at the bottom). Tapping another item moves the open card to it without closing. This applies to Sound, Cutout and Adjust on a clip, and any other per-item card.
+- Q1 consequence for phase 2: the editor opens in the edit view; the big preview is one swipe/tap away. Q2 consequence: the top bar's right action is **Save** (saves, goes back to the Studio page with Post); no Post in the editor.
 
 **Still for the owner** (3b is built on the recommendations to 4 and 5, so it waits for your answer to both):
 1. **Where does the editor open: the big preview or the timeline?** *Recommendation: the big preview.* Most riders change little; they should see their Reel first, and one swipe up gets them to the tools.
