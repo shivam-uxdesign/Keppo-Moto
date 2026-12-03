@@ -269,7 +269,7 @@ private fun VoiceEngineGraph(plan: StudioPlan, posMs: Long, act: SoundActions) {
     val sel = pts.getOrNull(picked)
     if (sel != null) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${(sel.level * 100).roundToInt()}% at %.1f s · ".format(java.util.Locale.US, sel.atMs / 1000f), style = RtType.caption, color = RtColors.TextSecondary)
+            Text("${(sel.level * 100).roundToInt()}% at " + "%.1f s · ".format(java.util.Locale.US, sel.atMs / 1000f), style = RtType.caption, color = RtColors.TextSecondary)
             EASE_ORDER.forEach { (e, label) ->
                 val on = sel.ease == e
                 Text(
