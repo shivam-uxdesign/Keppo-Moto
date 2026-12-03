@@ -87,6 +87,8 @@ sealed interface AdjustTarget {
     /** The block [id]; made over the whole Reel when there isn't one yet. */
     data class Item(val id: String) : AdjustTarget
     data class Clip(val index: Int) : AdjustTarget
+    /** A new block [id] from [fromMs] to the end of the Reel, made on the first change (the whole Reel from 0). */
+    data class New(val id: String, val fromMs: Long) : AdjustTarget
 }
 
 /** A saved set of adjustments, for "Save preset". */
@@ -102,6 +104,7 @@ object Adjusts {
     /** What [t] holds on [plan] (nothing yet for a block that isn't made). */
     fun get(plan: StudioPlan, t: AdjustTarget): Adjust = when (t) {
         is AdjustTarget.Item -> plan.adjusts.firstOrNull { it.id == t.id }?.adjust ?: Adjust()
+        is AdjustTarget.New -> plan.adjusts.firstOrNull { it.id == t.id }?.adjust ?: Adjust()
         is AdjustTarget.Clip -> (plan.segments.getOrNull(t.index) as? ClipSegment)?.adjust ?: Adjust()
     }
 
@@ -110,8 +113,19 @@ object Adjusts {
         is AdjustTarget.Item ->
             if (plan.adjusts.any { it.id == t.id }) plan.copy(adjusts = plan.adjusts.map { if (it.id == t.id) it.copy(adjust = f(it.adjust)) else it })
             else plan.copy(adjusts = plan.adjusts + AdjustItem(t.id, 0, plan.totalMs, f(Adjust()), name = "Whole Reel", whole = true))
+        is AdjustTarget.New ->
+            if (plan.adjusts.any { it.id == t.id }) plan.copy(adjusts = plan.adjusts.map { if (it.id == t.id) it.copy(adjust = f(it.adjust)) else it })
+            else {
+                val from = t.fromMs.coerceIn(0, (plan.totalMs - 500).coerceAtLeast(0))
+                plan.copy(adjusts = plan.adjusts + AdjustItem(t.id, from, plan.totalMs, f(Adjust()), name = "Adjust ${plan.adjusts.size + 1}", whole = from == 0L))
+            }
         is AdjustTarget.Clip -> plan.copy(segments = plan.segments.mapIndexed { i, s -> if (i == t.index && s is ClipSegment) s.copy(adjust = f(s.adjust ?: Adjust()).takeUnless { it.plain }) else s })
     }
+
+    /** Block [id] stretched over the whole Reel (made, plain, if it isn't yet). */
+    fun stretchWhole(plan: StudioPlan, id: String): StudioPlan =
+        if (plan.adjusts.any { it.id == id }) plan.copy(adjusts = plan.adjusts.map { if (it.id == id) it.copy(startMs = 0, endMs = plan.totalMs, whole = true) else it })
+        else plan.copy(adjusts = plan.adjusts + AdjustItem(id, 0, plan.totalMs, Adjust(), name = "Adjust ${plan.adjusts.size + 1}", whole = true))
 
     /** The block over the whole Reel (from 0 to the end), if there is one. */
     fun wholeReel(plan: StudioPlan): AdjustItem? = plan.adjusts.firstOrNull { it.whole }

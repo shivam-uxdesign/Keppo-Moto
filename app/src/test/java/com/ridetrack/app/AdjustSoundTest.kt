@@ -120,4 +120,21 @@ class AdjustSoundTest {
         assertEquals(s.ducked, back.ducked)
         assertNotNull(back.duckLevel)
     }
+
+    @Test
+    fun `Adjust from the tray makes a new block from the playhead, on the first change`() {
+        val t = AdjustTarget.New("n", 3_000)
+        assertEquals(0, plan.adjusts.size)
+        var p = Adjusts.edit(plan, t, { it.copy(contrast = 0.2f) })
+        val b = p.adjusts.single()
+        assertEquals(3_000L, b.startMs); assertEquals(10_000L, b.endMs); assertEquals("Adjust 1", b.name)
+        // The second change goes on the same block.
+        p = Adjusts.edit(p, t, { it.copy(contrast = 0.4f) })
+        assertEquals(1, p.adjusts.size)
+        // Whole Reel stretches it.
+        p = Adjusts.stretchWhole(p, "n")
+        assertEquals(0L, p.adjusts.single().startMs)
+        // From 0 it's the whole Reel.
+        assertEquals(true, Adjusts.edit(plan, AdjustTarget.New("w", 0), { it.copy(contrast = 0.1f) }).adjusts.single().whole)
+    }
 }

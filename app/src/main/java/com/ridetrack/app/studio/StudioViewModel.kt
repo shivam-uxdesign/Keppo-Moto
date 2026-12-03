@@ -1698,11 +1698,12 @@ class StudioViewModel(
         return id
     }
 
-    /** What Adjust opened from the tool row changes: the selected block, else the whole-Reel block (made on the first change). */
+    /** What Adjust opened from the tray changes: the selected block, else a new block from the playhead. */
     fun adjustTarget(): AdjustTarget {
         val plan = _state.value.plan
         (_state.value.pick as? TimelinePick.Adjust)?.let { return AdjustTarget.Item(it.id) }
-        return AdjustTarget.Item(plan?.let { Adjusts.wholeReel(it)?.id } ?: newId("adj"))
+        // From the tray: a new block from the playhead to the end (the whole Reel at 0), made on the first change.
+        return AdjustTarget.New(newId("adj"), if (plan == null || playheadMs < 250) 0 else playheadMs)
     }
 
     fun duplicateAdjust(id: String) = change("Duplicate adjustment") { Adjusts.duplicate(it, id, newId("adj")) }

@@ -322,7 +322,14 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     /** Bumped when a clip's masks are made, so the preview picks them up. */
     var maskVersion by remember { mutableIntStateOf(0) }
     // Selecting another adjustment block while the card is open: the card follows it.
-    LaunchedEffect(s.pick) { (s.pick as? TimelinePick.Adjust)?.let { p -> if (adjustOpen is AdjustTarget.Item) adjustOpen = AdjustTarget.Item(p.id) } }
+    // A per-item card follows the selection: another block, another clip.
+    LaunchedEffect(s.pick) {
+        val p = s.pick
+        val t = adjustOpen
+        if (p is TimelinePick.Adjust && (t is AdjustTarget.Item || t is AdjustTarget.New)) adjustOpen = AdjustTarget.Item(p.id)
+        if (p is TimelinePick.Clip && t is AdjustTarget.Clip) adjustOpen = AdjustTarget.Clip(p.index)
+        if (p is TimelinePick.Clip && cutoutTab != null) cutIdx = p.index
+    }
     var askReply by remember { mutableStateOf<String?>(null) }
     var askIdeas by remember { mutableStateOf(false) }
     // Studio's suggestions (jump cuts it left in), and the ones the rider said to keep.
@@ -1113,7 +1120,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
 
         if (viewP.value > 0f) Column(Modifier.shareOfHeight { viewP.value }.graphicsLayer { alpha = ((viewP.value - 0.2f) / 0.8f).coerceIn(0f, 1f) }) {
             // While asking Studio the timeline steps aside, so the video fills what's left above the keyboard.
-            val itemCard = soundCard != null
+            val itemCard = soundCard != null || cutoutTab != null || adjustOpen is AdjustTarget.Clip
             if (!asking && (!cardOpen || itemCard)) {
             // ---- the handle: drag it up for a taller timeline, down for a bigger video
             val maxTimeline = LocalConfiguration.current.screenHeightDp * 0.6f
@@ -1891,7 +1898,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     }
                     val clipTexts = plan.texts.filter { t -> val st = TimelineEdits.starts(plan).getOrElse(ci) { 0L }; t.endMs > st && t.startMs < st + (ccs?.durMs ?: 0L) }
                     fun setCut(label: String, f: (Cutout?) -> Cutout?) = vm.change(label) { p -> p.copy(segments = p.segments.mapIndexed { k, sg -> if (k == ci && sg is ClipSegment) sg.copy(cutout = f(sg.cutout)) else sg }) }
-                    HalfCard(title = "Cutout · clip ${plan.segments.take(ci + 1).count { it is ClipSegment && !it.tail }}", tabs = CUTOUT_TABS, tab = tabNow, onTab = { cutoutTab = it }, onDone = { cutoutTab = null }, size = if (tabNow == "Custom") CardSize.S else CardSize.M, scrub = cardScrub) {
+                    HalfCard(title = "Cutout · clip ${plan.segments.take(ci + 1).count { it is ClipSegment && !it.tail }}", tabs = CUTOUT_TABS, tab = tabNow, onTab = { cutoutTab = it }, onDone = { cutoutTab = null }, size = CardSize.S) {
                         CutoutCardBody(
                             tabNow, ccs?.cutout, cutWork[ci], still, stillAt, clipTexts,
                             CutoutActions(
@@ -1940,9 +1947,18 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     var presets by remember { mutableStateOf(vm.adjustPresets()) }
                     val title = when (t) {
                         is AdjustTarget.Clip -> "Adjust · clip ${plan.segments.take(t.index + 1).count { it is ClipSegment && !it.tail }}"
-                        is AdjustTarget.Item -> plan.adjusts.firstOrNull { it.id == t.id }?.takeIf { !it.whole }?.let { "Adjust · ${it.name.ifBlank { "block" }}" } ?: "Adjust · whole Reel"
+                        is AdjustTarget.Item -> plan.adjusts.firstOrNull { it.id == t.id }?.let { b -> "Adjust · " + (b.name.takeIf { n -> n.isNotBlank() && n != "Whole Reel" } ?: "whole Reel") } ?: "Adjust"
+                        is AdjustTarget.New -> plan.adjusts.firstOrNull { it.id == t.id }?.let { b -> "Adjust · " + b.name.ifBlank { "block" } } ?: "Adjust · new, from ${clock(t.fromMs)}"
                     }
-                    HalfCard(title = title, tabs = ADJUST_TABS, tab = adjustTab, onTab = { adjustTab = it }, onDone = { adjustOpen = null }, size = CardSize.S, scrub = cardScrub) {
+                    val blockId = (t as? AdjustTarget.Item)?.id ?: (t as? AdjustTarget.New)?.id
+                    HalfCard(
+                        title = title, tabs = ADJUST_TABS, tab = adjustTab, onTab = { adjustTab = it },
+                        // Closing selects the block it made or changed.
+                        onDone = { if (t is AdjustTarget.New && plan.adjusts.any { it.id == t.id }) vm.pick(TimelinePick.Adjust(t.id)); adjustOpen = null },
+                        size = CardSize.S,
+                        action = blockId?.let { id -> "Whole Reel" to { tick(); vm.change("Whole Reel") { Adjusts.stretchWhole(it, id) }; flash = "Over the whole Reel" } },
+                        scrub = if (t is AdjustTarget.Clip) null else cardScrub,
+                    ) {
                         AdjustCardBody(
                             adjustTab, a, presets,
                             AdjustActions(
