@@ -192,6 +192,24 @@ object ClipTools {
         return with(plan, i, s.copy(transition = t))
     }
 
+    /** The cuts a transition can sit on (not the first, the loop tail or stills). */
+    fun cuts(plan: StudioPlan): List<Int> = plan.segments.indices.filter { k -> k > 0 && (plan.segments[k] as? ClipSegment)?.let { !it.tail && it.still == null } == true }
+
+    /** The Reel-wide transition: [t] on every cut, except those set by hand unless [alsoByHand]. */
+    fun transitionReel(plan: StudioPlan, t: Transition, alsoByHand: Boolean): StudioPlan {
+        val on = cuts(plan).toSet()
+        return plan.copy(segments = plan.segments.mapIndexed { k, seg ->
+            if (k in on && seg is ClipSegment && (alsoByHand || seg.transition?.byHand != true)) seg.copy(transition = t.copy(byHand = false)) else seg
+        })
+    }
+
+    /** What the Reel-wide tab shows: the transition most cuts not set by hand have (the style's own when none). */
+    fun reelTransition(plan: StudioPlan): Transition = cuts(plan).mapNotNull { k -> (plan.segments[k] as ClipSegment).transition?.takeIf { !it.byHand } ?: Transition().takeIf { (plan.segments[k] as ClipSegment).transition == null } }
+        .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: Transition()
+
+    /** How many cuts were set one at a time. */
+    fun byHand(plan: StudioPlan): Int = cuts(plan).count { k -> (plan.segments[k] as ClipSegment).transition?.byHand == true }
+
     /** The same transition on every cut. */
     fun transitionAll(plan: StudioPlan, t: Transition?): StudioPlan = plan.copy(
         segments = plan.segments.mapIndexed { k, seg -> if (k > 0 && seg is ClipSegment && !seg.tail && seg.still == null) seg.copy(transition = t) else seg },

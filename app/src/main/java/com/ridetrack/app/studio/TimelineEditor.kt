@@ -1,5 +1,11 @@
 package com.ridetrack.app.studio
 
+import androidx.compose.foundation.layout.requiredHeight
+
+import androidx.compose.foundation.layout.wrapContentHeight
+
+import androidx.compose.ui.draw.clipToBounds
+
 import androidx.compose.foundation.combinedClickable
 import com.ridetrack.app.ui.format.Units
 import androidx.activity.compose.BackHandler
@@ -218,12 +224,6 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.asComposeRenderEffect
 
 /** What a text dialog is for. */
-internal sealed interface TextAsk {
-    data object NewText : TextAsk
-    data object NewCaption : TextAsk
-    data class EditText(val id: String, val text: String) : TextAsk
-    data class EditCaption(val index: Int, val line: Int, val text: String) : TextAsk
-}
 
 /** Which list of clips the add dialog is for. */
 internal enum class AddWhat { CLIP, LAYER, REPLACE }
@@ -275,7 +275,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     }
     // Where a finger started moving the view from (1 or 0), while it moves it.
     var viewFrom by remember { mutableStateOf<Float?>(null) }
-    var ask by remember { mutableStateOf<TextAsk?>(null) }
     // What's open: one card, sheet or panel at a time (EditorPanel). The names below are views onto it.
     val open = remember { mutableStateOf<EditorPanel?>(null) }
     var adding by open.slot({ (it as? EditorPanel.Adding)?.what }) { EditorPanel.Adding(it) }
@@ -306,9 +305,14 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     // Tool search (🔍 in the top bar): every tool by name, straight to it.
     var finding by open.flag(EditorPanel.Search)
     // A tool's half card over the lower half (which card, which tab); "Apply to track" for text.
+    // A text the Text tool just made: closed empty, it goes without a trace.
+    var newText by remember { mutableStateOf<String?>(null) }
     var card by open.slot({ (it as? EditorPanel.Card)?.let { c -> c.name to c.tab } }) { EditorPanel.Card(it.first, it.second) }
     var trackAll by remember { mutableStateOf(false) }
-    LaunchedEffect(s.pick) { if (s.pick !is TimelinePick.Text) card = null }
+    LaunchedEffect(s.pick) {
+        if (s.pick !is TimelinePick.Text) card = null
+        newText?.let { id -> if (s.pick != TimelinePick.Text(id)) { vm.dropBlankText(id); newText = null } }
+    }
     // The Overlays card (its tab), open over the lower half; null = closed.
     var overlaysTab by open.slot({ (it as? EditorPanel.Overlays)?.tab }) { EditorPanel.Overlays(it) }
     // The Adjust card: what it changes (the whole Reel, a block, a clip) and its tab; null = closed.
@@ -349,8 +353,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     /** The crop frame while its corner is being dragged (shown live, kept on letting go). */
     var cropBox by remember { mutableStateOf<FrameBox?>(null) }
     // Typing on the video: a new text (id null) or the one being changed.
-    var typing by remember { mutableStateOf(false) }
-    var typingId by remember { mutableStateOf<String?>(null) }
     var captionTab by remember { mutableStateOf(CaptionTab.LOOK) }
     var captionLine by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var voiceOn by open.flag(EditorPanel.Voice)
@@ -587,6 +589,15 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     }
 
     fun close() { if (s.canUndo) discard = true else vm.closeEdit() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    // The text card closes: the typing becomes one step; a new text left empty goes; the text stays selected.
+    fun closeText() {
+        keyboard?.hide()
+        vm.endDrag("Type text")
+        newText?.let { vm.dropBlankText(it) }
+        newText = null
+        card = null
+    }
 
     // Swipe across the video: the next or previous style goes on the edit, its name pops up.
     fun nextStyle(step: Int) {
@@ -607,6 +618,18 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             styleOpen || filterOpen || voiceOn || adding != null || asking || cutsOpen || reelTab != null || finding
         val clipStarts = remember(plan) { TimelineEdits.starts(plan) }
         val cardScrub = CardScrub(playing, { if (playing) active.pause() else active.play() }, { pos }, plan.totalMs, clipStarts, ::seekTo)
+        // ---- the text card's top: Same for every text, Done (the K card has no header)
+        if (card?.first == "Text" && s.pick is TimelinePick.Text) Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Checkbox) { trackAll = !trackAll }.padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Checkbox(trackAll, onCheckedChange = null, colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = RtColors.Primary))
+                Text("Same for every text", style = RtType.caption, color = RtColors.TextSecondary)
+            }
+            Spacer(Modifier.weight(1f))
+            Text("Done", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { closeText() }.padding(horizontal = 14.dp, vertical = 12.dp))
+        }
         // ---- top bar: close, search, the Reel card, Save
         val cuts = remember(plan) { EditSuggestions.cuts(plan) }.filter { it.key !in keptCuts }
         if (!cardOpen && viewP.value > 0f) Row(Modifier.shareOfHeight { viewP.value }.graphicsLayer { alpha = ((viewP.value - 0.3f) / 0.7f).coerceIn(0f, 1f) }.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -624,9 +647,16 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
         // ---- preview: tap plays, swipe sideways for another style, hold to see it before, up and down change view
         val swipesOk = rememberUpdatedState(s.pick == null && !cardOpen)
         val viewTravelPx = with(density) { 240.dp.toPx() }
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val textK = card?.first == "Text" && s.pick is TimelinePick.Text
+        val screenW = LocalConfiguration.current.screenWidthDp.dp
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(if (textK) Modifier.clipToBounds() else Modifier), contentAlignment = if (textK) Alignment.TopCenter else Alignment.Center) {
+            val slotH = maxHeight
+            val kH = maxOf(slotH, screenW * 0.6f * 16f / 9f)
+            val panText = (s.pick as? TimelinePick.Text)?.let { tp -> plan.texts.firstOrNull { it.id == tp.id } }
+            val pan = if (textK && panText != null) ((kH * panText.y) + 56.dp - slotH).coerceIn(0.dp, kH - slotH) else 0.dp
+            val panPx by androidx.compose.animation.core.animateFloatAsState(with(density) { pan.toPx() }, androidx.compose.animation.core.tween(220), label = "pan")
             BoxWithConstraints(
-                Modifier.fillMaxHeight().aspectRatio(9f / 16f).clip(RoundedCornerShape((16f * viewP.value).dp)).background(Color.Black)
+                (if (textK) Modifier.wrapContentHeight(Alignment.Top, unbounded = true).requiredHeight(kH).graphicsLayer { translationY = -panPx } else Modifier.fillMaxHeight()).aspectRatio(9f / 16f).clip(RoundedCornerShape((16f * viewP.value).dp)).background(Color.Black)
                     .videoGestures(
                         keys = arrayOf(active, s.video, s.canUndo),
                         swipes = { swipesOk.value },
@@ -877,6 +907,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         t.x, t.y, t.size, t.rotation, selected,
                         onSelect = { vm.pick(TimelinePick.Text(t.id)) },
                         onDone = { dx, dy, z, r -> vm.change("Move text") { p -> TextTools.rotate(TextTools.scale(TextTools.place(p, t.id, t.x + dx, t.y + dy), t.id, z), t.id, r) } },
+                        ySnaps = listOf(plan.captionLook.y ?: Tok.CAPTION_Y, Tok.TOP_SAFE, Tok.BOTTOM_SAFE),
+                        knob = true,
                     ) {
                         val look = when (t.look) {
                             TextLook.HAND -> style.copy(fontFamily = VibeFonts[Vibe.CHILL])
@@ -906,6 +938,14 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     }
                 }
                 if (safe) SafeZones()
+                // The text card's size slider, on the video's left edge.
+                val sizing = (s.pick as? TimelinePick.Text)?.let { tp -> plan.texts.firstOrNull { it.id == tp.id } }?.takeIf { card?.first == "Text" }
+                if (sizing != null) Box(Modifier.align(Alignment.CenterStart).padding(start = 8.dp).fillMaxHeight(0.4f)) {
+                    EdgeSlider(
+                        ((sizing.size - 0.4f) / 2.6f).coerceIn(0f, 1f), String.format(java.util.Locale.US, "%.1f×", sizing.size), Modifier.fillMaxHeight(),
+                        onChange = { f -> vm.drag { TextTools.edit(it, sizing.id, false) { t -> t.copy(size = 0.4f + f * 2.6f) } } }, onEnd = { vm.endDrag("Text size") },
+                    )
+                }
                 val clipSel = (s.pick as? TimelinePick.Clip)?.let { p -> (plan.segments.getOrNull(p.index) as? ClipSegment)?.takeIf { !it.tail }?.let { p.index to it } }
                 // The selected clip's speed and volume, on the video's left edge.
                 if (clipSel != null && clipTab == ClipTab.EDIT && cutAt == null) {
@@ -1443,7 +1483,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 "Voice",
                                 "Engine".takeIf { plan.audio.any { it.kind == TrackKind.ENGINE } },
                                 "Music".takeIf { s.musicUri != null || plan.audio.any { it.kind == TrackKind.MUSIC } },
-                                "Voice-over".takeIf { s.takes.isNotEmpty() },
+                                "Voice-over".takeIf { s.voiceTakes(plan).isNotEmpty() },
                                 "Sounds".takeIf { plan.audio.any { it.kind == TrackKind.DETACHED } },
                             )
                             Text(
@@ -1509,9 +1549,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     }
                                 }
                             }
-                            if (s.takes.isNotEmpty()) {
+                            if (s.voiceTakes(plan).isNotEmpty()) {
                                 Rows(1, "Voice-over", Icons.Rounded.RecordVoiceOver, speaker(TrackKind.VOICE_OVER)) {
-                                    s.takes.forEachIndexed { ti, t -> TrackBlock("Voice-over", t.startMs, t.durMs, 0, map, Color(0x5560A5FA), s.pick == TimelinePick.Take(ti), onClick = { vm.pick(TimelinePick.Take(ti)) }) }
+                                    s.takes.forEachIndexed { ti, t -> if (plan.sound.takes[t.file.name]?.deleted != true) TrackBlock("Voice-over", t.startMs, t.durMs, 0, map, Color(0x5560A5FA), s.pick == TimelinePick.Take(ti), onClick = { vm.pick(TimelinePick.Take(ti)) }) }
                                 }
                             }
                             if (s.musicUri != null) {
@@ -1553,6 +1593,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             }
 
             // ---- tools: a tree of at most 5 icons per level (see docs/plans/editor-toolbar-plan.md)
+            fun startText() { active.pause(); goView(true); val id = vm.addText(""); newText = id; card = "Text" to "Type" }
             fun pickLabel(p: TimelinePick?): String = when (p) {
                 null -> "Your video"
                 is TimelinePick.Clip -> "Clip ${p.index + 1}" + (plan.segments.getOrNull(p.index)?.let { " · " + com.ridetrack.app.ui.format.Format.clock(it.durMs) } ?: "")
@@ -1580,7 +1621,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     leaf(Icons.Rounded.VideoLibrary, "Clip") { adding = AddWhat.CLIP },
                     leaf(Icons.Rounded.AcUnit, "Freeze frame") { vm.freeze() },
                 )),
-                leaf(Icons.Rounded.TextFields, "Text") { active.pause(); typingId = null; typing = true },
+                leaf(Icons.Rounded.TextFields, "Text") { startText() },
                 leaf(Icons.Rounded.Layers, "Overlay") { overlaysTab = "Ride cards" },
                 leaf(Icons.Rounded.Tune, "Adjustment") { adjustOpen = AdjustTarget.Item(vm.addAdjustBlock()); adjustTab = "Adjust" },
                 parent(Icons.Rounded.MusicNote, "Sound", listOf(
@@ -1610,7 +1651,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 when (t) {
                     ToolTab.ASK -> asking = true
                     ToolTab.STYLE -> { styleTab = "Styles"; styleOpen = true }
-                    ToolTab.TEXT -> { active.pause(); typingId = null; typing = true }
+                    ToolTab.TEXT -> startText()
                     ToolTab.CAPTIONS -> { captionTab = CaptionTab.LOOK; captionLine = null; captionsOpen = true }
                     ToolTab.ONVIDEO -> overlaysTab = "Live"
                     ToolTab.SOUND -> {
@@ -1635,7 +1676,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     )),
                     parent(Icons.Rounded.ClosedCaption, "Captions", listOf(
                         leaf(Icons.Rounded.Palette, "Look") { captionTab = CaptionTab.LOOK; captionLine = null; captionsOpen = true },
-                        leaf(Icons.Rounded.Subtitles, "Add caption") { ask = TextAsk.NewCaption },
+                        leaf(Icons.Rounded.Subtitles, "Add caption") { captionLine = null; captionTab = CaptionTab.WORDS; captionsOpen = true },
                         leaf(if (s.options.captions) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (s.options.captions) "Hide" else "Show", on = !s.options.captions) { vm.setOptions { o -> o.copy(captions = !o.captions) } },
                     )),
                     parent(Icons.Rounded.Tune, "Sound", listOf(
@@ -1734,7 +1775,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     val t = s.takes.getOrNull(p.index)
                     listOf(
                         leaf(Icons.AutoMirrored.Rounded.VolumeUp, "Sound") { soundCard = "Volume" },
-                        leaf(Icons.Rounded.Delete, "Delete", danger = true) { if (t != null) { vm.deleteTake(t); flash = "Voice-over deleted" }; vm.pick(null) },
+                        leaf(Icons.Rounded.Delete, "Delete", danger = true) { if (t != null) { vm.pick(null); vm.deleteTake(t); flash = "Voice-over deleted · Undo brings it back" } },
                     )
                 }
                 is TimelinePick.Cutout -> {
@@ -1800,7 +1841,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         leaf(Icons.Rounded.Edit, "Edit") { active.pause(); card = "Text" to "Font" },
                         leaf(Icons.Rounded.OpenWith, "Transform") { active.pause(); card = "Transform" to "Size" },
                         leaf(Icons.Rounded.Opacity, "Opacity") { active.pause(); card = "Text" to "Effects" },
-                        leaf(Icons.Rounded.Keyboard, "Words") { active.pause(); typingId = p.id; typing = true },
+                        leaf(Icons.Rounded.Keyboard, "Words") { active.pause(); card = "Text" to "Type" },
                         parent(Icons.Rounded.Timer, "Time", timeKids(
                             { vm.change("Text time") { TimelineEdits.moveText(it, p.id, -500) } }, { vm.change("Text time") { TimelineEdits.moveText(it, p.id, 500) } },
                             { vm.change("Text length") { TimelineEdits.resizeText(it, p.id, -500) } }, { vm.change("Text length") { TimelineEdits.resizeText(it, p.id, 500) } },
@@ -1865,8 +1906,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     HalfCard(
                         title = if (which == "Transform") "Transform" else "Text",
                         tabs = if (which == "Transform") TRANSFORM_TABS else TEXT_TABS,
-                        tab = tab, onTab = { card = which to it }, onDone = { card = null }, size = CardSize.S, scrub = cardScrub,
-                        applyToTrack = if (which == "Text") trackAll else null, onApplyToTrack = { trackAll = it },
+                        tab = tab, onTab = { t -> if (tab == "Type") { vm.endDrag("Type text"); keyboard?.hide() }; card = which to t }, onDone = { closeText() },
+                        size = if (which == "Text") CardSize.K else CardSize.S, scrub = if (which == "Text") null else cardScrub,
                     ) {
                         if (which == "Transform") TransformBody(
                             tab, cardText.size, cardText.rotation, cardText.x, cardText.y,
@@ -1880,7 +1921,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             edit = { label, f -> tick(); vm.change(label + if (trackAll) " (track)" else "") { TextTools.edit(it, id, trackAll, f) } },
                             onOpacity = { v -> vm.drag { TextTools.edit(it, id, trackAll) { t -> t.copy(opacity = v) } } },
                             onOpacityEnd = { vm.endDrag("Opacity") },
-                            onType = { typingId = id; typing = true },
+                            onWords = { w -> vm.drag { TextTools.edit(it, id, false) { t -> t.copy(text = w) } } },
                         )
                     }
                 } else if (cutoutTab != null) {
@@ -1917,7 +1958,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 } else if (soundCard != null) {
                     val kinds = buildList {
                         add(TrackKind.CLIPS)
-                        if (s.takes.isNotEmpty()) add(TrackKind.VOICE_OVER)
+                        if (s.voiceTakes(plan).isNotEmpty()) add(TrackKind.VOICE_OVER)
                         if (s.musicUri != null || plan.audio.any { it.kind == TrackKind.MUSIC }) add(TrackKind.MUSIC)
                         if (plan.audio.any { it.kind == TrackKind.DETACHED }) add(TrackKind.DETACHED)
                         if (plan.audio.any { it.kind == TrackKind.ENGINE }) add(TrackKind.ENGINE)
@@ -2010,11 +2051,11 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         tr,
                         looping = loopAt != null,
                         fit = { ms -> Cuts.fitted(ms, plan.segments.getOrNull(cut - 1)?.durMs, plan.segments.getOrNull(cut)?.durMs) },
-                        onPick = { t -> tick(); vm.change("Transition") { ClipTools.transition(it, cut, t) }; loopAt = at },
-                        onLength = { t -> loopAt = null; vm.drag { ClipTools.transition(it, cut, t) } },
+                        onPick = { t -> tick(); vm.change("Transition") { ClipTools.transition(it, cut, t.copy(byHand = true)) }; loopAt = at },
+                        onLength = { t -> loopAt = null; vm.drag { ClipTools.transition(it, cut, t.copy(byHand = true)) } },
                         onLengthEnd = { vm.endDrag("Transition length"); loopAt = at },
                         onPreview = { if (loopAt != null) { loopAt = null; active.pause() } else loopAt = at },
-                        onAll = { vm.change("Transition on all cuts") { ClipTools.transitionAll(it, tr) }; flash = "${tr.kind.label} on every cut" },
+                        onAll = { vm.change("Transition on all cuts") { ClipTools.transitionAll(it, tr.copy(byHand = false)) }; flash = "${tr.kind.label} on every cut" },
                         onDone = { cutAt = null; loopAt = null; active.pause() },
                     )
                 } else if (finding) {
@@ -2118,19 +2159,14 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
                             StyleCardBody(vm, s, onAll = { styleOpen = false; nav(com.ridetrack.app.ui.nav.Routes.STYLES) })
                         } else {
-                            // Every cut plain, or back to what Studio chose. One cut: tap its square on the timeline.
-                            val plain = plan.segments.drop(1).filterIsInstance<ClipSegment>().filter { !it.tail && it.still == null }.let { cs -> cs.isNotEmpty() && cs.all { it.transition?.kind == TransitionKind.CUT } }
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CardOption("Studio's transitions", !plain, Modifier.weight(1f)) {
-                                        if (plain) { vm.change("Transitions back") { ClipTools.transitionAll(it, null) }; flash = "Studio's transitions are back" }
-                                    }
-                                    CardOption("Plain cuts everywhere", plain, Modifier.weight(1f)) {
-                                        if (!plain) { vm.change("No transitions") { ClipTools.transitionAll(it, Transition(TransitionKind.CUT)) }; flash = "Plain cuts everywhere" }
-                                    }
-                                }
-                                Text("To change one cut, tap the square between two clips on the timeline.", style = RtType.caption, color = RtColors.TextSecondary)
-                            }
+                            // Every cut's style and length at once; a cut set by hand keeps its own unless asked.
+                            val nearCut = remember(plan, pos) { ClipTools.cuts(plan).minByOrNull { kotlin.math.abs(plan.startOf(it) - pos) } }
+                            ReelTransitions(
+                                plan,
+                                onSet = { label, t, all -> tick(); vm.change(label) { ClipTools.transitionReel(it, t, all) }; nearCut?.let { loopAt = plan.startOf(it) } },
+                                onDrag = { t -> loopAt = null; vm.drag { ClipTools.transitionReel(it, t, false) } },
+                                onDragEnd = { vm.endDrag("Transition length"); nearCut?.let { loopAt = plan.startOf(it) } },
+                            )
                         }
                     }
                 } else if (filterOpen) {
@@ -2298,53 +2334,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 addSticker = false
             },
             onDismiss = { addSticker = false },
-        )
-        if (typing) {
-            val editingText = typingId?.let { id -> plan.texts.firstOrNull { it.id == id } }
-            TextComposer(editingText, plan.vibe, onCancel = { typing = false }) { d ->
-                typing = false
-                fun styled(t: TextItem) = t.copy(look = d.look, font = d.font, color = d.color, size = d.size, align = d.align, animIn = d.anim, animOut = d.anim)
-                when {
-                    editingText == null -> if (d.text.isNotBlank()) vm.addText(d.text) { styled(it) }
-                    d.text.isBlank() -> { vm.change("Delete text") { TimelineEdits.deleteText(it, editingText.id) }; vm.pick(null) }
-                    else -> vm.change("Edit text") { p -> p.copy(texts = p.texts.map { if (it.id == editingText.id) styled(it).copy(text = d.text.trim()) else it }) }
-                }
-            }
-        }
-    }
-    ask?.let { a ->
-        var value by remember(a) {
-            mutableStateOf(
-                when (a) {
-                    is TextAsk.EditText -> a.text
-                    is TextAsk.EditCaption -> a.text
-                    else -> ""
-                },
-            )
-        }
-        AlertDialog(
-            onDismissRequest = { ask = null },
-            title = { Text(when (a) { TextAsk.NewText -> "Text on the video"; TextAsk.NewCaption -> "New caption"; is TextAsk.EditText -> "Edit text"; is TextAsk.EditCaption -> "Edit caption" }) },
-            text = {
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it },
-                    textStyle = RtType.body.copy(color = RtColors.TextPrimary),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    when (a) {
-                        TextAsk.NewText -> if (value.isNotBlank()) vm.addText(value)
-                        TextAsk.NewCaption -> if (value.isNotBlank()) vm.addCaption(value)
-                        is TextAsk.EditText -> vm.change("Edit text") { TimelineEdits.editText(it, a.id, value) }
-                        is TextAsk.EditCaption -> vm.change("Edit caption") { TimelineEdits.caption(it, a.index, a.line, value) }
-                    }
-                    ask = null
-                }) { Text("Done") }
-            },
-            dismissButton = { TextButton(onClick = { ask = null }) { Text("Cancel") } },
         )
     }
     if (discard) {

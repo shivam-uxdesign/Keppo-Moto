@@ -305,7 +305,9 @@ internal fun VolumeLinePanel(
     onMoveEnd: () -> Unit,
     onDelete: (Int) -> Unit,
     onEase: (Int, Ease) -> Unit,
-) = VolumeLinePanel(a.id, a.curve, a.durMs, { TrackEdits.levelAt(a, it) }, playheadMs, onAdd, onMove, onMoveEnd, onDelete, onEase)
+    onFade: ((inMs: Long, outMs: Long) -> Unit)? = null,
+    onFadeEnd: () -> Unit = {},
+) = VolumeLinePanel(a.id, a.curve, a.durMs, { TrackEdits.levelAt(a, it) }, playheadMs, onAdd, onMove, onMoveEnd, onDelete, onEase, a.fadeInMs to a.fadeOutMs, onFade, onFadeEnd)
 
 /** The same, for any volume line: [points] over [durMs], drawn at [levelAt] (with fades and the item's volume). */
 @Composable
@@ -320,8 +322,13 @@ internal fun VolumeLinePanel(
     onMoveEnd: () -> Unit,
     onDelete: (Int) -> Unit,
     onEase: (Int, Ease) -> Unit,
+    /** Its fades at its own start and end, dragged in from the top corners; null = no fades here. */
+    fades: Pair<Long, Long>? = null,
+    onFade: ((inMs: Long, outMs: Long) -> Unit)? = null,
+    onFadeEnd: () -> Unit = {},
 ) {
     var picked by remember(key) { mutableStateOf<Int?>(null) }
+    val fadesNow by rememberUpdatedState(fades)
     val curve by rememberUpdatedState(points)
     val dur = durMs.coerceAtLeast(1)
     val accent = RtColors.Primary
@@ -346,11 +353,30 @@ internal fun VolumeLinePanel(
                     }
                     .pointerInput(key, "drag") {
                         var k: Int? = null
+                        // A fade handle: -1 the start's, -2 the end's.
+                        var handle = 0
                         detectDragGestures(
-                            onDragStart = { o -> k = hit(o); picked = k },
-                            onDragEnd = { if (k != null) onMoveEnd(); k = null },
-                            onDragCancel = { if (k != null) onMoveEnd(); k = null },
+                            onDragStart = { o ->
+                                val f = fadesNow
+                                handle = when {
+                                    f == null || onFade == null || o.y > 56f -> 0
+                                    kotlin.math.abs(o.x - x(f.first)) < 44f -> -1
+                                    kotlin.math.abs(o.x - x(dur - f.second)) < 44f -> -2
+                                    else -> 0
+                                }
+                                if (handle == 0) { k = hit(o); picked = k }
+                            },
+                            onDragEnd = { if (handle != 0) onFadeEnd() else if (k != null) onMoveEnd(); k = null; handle = 0 },
+                            onDragCancel = { if (handle != 0) onFadeEnd() else if (k != null) onMoveEnd(); k = null; handle = 0 },
                         ) { ch, _ ->
+                            val f = fadesNow
+                            if (handle != 0 && f != null && onFade != null) {
+                                ch.consume()
+                                val most = minOf(SoundLines.MAX_FADE_MS, dur / 2)
+                                if (handle == -1) onFade(ms(ch.position.x).coerceIn(0, most), f.second)
+                                else onFade(f.first, (dur - ms(ch.position.x)).coerceIn(0, most))
+                                return@detectDragGestures
+                            }
                             val kk = k ?: return@detectDragGestures
                             ch.consume()
                             onMove(kk, ms(ch.position.x), level(ch.position.y))
@@ -372,6 +398,12 @@ internal fun VolumeLinePanel(
                 curve.forEachIndexed { k, pnt ->
                     drawCircle(if (k == picked) Color.White else accent, radius = if (k == picked) 11f else 8f, center = androidx.compose.ui.geometry.Offset(x(pnt.atMs), y(pnt.level)))
                 }
+                // The fade handles: small tabs on the top edge, at where each fade ends.
+                fades?.takeIf { onFade != null }?.let { (fi, fo) ->
+                    listOf(x(fi), x(dur - fo)).forEach { hx ->
+                        drawRoundRect(Color.White, topLeft = androidx.compose.ui.geometry.Offset(hx - 10f, 2f), size = androidx.compose.ui.geometry.Size(20f, 16f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(5f))
+                    }
+                }
             }
         }
         val k = picked?.takeIf { it < points.size }
@@ -390,6 +422,12 @@ internal fun VolumeLinePanel(
             Text(
                 if (points.isEmpty()) "Tap the line to add a point · drag it up or down" else "Tap a point to choose how it eases into the next · hold to delete",
                 style = RtType.caption, color = RtColors.TextSecondary,
+            )
+        }
+        fades?.takeIf { onFade != null }?.let { (fi, fo) ->
+            Text(
+                if (fi == 0L && fo == 0L) "Fade: drag a top corner's tab inward" else "Fade in ${seconds(fi)} · fade out ${seconds(fo)} · they stay at the edges when you trim",
+                style = RtType.caption, color = RtColors.TextTertiary,
             )
         }
     }

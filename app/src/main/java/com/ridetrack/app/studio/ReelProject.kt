@@ -302,6 +302,7 @@ object ReelJson {
             .apply { if (s.curve.isNotEmpty()) put("curve", curve(s.curve)) }
             .apply { s.adjust?.let { put("adjust", Adjusts.toJson(it)) } }
             .apply { s.cutout?.let { put("cutout", Cutouts.toJson(it)) } }
+            .apply { if (s.fadeInMs > 0) put("fadeIn", s.fadeInMs); if (s.fadeOutMs > 0) put("fadeOut", s.fadeOutMs) }
         is TitleSegment -> JSONObject().put("type", "title").put("dur", s.durMs)
         is StatsSegment -> JSONObject().put("type", "stats").put("dur", s.durMs)
     }
@@ -334,6 +335,8 @@ object ReelJson {
             curve = readCurve(o.optJSONArray("curve")),
             adjust = o.optJSONObject("adjust")?.let { runCatching { Adjusts.fromJson(it) }.getOrNull() },
             cutout = o.optJSONObject("cutout")?.let { runCatching { Cutouts.fromJson(it) }.getOrNull() },
+            fadeInMs = o.optLong("fadeIn"),
+            fadeOutMs = o.optLong("fadeOut"),
         )
         "title" -> TitleSegment(o.getLong("dur"))
         "stats" -> StatsSegment(o.getLong("dur"))

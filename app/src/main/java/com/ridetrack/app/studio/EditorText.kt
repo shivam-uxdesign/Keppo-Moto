@@ -100,99 +100,6 @@ internal fun ColourDots(selected: Int?, onPick: (Int?) -> Unit) {
     }
 }
 
-/** What the text composer hands back. */
-internal data class TextDraft(
-    val text: String,
-    val look: TextLook,
-    val font: FontChoice,
-    val color: Int?,
-    val size: Float,
-    val align: TextAlignment,
-    val anim: TextAnim,
-)
-
-/**
- * Typing straight on the video, like a Story: the video dims and the words are big. Above the
- * keyboard: the typeface and colour; on top: alignment, the background (look) and how it comes
- * in. The left edge sizes it.
- */
-@Composable
-internal fun TextComposer(start: TextItem?, vibe: Vibe, onCancel: () -> Unit, onDone: (TextDraft) -> Unit) {
-    var text by remember { mutableStateOf(start?.text.orEmpty()) }
-    var look by remember { mutableStateOf(start?.look ?: TextLook.STYLE) }
-    var font by remember { mutableStateOf(start?.font ?: FontChoice.STYLE) }
-    var color by remember { mutableStateOf(start?.color) }
-    var size by remember { mutableFloatStateOf(start?.size ?: 1f) }
-    var align by remember { mutableStateOf(start?.align ?: TextAlignment.CENTER) }
-    var anim by remember { mutableStateOf(start?.animIn ?: TextAnim.FADE) }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    BackHandler(onBack = onCancel)
-    val family = fontFamilyOf(font) ?: lookFamily(look, vibe)
-    // On a box the colour is the paper's and the words are black.
-    val ink = if (look == TextLook.BOX) Color.Black else color?.let { Color(it) } ?: Color.White
-    val style = TextStyle(
-        fontFamily = family,
-        fontSize = (30 * size).sp,
-        color = ink,
-        textAlign = when (align) { TextAlignment.LEFT -> TextAlign.Start; TextAlignment.CENTER -> TextAlign.Center; TextAlignment.RIGHT -> TextAlign.End },
-        shadow = if (look == TextLook.BOX) null else Shadow(Color.Black, blurRadius = 8f),
-    )
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)).clickable(enabled = false) {}.statusBarsPadding().imePadding()) {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TopWord("Cancel", onClick = onCancel)
-                Spacer(Modifier.weight(1f))
-                TopWord(when (align) { TextAlignment.LEFT -> "≡ Left"; TextAlignment.CENTER -> "≡ Centre"; TextAlignment.RIGHT -> "≡ Right" }) {
-                    align = TextAlignment.entries[(align.ordinal + 1) % TextAlignment.entries.size]
-                }
-                TopWord("A ${look.label}") { look = TextLook.entries[(look.ordinal + 1) % TextLook.entries.size] }
-                TopWord("✦ ${anim.label}") { anim = TextAnim.entries[(anim.ordinal + 1) % TextAnim.entries.size] }
-                Spacer(Modifier.weight(1f))
-                TopWord("Done", strong = true) { onDone(TextDraft(text, look, font, color, size, align, anim)) }
-            }
-            Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                EdgeSlider(
-                    ((size - 0.4f) / 2.6f).coerceIn(0f, 1f),
-                    "Size",
-                    Modifier.padding(start = 10.dp).fillMaxHeight(0.5f),
-                    onChange = { f -> size = 0.4f + f * 2.6f },
-                    onEnd = {},
-                )
-                Box(Modifier.weight(1f).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                    BasicTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        textStyle = style,
-                        cursorBrush = SolidColor(RtColors.Primary),
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus)
-                            .then(if (look == TextLook.BOX) Modifier.background(Color(color ?: android.graphics.Color.WHITE), RoundedCornerShape(10.dp)).padding(8.dp) else Modifier),
-                        decorationBox = { inner ->
-                            if (text.isEmpty()) Text("Type here", style = style.copy(color = Color.White.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth())
-                            inner()
-                        },
-                    )
-                }
-            }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    fontChoices(vibe).forEach { f ->
-                        val on = f == font
-                        Text(
-                            if (f == FontChoice.STYLE) "Style's" else f.label,
-                            style = TextStyle(fontFamily = fontFamilyOf(f) ?: lookFamily(look, vibe), fontSize = 16.sp),
-                            color = if (on) Color.Black else Color.White,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Color.White else Color.White.copy(alpha = 0.15f))
-                                .clickable { font = f }.padding(horizontal = 14.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-                ColourDots(color) { color = it }
-            }
-        }
-    }
-}
-
 @Composable
 private fun TopWord(label: String, strong: Boolean = false, onClick: () -> Unit) {
     Text(
@@ -318,6 +225,17 @@ internal fun CaptionsCard(
                         vm.note(if (n == 0) "“${from.trim()}” isn't in the captions" else "Fixed $n ${if (n == 1) "time" else "times"}")
                         from = ""; to = ""
                     }.padding(vertical = 4.dp))
+                }
+                var newLine by remember { mutableStateOf<String?>(null) }
+                val nl = newLine
+                if (nl == null) {
+                    Text("+ Line at the playhead", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable { newLine = "" }.padding(vertical = 6.dp))
+                } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SheetField(nl, "New caption", Modifier.weight(1f)) { newLine = it }
+                    Text("Done", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable {
+                        if (nl.isNotBlank()) vm.addCaption(nl)
+                        newLine = null
+                    }.padding(8.dp))
                 }
                 val starts = TimelineEdits.starts(plan)
                 plan.segments.forEachIndexed { i, seg ->

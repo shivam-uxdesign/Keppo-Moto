@@ -1,5 +1,9 @@
 package com.ridetrack.app.studio
 
+import androidx.compose.ui.focus.focusRequester
+
+import androidx.compose.runtime.LaunchedEffect
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -142,11 +146,21 @@ internal val TEXT_TABS = listOf("Type", "Font", "Colour", "Effects", "Background
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TextCardBody(t: TextItem, vibe: Vibe, tab: String, edit: (label: String, f: (TextItem) -> TextItem) -> Unit, onOpacity: (Float) -> Unit, onOpacityEnd: () -> Unit, onType: () -> Unit) {
+internal fun TextCardBody(t: TextItem, vibe: Vibe, tab: String, edit: (label: String, f: (TextItem) -> TextItem) -> Unit, onOpacity: (Float) -> Unit, onOpacityEnd: () -> Unit, onWords: (String) -> Unit) {
     when (tab) {
-        "Type" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("“${t.text}”", style = RtType.body, color = RtColors.TextPrimary)
-            CardOption("Change the words", false, Modifier.fillMaxWidth(), onClick = onType)
+        "Type" -> {
+            // Typing changes the words live on the video; Enter adds a line.
+            var words by remember(t.id) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(t.text, androidx.compose.ui.text.TextRange(t.text.length))) }
+            val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+            LaunchedEffect(t.id) { runCatching { focus.requestFocus() } }
+            androidx.compose.material3.OutlinedTextField(
+                value = words, onValueChange = { v -> words = v; if (v.text != t.text) onWords(v.text) },
+                placeholder = { Text("Type here", style = RtType.body, color = RtColors.TextTertiary) },
+                textStyle = RtType.body.copy(color = RtColors.TextPrimary, fontFamily = fontFamilyOf(t.font) ?: lookFamily(t.look, vibe) ?: RtType.body.fontFamily),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
+                minLines = 2, maxLines = 4,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
         }
         "Font" -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             fontChoices(vibe).forEach { f ->

@@ -50,6 +50,9 @@ enum class StudioStep { SETUP, WORKING, READY, EDIT, VOICE, COVER, SCRIPT }
 /** One step of making the video, as the rider sees it. */
 data class WorkStep(val label: String, val state: Int /* 0 waiting, 1 running, 2 done, 3 skipped */, val detail: String? = null)
 
+/** The voice-over takes that play in [plan]: deleted ones wait (for Undo) until the Reel is saved. */
+fun StudioState.voiceTakes(plan: StudioPlan? = this.plan): List<VoiceTake> = takes.filter { plan?.sound?.takes?.get(it.file.name)?.deleted != true }
+
 data class StudioState(
     val loading: Boolean = true,
     /** What was asked for on the way in (an idea, a Reel, your own way) has been opened, or tried. */
@@ -732,7 +735,10 @@ class StudioViewModel(
             template = old?.template,
             postedAt = old?.postedAt,
         )
-        val saved = c.reels.save(project, video, s.takes)
+        // Deleted voice-over takes go for good now.
+        val gone = s.takes.filter { t -> plan.sound.takes[t.file.name]?.deleted == true }
+        gone.forEach { it.file.delete() }
+        val saved = c.reels.save(project, video, s.takes - gone.toSet())
         _state.update { it.copy(reelId = saved.id, video = c.reels.video(saved.id), takes = c.reels.takes(saved), coverFrames = emptyList(), versions = c.reels.versions(saved.id)) }
         if (isNew && c.studio.alsoSaveToGallery) ShareImages.saveVideo(c.appContext, c.reels.video(saved.id), "Keppo Reel ${saved.id}")
         onSaved(saved)
@@ -1541,7 +1547,7 @@ class StudioViewModel(
 
     /** New text, in the look of the last text the rider styled (in this Reel). */
     /** New text at the playhead, looking like the last text; [style] then sets its look (one undo step). */
-    fun addText(text: String, style: ((TextItem) -> TextItem)? = null) {
+    fun addText(text: String, style: ((TextItem) -> TextItem)? = null): String {
         val id = newTextId()
         change("Add text") { p ->
             val added = TimelineEdits.addText(p, playheadMs, text, id)
@@ -1549,6 +1555,17 @@ class StudioViewModel(
             added.copy(texts = added.texts.map { if (it.id == id) TextTools.styled(it, like).let { t -> style?.invoke(t) ?: t } else it })
         }
         _state.update { it.copy(pick = TimelinePick.Text(id)) }
+        return id
+    }
+
+    /** A text made by the Text tool and closed empty: its steps are taken back, so nothing is left behind (not even an undo step). */
+    fun dropBlankText(id: String) {
+        val h = history ?: return
+        if (dragFrom != null) endDrag("Type text")
+        if (h.current.texts.firstOrNull { it.id == id }?.text?.isBlank() != true) return
+        while (h.canUndo && h.current.texts.any { it.id == id }) h.undo()
+        _state.update { st -> st.copy(pick = st.pick.takeUnless { it == TimelinePick.Text(id) }) }
+        publish(reload = true)
     }
     fun addCaption(text: String) = change("Add caption") { TimelineEdits.addCaption(it, playheadMs, text) }
     fun insert(b: Bit) = change("Add clip") { TimelineEdits.insert(it, b, playheadMs) }
@@ -1564,8 +1581,8 @@ class StudioViewModel(
     suspend fun previewInput(plan: StudioPlan): RenderInput? {
         val s = _state.value
         val cd = card ?: return null
-        val voice = s.takes.takeIf { it.isNotEmpty() }?.let { takes ->
-            withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-preview-voice.wav")) }
+        val voice = s.voiceTakes(plan).takeIf { it.isNotEmpty() }?.let { takes ->
+            withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-preview-voice.wav"), plan.sound.takes) }
         }
         return renderInput(plan, s, cd, voice)
     }
@@ -1852,8 +1869,8 @@ class StudioViewModel(
         c.appScope.launch {
             try {
                 val saved = c.reelMaker.keepRunning {
-                    val voice = s.takes.takeIf { it.isNotEmpty() }?.let { takes ->
-                        withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-export-voice.wav")) }
+                    val voice = s.voiceTakes(plan).takeIf { it.isNotEmpty() }?.let { takes ->
+                        withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-export-voice.wav"), plan.sound.takes) }
                     }
                     // Under shares/, so the share sheet can read them.
                     val dir = File(c.appContext.cacheDir, "shares/studio-exports").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
@@ -2003,9 +2020,10 @@ class StudioViewModel(
 
     fun stopTake() = recorder.stop()
 
+    /** Deletes a voice-over take as a change (Undo brings it back); its file goes when the Reel is saved. */
     fun deleteTake(t: VoiceTake) {
-        t.file.delete()
-        _state.update { it.copy(takes = it.takes - t, timelineVersion = it.timelineVersion + 1) }
+        change("Delete voice-over") { p -> p.copy(sound = SoundLines.editTake(p.sound, t.file.name) { it.copy(deleted = true) }) }
+        _state.update { it.copy(timelineVersion = it.timelineVersion + 1) }
     }
 
     /** Captions for takes that don't have them yet (Gemini), then the video again. */
@@ -2051,8 +2069,8 @@ class StudioViewModel(
         val idx = s.work.lastIndex
         step(idx, 1)
         val baseCard = card ?: return
-        val voice = s.takes.takeIf { it.isNotEmpty() }?.let { takes ->
-            withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-voice.wav")) }
+        val voice = s.voiceTakes(plan).takeIf { it.isNotEmpty() }?.let { takes ->
+            withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-voice.wav"), plan.sound.takes) }
         }
         val gone = plan.clips.filterNot { com.ridetrack.app.studio.storyboard.TemplateBuilder.isPlaceholder(it.bit) }.mapNotNull { it.bit.source }.distinct().filter { u -> !withContext(Dispatchers.IO) { PhoneVideos.exists(c.appContext, Uri.parse(u)) } }.toSet()
         if (gone.isNotEmpty()) {

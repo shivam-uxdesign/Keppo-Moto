@@ -98,10 +98,13 @@ class EditorPreview(context: Context) {
     private fun applyLevel() {
         val i = player.currentMediaItemIndex
         val curve = curves.getOrNull(i).orEmpty()
-        val line = if (curve.isEmpty()) 1f else VolumeCurve.at(curve, positionMs() - starts.getOrElse(i) { 0L })
+        val local = positionMs() - starts.getOrElse(i) { 0L }
+        val line = if (curve.isEmpty()) 1f else VolumeCurve.at(curve, local)
+        // Its own fades at its edges.
+        val edge = (plan?.segments?.getOrNull(i) as? ClipSegment)?.let { c -> SoundLines.edge(local, c.durMs, c.fadeInMs, c.fadeOutMs) } ?: 1f
         // The Sound card's voice line and fades on the clips' sound.
         val shape = plan?.sound?.takeUnless { it.empty }?.let { SoundLines.level(it, TrackKind.CLIPS, positionMs(), plan?.totalMs ?: 0L) } ?: 1f
-        player.volume = (volumes.getOrElse(i) { 1f } * line * shape * level).coerceIn(0f, 1f)
+        player.volume = (volumes.getOrElse(i) { 1f } * line * edge * shape * level).coerceIn(0f, 1f)
     }
 
     /** Loads [p] and goes to [atMs] (Reel time). */
@@ -190,7 +193,7 @@ class EditorPreview(context: Context) {
     /** Keeps the sound tracks with the picture (call often while playing); [force] jumps it there now. */
     fun syncSound(force: Boolean = false) {
         // The clip's volume line follows the playhead (called often enough to sound smooth).
-        if (curves.getOrNull(player.currentMediaItemIndex)?.isNotEmpty() == true || plan?.sound?.empty == false) applyLevel()
+        if (curves.getOrNull(player.currentMediaItemIndex)?.isNotEmpty() == true || plan?.sound?.empty == false || plan?.segments?.any { it is ClipSegment && (it.fadeInMs > 0 || it.fadeOutMs > 0) } == true) applyLevel()
         if (sound.mediaItemCount == 0) return
         val at = positionMs()
         if (force || abs(sound.currentPosition - at) > DRIFT_MS) sound.seekTo(at)

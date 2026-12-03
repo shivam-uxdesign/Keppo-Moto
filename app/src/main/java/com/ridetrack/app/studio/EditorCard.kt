@@ -1,5 +1,9 @@
 package com.ridetrack.app.studio
 
+import androidx.compose.foundation.layout.ime
+
+import androidx.compose.foundation.layout.WindowInsets
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -75,6 +79,21 @@ import kotlin.math.roundToInt
 /** A card's height: S (40% of the screen), M (50%), or K (typing: the keyboard sets the rest). */
 internal enum class CardSize(val share: Float) { S(0.40f), M(0.50f), K(0.34f) }
 
+/** A K card's own height above the keyboard: its tabs and the words. */
+internal const val K_CARD_DP = 196f
+
+/** The keyboard's height, kept in prefs once seen, so even the first K card doesn't jump (300 dp until known). */
+@Composable
+internal fun rememberKeyboardDp(imeDp: androidx.compose.ui.unit.Dp): Float {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("studio_ui", android.content.Context.MODE_PRIVATE) }
+    var kb by remember { androidx.compose.runtime.mutableFloatStateOf(prefs.getFloat("keyboard_dp", 300f)) }
+    LaunchedEffect(imeDp) {
+        if (imeDp.value > 120f && kotlin.math.abs(imeDp.value - kb) > 1f) { kb = imeDp.value; prefs.edit().putFloat("keyboard_dp", kb).apply() }
+    }
+    return kb
+}
+
 /** Emphasized decelerate (cards rising) and accelerate (cards leaving). */
 internal val EaseRise = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 internal val EaseLeave = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
@@ -119,7 +138,10 @@ internal fun EditorCard(
 ) {
     val density = LocalDensity.current
     val screenDp = LocalConfiguration.current.screenHeightDp
-    val cardH = (screenDp * size.share).dp
+    // K (typing): a fixed card on the keyboard; when the keyboard goes, the card takes its place, so the two keep one height.
+    val imeDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val kbDp = rememberKeyboardDp(imeDp)
+    val cardH = if (size == CardSize.K) (K_CARD_DP + (kbDp - imeDp.value).coerceAtLeast(0f)).dp else (screenDp * size.share).dp
     val cardPx = with(density) { cardH.toPx() }
     val scope = rememberCoroutineScope()
     val done by rememberUpdatedState(onDone)

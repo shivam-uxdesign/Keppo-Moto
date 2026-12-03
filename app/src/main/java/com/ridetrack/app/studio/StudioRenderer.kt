@@ -301,7 +301,7 @@ class StudioRenderer(private val context: Context) {
             val music = EditedMediaItem.Builder(MediaItem.fromUri(uri))
                 .setRemoveVideo(true)
                 // The song fades in and out at the ends, and dips while the rider talks.
-                .setEffects(Effects(listOf(GainProcessor { us -> MUSIC_LEVEL * g * duck(us) * fade(us / 1000, total) * line(TrackKind.MUSIC, us / 1000) }), emptyList()))
+                .setEffects(Effects(listOf(GainProcessor { us -> MUSIC_LEVEL * g * duck(us) * fade(us / 1000, total) * line(TrackKind.MUSIC, us / 1000) * VolumeCurve.at(shape.musicLine, us / 1000) }), emptyList()))
                 .build()
             sequences += EditedMediaItemSequence(listOf(music), true)
         }
@@ -539,8 +539,10 @@ class StudioRenderer(private val context: Context) {
         val g = plan.mix.gain(TrackKind.CLIPS)
         // The clip's own volume line, if the rider drew one.
         val curve = (seg as? ClipSegment)?.curve.orEmpty()
+        val fin = (seg as? ClipSegment)?.fadeInMs ?: 0L
+        val fout = (seg as? ClipSegment)?.fadeOutMs ?: 0L
         val total = plan.totalMs
-        val audio = GainProcessor { us -> level * g * VolumeCurve.at(curve, us / 1000) * fade(us / 1000, dur, 60) * underVoice(us) * SoundLines.level(plan.sound, TrackKind.CLIPS, segStart + us / 1000, total) }
+        val audio = GainProcessor { us -> level * g * VolumeCurve.at(curve, us / 1000) * SoundLines.edge(us / 1000, dur, fin, fout) * fade(us / 1000, dur, 60) * underVoice(us) * SoundLines.level(plan.sound, TrackKind.CLIPS, segStart + us / 1000, total) }
         // A still or a reversed copy has no sound of its own (silence fills in).
         val silent = cs?.still != null || (cs?.reverse != null && File(cs.reverse).isFile)
         if (!sound || silent) {

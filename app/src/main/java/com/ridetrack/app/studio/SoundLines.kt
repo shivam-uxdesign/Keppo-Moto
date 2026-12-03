@@ -27,11 +27,56 @@ data class SoundShape(
     val ducked: Set<TrackKind>? = null,
     /** How far they dip (0..1 of their level); null = as before. */
     val duckLevel: Float? = null,
+    /** Each voice-over take's own sound, by its file's name. */
+    val takes: Map<String, TakeSound> = emptyMap(),
+    /** The music track's own volume line (Reel time; empty = steady). */
+    val musicLine: List<VolumePoint> = emptyList(),
 ) {
     val empty: Boolean get() = this == SoundShape()
 }
 
+/**
+ * A voice-over take's own sound: its level, fades at its own start and end, a volume line from its
+ * start; [deleted] takes stay on disk until the Reel is saved, so Undo brings them back.
+ */
+data class TakeSound(
+    val level: Float = 1f,
+    val fadeInMs: Long = 0,
+    val fadeOutMs: Long = 0,
+    val curve: List<VolumePoint> = emptyList(),
+    val deleted: Boolean = false,
+)
+
 object SoundLines {
+    /** A fade at an item's own edges: 0 at its start or end, 1 once [inMs] / [outMs] in. */
+    fun edge(localMs: Long, durMs: Long, inMs: Long, outMs: Long): Float {
+        var f = 1f
+        if (inMs > 0) f *= (localMs.toFloat() / inMs).coerceIn(0f, 1f)
+        if (outMs > 0) f *= ((durMs - localMs).toFloat() / outMs).coerceIn(0f, 1f)
+        return f
+    }
+
+    /** A take's level at [localMs] of it: level, line and its own fades. */
+    fun take(t: TakeSound?, localMs: Long, durMs: Long): Float =
+        if (t == null) 1f else t.level * VolumeCurve.at(t.curve, localMs) * edge(localMs, durMs, t.fadeInMs, t.fadeOutMs)
+
+    /** [pts] with a point at [atMs] (one within [nearMs] replaced), sorted. */
+    fun addTo(pts: List<VolumePoint>, atMs: Long, level: Float, nearMs: Long = 80): List<VolumePoint> =
+        (pts.filter { kotlin.math.abs(it.atMs - atMs) > nearMs } + VolumePoint(atMs.coerceAtLeast(0), level.coerceIn(0f, 1.5f), Ease.SMOOTH)).sortedBy { it.atMs }
+
+    /** Point [i] of [pts] moved, kept between its neighbours. */
+    fun moveIn(pts: List<VolumePoint>, i: Int, atMs: Long, level: Float): List<VolumePoint> {
+        if (i !in pts.indices) return pts
+        val lo = pts.getOrNull(i - 1)?.atMs?.plus(20) ?: 0L
+        val hi = pts.getOrNull(i + 1)?.atMs?.minus(20) ?: Long.MAX_VALUE
+        return pts.mapIndexed { k, q -> if (k == i) q.copy(atMs = atMs.coerceIn(lo, maxOf(lo, hi)), level = level.coerceIn(0f, 1.5f)) else q }
+    }
+
+    fun deleteIn(pts: List<VolumePoint>, i: Int) = pts.filterIndexed { k, _ -> k != i }
+    fun easeIn(pts: List<VolumePoint>, i: Int, e: Ease) = pts.mapIndexed { k, q -> if (k == i) q.copy(ease = e) else q }
+
+    fun editTake(s: SoundShape, file: String, f: (TakeSound) -> TakeSound): SoundShape = s.copy(takes = s.takes + (file to f(s.takes[file] ?: TakeSound())))
+
     /** The tracks that dip while talking, before the rider chose. */
     val DUCKED_BEFORE = setOf(TrackKind.ENGINE, TrackKind.MUSIC)
     const val MAX_FADE_MS = 5_000L
@@ -105,7 +150,14 @@ object SoundLines {
         if (s.fadeOut.isNotEmpty()) put("out", JSONObject().apply { s.fadeOut.forEach { (k, v) -> put(k.name, v) } })
         s.ducked?.let { d -> put("ducked", JSONArray(d.map { it.name })) }
         s.duckLevel?.let { put("duckLevel", it.toDouble()) }
+        if (s.musicLine.isNotEmpty()) put("musicLine", points(s.musicLine))
+        if (s.takes.isNotEmpty()) put("takes", JSONObject().apply {
+            s.takes.forEach { (f, t) -> put(f, JSONObject().put("level", t.level.toDouble()).put("in", t.fadeInMs).put("out", t.fadeOutMs).put("curve", points(t.curve)).put("deleted", t.deleted)) }
+        })
     }
+
+    private fun points(pts: List<VolumePoint>) = JSONArray().apply { pts.forEach { p -> put(JSONObject().put("at", p.atMs).put("l", p.level.toDouble()).put("e", p.ease.name)) } }
+    private fun readPoints(a: JSONArray?): List<VolumePoint> = a?.let { (0 until it.length()).map { i -> it.getJSONObject(i).let { p -> VolumePoint(p.getLong("at"), p.optDouble("l", 1.0).toFloat(), Ease.entries.firstOrNull { e -> e.name == p.optString("e") } ?: Ease.SMOOTH) } } }.orEmpty()
 
     fun fromJson(o: JSONObject?): SoundShape {
         if (o == null) return SoundShape()
@@ -122,6 +174,12 @@ object SoundLines {
             fadeOut = kinds(o.optJSONObject("out")),
             ducked = o.optJSONArray("ducked")?.let { a -> (0 until a.length()).mapNotNull { i -> TrackKind.entries.firstOrNull { it.name == a.optString(i) } }.toSet() },
             duckLevel = if (o.has("duckLevel")) o.optDouble("duckLevel").toFloat() else null,
+            musicLine = readPoints(o.optJSONArray("musicLine")),
+            takes = o.optJSONObject("takes")?.let { m ->
+                m.keys().asSequence().associateWith { f ->
+                    m.getJSONObject(f).let { t -> TakeSound(t.optDouble("level", 1.0).toFloat(), t.optLong("in"), t.optLong("out"), readPoints(t.optJSONArray("curve")), t.optBoolean("deleted")) }
+                }
+            }.orEmpty(),
         )
     }
 }

@@ -547,7 +547,7 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
                 date = ride.firstOrNull()?.timeMillis?.let { java.text.SimpleDateFormat("d MMM yyyy", Locale.US).format(java.util.Date(it)) },
             ),
             voice = voice,
-            voiceLines = s.takes.flatMap { t -> t.lines.map { it.copy(startMs = it.startMs + t.startMs, endMs = it.endMs + t.startMs) } },
+            voiceLines = s.voiceTakes(plan).flatMap { t -> t.lines.map { it.copy(startMs = it.startMs + t.startMs, endMs = it.endMs + t.startMs) } },
         )
     }
 

@@ -1,5 +1,7 @@
 package com.ridetrack.app.studio
 
+import androidx.compose.ui.layout.onSizeChanged
+
 import androidx.compose.ui.draw.clipToBounds
 import com.ridetrack.app.ui.format.Units
 import androidx.activity.compose.BackHandler
@@ -230,6 +232,10 @@ internal fun Placed(
     selected: Boolean,
     onSelect: () -> Unit,
     onDone: (dx: Float, dy: Float, zoom: Float, turn: Float) -> Unit,
+    /** More lines across (0..1 down the video) it snaps to: the caption line, the safe area's edges. */
+    ySnaps: List<Float> = emptyList(),
+    /** A corner knob on the selected one: drag it to size and turn with one finger. */
+    knob: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -243,18 +249,24 @@ internal fun Placed(
         var onX by remember { mutableStateOf(false) }
         var onY by remember { mutableStateOf(false) }
         var level by remember { mutableStateOf(true) }
+        var moving by remember { mutableStateOf(false) }
+        var onLine by remember { mutableStateOf<Float?>(null) }
+        var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
         val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
         val near = with(LocalDensity.current) { 10.dp.toPx() }
         if (onX) Box(Modifier.align(Alignment.Center).width(1.dp).fillMaxHeight().background(Color(0xFFF2D94E)))
         if (onY) Box(Modifier.align(Alignment.Center).height(1.dp).fillMaxWidth().background(Color(0xFFF2D94E)))
+        onLine?.let { ly -> Box(Modifier.offset { IntOffset(0, (ly * hPx).roundToInt()) }.height(1.dp).fillMaxWidth().background(Color(0xFFF2D94E))) }
         Box(
             Modifier.align(Alignment.Center)
                 .offset { IntOffset(((x - 0.5f) * wPx + dx).roundToInt(), ((y - 0.5f) * hPx + dy).roundToInt()) }
+                .onSizeChanged { box = it }
                 .graphicsLayer { scaleX = scale * z; scaleY = scale * z; rotationZ = rotation + r }
                 .clickable(role = Role.Button, onClickLabel = "Select", onClick = onSelect)
                 .pointerInput(selected) {
                     if (!selected) return@pointerInput
                     detectTransformGestures { _, pan, zoom, turn ->
+                        moving = true
                         dx += pan.x * scale * z
                         dy += pan.y * scale * z
                         z = (z * zoom).coerceIn(0.2f, 5f)
@@ -266,6 +278,11 @@ internal fun Placed(
                         if ((sx && !onX) || (sy && !onY)) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                         if (sx) dx -= cx
                         if (sy) dy -= cy
+                        // The other lines across: the caption line, the safe area's top and bottom.
+                        val line = if (sy) null else ySnaps.firstOrNull { abs((y + dy / hPx - it) * hPx) < near }
+                        if (line != null && line != onLine) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                        if (line != null) dy = (line - y) * hPx
+                        onLine = line
                         onX = sx; onY = sy
                         // Straight: within 3° of level, it sits level.
                         val ang = ((rotation + r) % 360f + 360f) % 360f
@@ -283,11 +300,51 @@ internal fun Placed(
                         do {
                             val e = awaitPointerEvent()
                         } while (e.changes.any { it.pressed })
-                        onX = false; onY = false
+                        onX = false; onY = false; moving = false; onLine = null
                         if (dx != 0f || dy != 0f || z != 1f || r != 0f) onDone(dx / wPx, dy / hPx, z, r)
                     }
                 },
         ) { content() }
+        // The corner knob: its bottom-right corner, turned with it; dragging it sizes and turns about the middle.
+        if (selected && knob && box.width > 0) {
+            val half = androidx.compose.ui.geometry.Offset(box.width / 2f, box.height / 2f)
+            fun corner(): androidx.compose.ui.geometry.Offset {
+                val k = scale * z
+                val a = Math.toRadians((rotation + r).toDouble())
+                val vx = half.x * k
+                val vy = half.y * k
+                return androidx.compose.ui.geometry.Offset((vx * kotlin.math.cos(a) - vy * kotlin.math.sin(a)).toFloat(), (vx * kotlin.math.sin(a) + vy * kotlin.math.cos(a)).toFloat())
+            }
+            val c = corner()
+            Box(
+                Modifier.align(Alignment.Center)
+                    .offset { IntOffset(((x - 0.5f) * wPx + dx + c.x).roundToInt(), ((y - 0.5f) * hPx + dy + c.y).roundToInt()) }
+                    .size(28.dp).clip(CircleShape).background(Color.White).border(2.dp, RtColors.Primary, CircleShape)
+                    .pointerInput(Unit) {
+                        var v0 = androidx.compose.ui.geometry.Offset.Zero
+                        var p = androidx.compose.ui.geometry.Offset.Zero
+                        var z0 = 1f
+                        var r0 = 0f
+                        detectDragGestures(
+                            onDragStart = { v0 = corner(); p = v0; z0 = z; r0 = r; moving = true },
+                            onDragEnd = { moving = false; if (z != 1f || r != 0f || dx != 0f || dy != 0f) onDone(dx / wPx, dy / hPx, z, r) },
+                            onDragCancel = { moving = false },
+                        ) { ch, d ->
+                            ch.consume()
+                            p += d
+                            val len0 = v0.getDistance().coerceAtLeast(1f)
+                            z = (z0 * p.getDistance() / len0).coerceIn(0.2f, 5f)
+                            r = r0 + Math.toDegrees((kotlin.math.atan2(p.y, p.x) - kotlin.math.atan2(v0.y, v0.x)).toDouble()).toFloat()
+                        }
+                    },
+            )
+        }
+        // Where it is while it moves: across and down from the middle, its turn and its size.
+        if (moving) Text(
+            String.format(java.util.Locale.US, "↔ %d  ↕ %d  %d°  %.1f×", (((x - 0.5f) * wPx + dx) / wPx * 100).roundToInt(), (((y - 0.5f) * hPx + dy) / hPx * 100).roundToInt(), (rotation + r).roundToInt(), scale * z),
+            style = RtType.caption, color = Color.White,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }
 

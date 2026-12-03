@@ -105,6 +105,9 @@ data class ClipSegment(
     val adjust: Adjust? = null,
     /** The rider cut out from the background (Auto or a followed box); null = none. */
     val cutout: Cutout? = null,
+    /** Its own sound fading in at its start and out at its end (ms; 0 = none). */
+    val fadeInMs: Long = 0,
+    val fadeOutMs: Long = 0,
 ) : Segment {
     /** How much of the clip this plays, in its own ms (more than [durMs] when sped up). */
     val sourceMs: Long get() = if (still != null) 0 else Speed.sourceMs(durMs, speed, steps)
@@ -227,6 +230,8 @@ data class Transition(
     val length: TransitionLength = TransitionLength.NORMAL,
     /** The rider's own length in ms (150–2000); null = [length] with the vibe's timing. */
     val customMs: Long? = null,
+    /** Set on this one cut (not by the Reel-wide Transitions tab), so Reel-wide changes leave it. */
+    val byHand: Boolean = false,
 ) {
     /** How long it takes across the cut with [vibe]'s timing. */
     fun ms(vibe: Vibe): Long = customMs ?: ((kind.on(vibe).baseMs ?: vibe.transitionMs) * length.factor).toLong()
@@ -372,12 +377,13 @@ object LookJson {
         )
     } ?: CaptionLook()
 
-    fun transition(t: Transition): org.json.JSONObject = org.json.JSONObject().put("kind", t.kind.name).put("length", t.length.name).put("ms", t.customMs ?: org.json.JSONObject.NULL)
+    fun transition(t: Transition): org.json.JSONObject = org.json.JSONObject().put("kind", t.kind.name).put("length", t.length.name).put("ms", t.customMs ?: org.json.JSONObject.NULL).apply { if (t.byHand) put("hand", true) }
 
     fun transition(o: org.json.JSONObject): Transition = Transition(
         TransitionKind.entries.firstOrNull { it.name == o.optString("kind") } ?: TransitionKind.STYLE,
         TransitionLength.entries.firstOrNull { it.name == o.optString("length") } ?: TransitionLength.NORMAL,
         if (o.isNull("ms") || !o.has("ms")) null else o.getLong("ms").coerceIn(100, 2_000),
+        o.optBoolean("hand"),
     )
 }
 

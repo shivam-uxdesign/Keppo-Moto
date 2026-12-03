@@ -21,7 +21,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** The Sound card's tabs: it works on one sound (the one selected on the timeline). */
-internal val SOUND_ITEM_TABS = listOf("Volume", "Fades", "Ducking", "Add")
+internal val SOUND_ITEM_TABS = listOf("Volume", "Ducking", "Add")
 
 /** The one sound the Sound card is on. */
 internal sealed interface SoundTarget {
@@ -87,24 +87,28 @@ internal fun SoundItemBody(
             }
             Text("A clip's own sound: select the clip, then Detach sound. It can then run past its cut.", style = RtType.caption, color = RtColors.TextSecondary)
         }
-        "Fades" -> FadesTab(target, vm, plan, act)
         else -> VolumeTab(target, vm, s, plan, posMs)
     }
     if (target == null && tab != "Ducking" && tab != "Add") {
         Text("Tap a sound on the timeline: a clip, a song, the engine or a voice-over.", style = RtType.caption, color = RtColors.TextSecondary)
     }
     // Reel-wide voice and engine lines from before: they still play; they can go, not be edited.
-    if (tab == "Volume" && plan.sound.lines.values.any { it.isNotEmpty() }) {
+    val olderFades = (plan.sound.fadeIn + plan.sound.fadeOut).filter { (k, v) -> k != TrackKind.MUSIC && v > 0 }
+    if (tab == "Volume" && (plan.sound.lines.values.any { it.isNotEmpty() } || olderFades.isNotEmpty())) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Older Reel-wide voice and engine lines still play", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+            Text("Older Reel-wide lines and fades still play", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
             Text(
                 "Remove", style = RtType.button, color = RtColors.Primary,
-                modifier = Modifier.wrapContentWidth().clickableText { act.setShape("Remove older lines") { it.copy(lines = emptyMap()) }; onNote("Older lines removed") },
+                modifier = Modifier.wrapContentWidth().clickableText {
+                    act.setShape("Remove older lines and fades") { sh -> sh.copy(lines = emptyMap(), fadeIn = sh.fadeIn.filterKeys { it == TrackKind.MUSIC }, fadeOut = sh.fadeOut.filterKeys { it == TrackKind.MUSIC }) }
+                    onNote("Older lines and fades removed")
+                },
             )
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun VolumeTab(target: SoundTarget?, vm: StudioViewModel, s: StudioState, plan: StudioPlan, posMs: Long) {
     when (target) {
@@ -123,12 +127,15 @@ private fun VolumeTab(target: SoundTarget?, vm: StudioViewModel, s: StudioState,
                 Switch(plan.mix.cleanVoice, onCheckedChange = { on -> vm.change("Clean voice") { TrackEdits.cleanVoice(it, on) } }, colors = SwitchDefaults.colors(checkedTrackColor = RtColors.Primary))
             }
             VolumeLinePanel(
-                "clip-$i", c.curve, c.durMs, { t -> c.volume * VolumeCurve.at(c.curve, t) }, posMs - clipStart,
+                "clip-$i", c.curve, c.durMs, { t -> c.volume * VolumeCurve.at(c.curve, t) * SoundLines.edge(t, c.durMs, c.fadeInMs, c.fadeOutMs) }, posMs - clipStart,
                 onAdd = { at, level -> vm.change("Volume point") { TimelineEdits.addClipPoint(it, i, at, level) } },
                 onMove = { k, at, level -> vm.drag { TimelineEdits.moveClipPoint(it, i, k, at, level) } },
                 onMoveEnd = { vm.endDrag("Volume point") },
                 onDelete = { k -> vm.change("Delete point") { TimelineEdits.deleteClipPoint(it, i, k) } },
                 onEase = { k, e -> vm.change("Ease: ${e.label}") { TimelineEdits.easeClipPoint(it, i, k, e) } },
+                fades = c.fadeInMs to c.fadeOutMs,
+                onFade = { fi, fo -> vm.drag { p -> p.copy(segments = p.segments.mapIndexed { k, sg -> if (k == i && sg is ClipSegment) sg.copy(fadeInMs = fi, fadeOutMs = fo) else sg }) } },
+                onFadeEnd = { vm.endDrag("Fade") },
             )
         }
         is SoundTarget.Item -> {
@@ -143,44 +150,53 @@ private fun VolumeTab(target: SoundTarget?, vm: StudioViewModel, s: StudioState,
                 onMoveEnd = { vm.endDrag("Volume point") },
                 onDelete = { k -> vm.change("Delete point") { TrackEdits.deleteVolumePoint(it, a.id, k) } },
                 onEase = { k, e -> vm.change("Ease: ${e.label}") { TrackEdits.easePoint(it, a.id, k, e) } },
+                onFade = { fi, fo -> vm.drag { TrackEdits.fade(it, a.id, fi, fo) } },
+                onFadeEnd = { vm.endDrag("Fade") },
             )
-        }
-        is SoundTarget.Take, SoundTarget.Music -> {
-            val k = if (target is SoundTarget.Take) TrackKind.VOICE_OVER else TrackKind.MUSIC
-            Level(plan.mix.volume(k), onChange = { v -> vm.drag { p -> p.copy(mix = SoundLines.volume(p.mix, setOf(k), v)) } }, onEnd = { vm.endDrag("Volume") })
-            MuteRow(plan.mix.volume(k) == 0f) { m -> vm.change(if (m) "Mute" else "Unmute") { p -> p.copy(mix = SoundLines.volume(p.mix, setOf(k), if (m) 0f else 1f)) } }
-            Text(
-                if (target is SoundTarget.Take) "The level is the same for every voice-over take (${s.takes.size})." else "The music's level for the whole Reel.",
-                style = RtType.caption, color = RtColors.TextTertiary,
-            )
-        }
-    }
-}
-
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun FadesTab(target: SoundTarget?, vm: StudioViewModel, plan: StudioPlan, act: SoundActions) {
-    when (target) {
-        null -> Unit
-        is SoundTarget.Item -> {
-            val a = plan.audio.firstOrNull { it.id == target.id } ?: return
-            Text("At this sound's own start and end", style = RtType.caption, color = RtColors.TextSecondary)
-            Text("Fade in", style = RtType.caption, color = RtColors.TextSecondary)
-            PrecisionDial(a.fadeInMs / 1000f, 0f..3f, 0.01f, { secs((it * 1000).toLong()) }, snaps = listOf(0f, 1f), onChange = { x -> vm.drag { TrackEdits.fade(it, a.id, (x * 1000).toLong(), a.fadeOutMs) } }, onEnd = { vm.endDrag("Fade in") })
-            Text("Fade out", style = RtType.caption, color = RtColors.TextSecondary)
-            PrecisionDial(a.fadeOutMs / 1000f, 0f..3f, 0.01f, { secs((it * 1000).toLong()) }, snaps = listOf(0f, 1f), onChange = { x -> vm.drag { TrackEdits.fade(it, a.id, a.fadeInMs, (x * 1000).toLong()) } }, onEnd = { vm.endDrag("Fade out") })
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (a.fadeInMs > 0 || a.fadeOutMs > 0) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FadeShape.entries.forEach { sh -> CardOption(sh.label, a.fadeShape == sh, Modifier.width(96.dp)) { vm.change("Fade shape") { TrackEdits.fadeShape(it, a.id, sh) } } }
             }
         }
-        else -> {
-            val k = when (target) { is SoundTarget.Take -> TrackKind.VOICE_OVER; SoundTarget.Music -> TrackKind.MUSIC; else -> TrackKind.CLIPS }
-            val shape = plan.sound
-            Text("${k.label} runs the whole Reel: it fades at the Reel's start and end", style = RtType.caption, color = RtColors.TextSecondary)
-            Text("Fade in", style = RtType.caption, color = RtColors.TextSecondary)
-            PrecisionDial((shape.fadeIn[k] ?: 0L) / 1000f, 0f..5f, 0.01f, { secs((it * 1000).toLong()) }, snaps = listOf(0f, 1f), onChange = { x -> act.dragShape { s -> s.copy(fadeIn = s.fadeIn + (k to (x * 1000).toLong())) } }, onEnd = { act.end("Fade in") })
-            Text("Fade out", style = RtType.caption, color = RtColors.TextSecondary)
-            PrecisionDial((shape.fadeOut[k] ?: 0L) / 1000f, 0f..5f, 0.01f, { secs((it * 1000).toLong()) }, snaps = listOf(0f, 1f), onChange = { x -> act.dragShape { s -> s.copy(fadeOut = s.fadeOut + (k to (x * 1000).toLong())) } }, onEnd = { act.end("Fade out") })
+        is SoundTarget.Take -> {
+            val t = s.takes.getOrNull(target.index) ?: return
+            val f = t.file.name
+            val ts = plan.sound.takes[f] ?: TakeSound()
+            fun drag(g: (TakeSound) -> TakeSound) = vm.drag { p -> p.copy(sound = SoundLines.editTake(p.sound, f, g)) }
+            fun set(label: String, g: (TakeSound) -> TakeSound) = vm.change(label) { p -> p.copy(sound = SoundLines.editTake(p.sound, f, g)) }
+            Level(ts.level, onChange = { v -> drag { it.copy(level = v) } }, onEnd = { vm.endDrag("Volume") })
+            MuteRow(ts.level == 0f) { m -> set(if (m) "Mute" else "Unmute") { it.copy(level = if (m) 0f else 1f) } }
+            VolumeLinePanel(
+                "take-$f", ts.curve, t.durMs, { ms -> SoundLines.take(ts, ms, t.durMs) }, posMs - t.startMs,
+                onAdd = { at, level -> set("Volume point") { it.copy(curve = SoundLines.addTo(it.curve, at, level)) } },
+                onMove = { k, at, level -> drag { it.copy(curve = SoundLines.moveIn(it.curve, k, at, level)) } },
+                onMoveEnd = { vm.endDrag("Volume point") },
+                onDelete = { k -> set("Delete point") { it.copy(curve = SoundLines.deleteIn(it.curve, k)) } },
+                onEase = { k, e -> set("Ease: ${e.label}") { it.copy(curve = SoundLines.easeIn(it.curve, k, e)) } },
+                fades = ts.fadeInMs to ts.fadeOutMs,
+                onFade = { fi, fo -> drag { it.copy(fadeInMs = fi, fadeOutMs = fo) } },
+                onFadeEnd = { vm.endDrag("Fade") },
+            )
+        }
+        SoundTarget.Music -> {
+            val k = TrackKind.MUSIC
+            val total = plan.totalMs
+            fun dragLine(g: (List<VolumePoint>) -> List<VolumePoint>) = vm.drag { p -> p.copy(sound = p.sound.copy(musicLine = g(p.sound.musicLine))) }
+            fun setLine(label: String, g: (List<VolumePoint>) -> List<VolumePoint>) = vm.change(label) { p -> p.copy(sound = p.sound.copy(musicLine = g(p.sound.musicLine))) }
+            Level(plan.mix.volume(k), onChange = { v -> vm.drag { p -> p.copy(mix = SoundLines.volume(p.mix, setOf(k), v)) } }, onEnd = { vm.endDrag("Volume") })
+            MuteRow(plan.mix.volume(k) == 0f) { m -> vm.change(if (m) "Mute" else "Unmute") { p -> p.copy(mix = SoundLines.volume(p.mix, setOf(k), if (m) 0f else 1f)) } }
+            val fi = plan.sound.fadeIn[k] ?: 0L
+            val fo = plan.sound.fadeOut[k] ?: 0L
+            VolumeLinePanel(
+                "music", plan.sound.musicLine, total, { ms -> VolumeCurve.at(plan.sound.musicLine, ms) * SoundLines.edge(ms, total, fi, fo) }, posMs,
+                onAdd = { at, level -> setLine("Volume point") { SoundLines.addTo(it, at, level) } },
+                onMove = { i, at, level -> dragLine { SoundLines.moveIn(it, i, at, level) } },
+                onMoveEnd = { vm.endDrag("Volume point") },
+                onDelete = { i -> setLine("Delete point") { SoundLines.deleteIn(it, i) } },
+                onEase = { i, e -> setLine("Ease: ${e.label}") { SoundLines.easeIn(it, i, e) } },
+                fades = fi to fo,
+                onFade = { a, b -> vm.drag { p -> p.copy(sound = SoundLines.fades(p.sound, setOf(k), a, b)) } },
+                onFadeEnd = { vm.endDrag("Fade") },
+            )
         }
     }
 }
