@@ -819,6 +819,30 @@ Every phase:
 - Studio runs Auto on the hook clip after the Reel is made, and offers the result in **Studio suggests** ("Put the title behind you?"), or applies it on its own if the owner chooses that in open question 3.
 - **Test:** across 10 real rides, how often Auto finds the rider well enough.
 
+#### Phase 8, part 2: Audio FX (decided 3 Dec)
+The owner wants real control over sound: everything manual, with sliders; anything found automatically is only marked for the rider to decide. No mic sync.
+
+**Where:** a new **Audio FX** tab in the Sound card, for the selected sound (clip, take, engine, music, detached sound). Not "Sound FX": in Edits and CapCut that is a sound-effects library, which we don't add. The tab is a list of rows, each with an on switch; tapping a row opens its controls inside the card (‹ back, P5).
+1. **Noise:** amount 0–100 %; "Learn from here" (mark a quiet stretch).
+2. **Wind:** low-cut (off / 80 / 120 / 180 Hz) and a gust tamer (a fast compressor on the lows only), amount.
+3. **Voice ↔ Background:** two levels, so the rider picks how much engine stays under the voice.
+4. **EQ:** presets Helmet voice, Clear voice, Engine weight, Exhaust, Phone mic; a 5-band curve to drag.
+5. **Even out** (compressor, amount) and **Soften S** (de-esser, amount).
+6. **Fix a sound:** a zoomable waveform and spectrogram of the sound; horns found are marked (today's horn finder, `EngineNoises`, run on every sound); a box can be drawn round any sound. Each: Keep / Lower by X dB / Fill from around. The card says plainly that a horn over speech can't be taken out cleanly.
+- On the card: **Hold to hear the original**, **Every clip**, a **level meter** that warns when sound distorts.
+- Reel-wide (Sound card header): **Loudness: Ready for Reels** (−14 LUFS) with a limiter so peaks never distort.
+
+**How:**
+- `SoundFx` (per sound, saved with it; default off, so old Reels sound the same). Fix-a-sound boxes are in source time, so trims, speed, splits and slips keep them.
+- **One chain, two places:** low-cut, gust tamer, EQ, compressor, de-esser, limiter and the meter are `BaseAudioProcessor`s (like `GainProcessor`, `EngineCleanProcessor`). The renderer adds them per item; the preview gets the same chain through its `AudioSink`, reading the current item's settings live, so a slider is heard at once.
+- **Noise and Voice ↔ Background:** DeepFilterNet3 (ONNX, ~8 MB, Apache/MIT; onnxruntime is already in the app for Silero VAD). The first time a recording needs it, a prepared copy is made in the background (progress shown on the clip) holding the original and the separated voice; the sliders mix the two live (background = original − voice). The preview plays that copy's sound with the clip's picture.
+- **Fix a sound** is written into the prepared copy (STFT: lower the box, or fill it from the sound either side in time), redone only for the marked stretch.
+- **Loudness:** measured on the finished sound at save (BS.1770); if it's off, a sound-only second pass sets it, the video copied as is.
+
+**Build steps (any order):** (a) `SoundFx`, the chain, the light tools, meter, hold-to-compare, Every clip; (b) loudness + limiter; (c) the model, prepared copies, Noise and Voice ↔ Background; (d) waveform zoom, spectrogram, Fix a sound, horns on every sound.
+
+**Test:** settings survive save/load, split, speed, slip; preview and saved video match (same processors); EQ/compressor/limiter maths on test tones; a 2 kHz tone boxed and lowered by 12 dB; loudness lands within 1 LU of −14; an old Reel renders byte-for-byte the same sound. On the phone: a windy helmet clip, a horn over engine, a horn over speech, a 60 s clip's prepared copy time.
+
 ---
 
 ## 7. Open questions for the owner
