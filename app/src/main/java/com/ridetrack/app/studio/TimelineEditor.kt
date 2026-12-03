@@ -344,6 +344,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     /** The Cutout card's tab and the clip it's on; null when it's closed. */
     var cutoutTab by open.slot({ (it as? EditorPanel.Cutout)?.tab }) { EditorPanel.Cutout(it) }
     var cutIdx by remember { mutableIntStateOf(0) }
+    /** Custom: the clip's picture at the playhead (drawn on in the video's place), when, and the box drawn. */
+    var cutStill by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var cutStillAt by remember { mutableLongStateOf(0L) }
+    var cutDrawn by remember { mutableStateOf<CutBox?>(null) }
     /** Finding the rider, per clip (by its segment). */
     val cutWork = remember { androidx.compose.runtime.mutableStateMapOf<Int, CutoutWork>() }
     /** Bumped when a clip's masks are made, so the preview picks them up. */
@@ -770,7 +774,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         val (ci, cl) = TimelineEdits.at(plan, pos)
                         val c = (plan.segments.getOrNull(ci) as? ClipSegment)?.takeIf { CutoutMasks.shows(it) }
                         val t = c?.let { cutMasks(ci) }
-                        if (c == null || t == null) null else CutoutMasks.frame(c.cutout!!, t, c.inMs + cl * c.sourceMs / c.durMs.coerceAtLeast(1), t.w, t.h, 0, false)?.let { f -> Triple(c.cutout, f.bytes, f.w to f.h) }
+                        val clipMs = c?.let { it.inMs + cl * it.sourceMs / it.durMs.coerceAtLeast(1) } ?: 0L
+                        if (c == null || t == null || !Cutouts.activeAt(c, clipMs)) null else CutoutMasks.frame(c.cutout!!, t, clipMs, t.w, t.h, 0, false)?.let { f -> Triple(c.cutout, f.bytes, f.w to f.h) }
                     }
                 }
                 val cutBitmap = remember(cutNow?.second) { cutNow?.let { (_, b, wh) -> CutoutPreview.bitmap(wh.first, wh.second, b) } }
@@ -1110,6 +1115,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 ) {
                     Text(said, style = RtType.bodyStrong, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 14.dp, vertical = 8.dp))
                 }
+                // Custom cutout: the video becomes the canvas for the box.
+                val cs0 = cutStill
+                if (cutoutTab == "Custom" && cs0 != null) CustomCanvas(cs0, cutStillAt, cutDrawn, { cutDrawn = it }, Modifier.matchParentSize())
                 s.recordingAt?.let { RecordingPill({ pos }, it, Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) }
                 if (cutAt != null && loopAt != null) {
                     val kind = (plan.segments.getOrNull(cutAt ?: 0) as? ClipSegment)?.transition?.kind ?: TransitionKind.STYLE
@@ -1552,9 +1560,15 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                         cutClips.forEach { (k, cs) ->
                                             val selected = (s.pick as? TimelinePick.Cutout)?.clipIndex == k
                                             androidx.compose.runtime.key("cut$k") {
+                                                // Under its part of the clip (its range is in the clip's own file time).
+                                                val sp = Cutouts.span(cs)
+                                                val a = sp?.let { Edges.reelOf(cs, it.first) } ?: 0L
+                                                val b = sp?.let { Edges.reelOf(cs, it.last) } ?: cs.durMs
                                                 TrackBlock(
-                                                    if (CutoutMasks.fits(cs)) "Cutout · " + cs.cutout!!.bg.label else "Cutout · off (plays backwards)", cutStarts[k], cs.durMs, 0, map, Color(0x552DD4BF), selected, cs.cutout!!.hidden || !CutoutMasks.fits(cs),
+                                                    if (CutoutMasks.fits(cs)) "Cutout · " + cs.cutout!!.bg.label else "Cutout · off (plays backwards)", cutStarts[k] + a, (b - a).coerceAtLeast(1), 0, map, Color(0x552DD4BF), selected, cs.cutout!!.hidden || !CutoutMasks.fits(cs),
                                                     onClick = { vm.pick(if (selected) null else TimelinePick.Cutout(k)) },
+                                                    trim = TimelinePick.Cutout(k).takeIf { sp != null },
+                                                    onDrop = { _, _ -> flash = "A cutout stays with its clip · trim it by its edges" },
                                                 )
                                             }
                                         }
@@ -1964,19 +1978,19 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     val ccs = plan.segments.getOrNull(ci) as? ClipSegment
                     val tabNow = cutoutTab ?: "Auto"
                     val clipMs = ccs?.let { c -> val st = TimelineEdits.starts(plan).getOrElse(ci) { 0L }; c.inMs + ((pos - st).coerceIn(0, c.durMs) * c.sourceMs / c.durMs.coerceAtLeast(1)) } ?: 0L
-                    var still by remember(ci) { mutableStateOf<android.graphics.Bitmap?>(null) }
-                    var stillAt by remember(ci) { mutableLongStateOf(clipMs) }
+                    LaunchedEffect(ci) { cutStill = null; cutDrawn = ccs?.cutout?.box }
                     LaunchedEffect(ci, tabNow, clipMs / 500) {
                         if (tabNow == "Custom") cutSource(ci)?.let { (u, _, _) ->
-                            stillAt = clipMs
-                            still = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CutoutMasks.still(context, u, clipMs) }
+                            val b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CutoutMasks.still(context, u, clipMs) }
+                            cutStillAt = clipMs
+                            cutStill = b
                         }
                     }
                     val clipTexts = plan.texts.filter { t -> val st = TimelineEdits.starts(plan).getOrElse(ci) { 0L }; t.endMs > st && t.startMs < st + (ccs?.durMs ?: 0L) }
                     fun setCut(label: String, f: (Cutout?) -> Cutout?) = vm.change(label) { p -> p.copy(segments = p.segments.mapIndexed { k, sg -> if (k == ci && sg is ClipSegment) sg.copy(cutout = f(sg.cutout)) else sg }) }
                     HalfCard(title = "Cutout · clip ${plan.segments.take(ci + 1).count { it is ClipSegment && !it.tail }}", tabs = CUTOUT_TABS, tab = tabNow, onTab = { cutoutTab = it }, onDone = { cutoutTab = null }, size = CardSize.S) {
                         CutoutCardBody(
-                            tabNow, ccs?.cutout, cutWork[ci], still, stillAt, clipTexts,
+                            tabNow, ccs?.cutout, cutWork[ci], cutDrawn, cutStill != null, clipTexts,
                             CutoutActions(
                                 set = { label, f -> tick(); setCut(label, f) },
                                 setAll = { label, f ->

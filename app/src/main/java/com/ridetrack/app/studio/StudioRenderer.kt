@@ -486,12 +486,14 @@ class StudioRenderer(private val context: Context) {
         val clipStart = clip.bit.atMillis - clip.bit.inMs
         val cut = cs?.cutout
         val cutTrack = if (cut != null && CutoutMasks.shows(cs)) masks[i] else null
+        // The cutout plays only over its part of the clip (file time), tested frame by frame.
+        val cutOn = { localMs: Long -> cutTrack != null && Cutouts.activeAt(cs!!, from + localMs * srcLen / dur.coerceAtLeast(1)) }
         val overlay = SegmentOverlay(overlayBitmap(art.w, art.h), clock) { c, localMs ->
             // The clip's own time runs at its speed; a freeze holds its moment.
             val live = (seg as? ClipSegment)?.let { cseg -> ReelOverlay.liveAt(input, cseg, clipStart + from + if (cs?.still != null) 0 else localMs * srcLen / dur.coerceAtLeast(1)) }
                 ?: ReelOverlay.Live(-1, "", null)
             // Layers drawn frame by frame (the slower way) go under the text.
-            ReelOverlay.draw(c, art, plan, i, localMs, dur, input, live, voLines, { lc, global -> drawer?.draw(lc, global) }, skipBehind = cutTrack != null)
+            ReelOverlay.draw(c, art, plan, i, localMs, dur, input, live, voLines, { lc, global -> drawer?.draw(lc, global) }, skipBehind = cutOn(localMs))
         }
         val video = ArrayList<Effect>()
         // Speed first, so everything after sees the Reel's own time.
@@ -502,7 +504,10 @@ class StudioRenderer(private val context: Context) {
         video += Presentation.createForWidthAndHeight(art.w, art.h, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
         // Cutout: the rider's mask rides along in the picture (see CutoutMaskEffect).
         if (cut != null && cutTrack != null) {
-            video += CutoutMaskEffect { us -> CutoutMasks.frame(cut, cutTrack, from + clock.localMs(us) * srcLen / dur.coerceAtLeast(1), art.w, art.h, cs!!.rotation, cs.flip) }
+            video += CutoutMaskEffect { us ->
+                val local = clock.localMs(us)
+                if (!cutOn(local)) null else CutoutMasks.frame(cut, cutTrack, from + local * srcLen / dur.coerceAtLeast(1), art.w, art.h, cs!!.rotation, cs.flip)
+            }
         }
         if (seg is ClipSegment) {
             video += MatrixTransformation { us ->
@@ -525,7 +530,7 @@ class StudioRenderer(private val context: Context) {
         // Cutout: the background changed, the "behind" text drawn there, the rider on top.
         if (cut != null && cutTrack != null) {
             val behind = plan.texts.any { it.behind && it.endMs > segStart && it.startMs < segStart + dur }
-            video += CutoutLookEffect(cut, if (behind) { c: Canvas, us: Long -> ReelOverlay.drawBehind(c, art, plan, segStart + clock.localMs(us)) } else null)
+            video += CutoutLookEffect(cut, if (behind) { c: Canvas, us: Long -> val local = clock.localMs(us); if (cutOn(local)) ReelOverlay.drawBehind(c, art, plan, segStart + local) } else null)
         }
         video += OverlayEffect(listOf(overlay))
 

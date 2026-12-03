@@ -1401,7 +1401,10 @@ class StudioViewModel(
 
     fun change(label: String = "Change", f: (StudioPlan) -> StudioPlan) {
         val h = history ?: return
-        h.apply(f(h.current), label)
+        val raw = f(h.current)
+        val kept = Cutouts.clampAll(raw)
+        h.apply(kept, label)
+        if (Cutouts.count(kept) < Cutouts.count(raw)) say("Its cutout had nothing left in the clip, so it's gone · Undo brings it back")
         publish(reload = true)
     }
 
@@ -1529,13 +1532,16 @@ class StudioViewModel(
     fun drag(f: (StudioPlan) -> StudioPlan) {
         val h = history ?: return
         val from = dragFrom ?: h.current.also { dragFrom = it }
-        h.preview(f(from))
+        h.preview(Cutouts.clampAll(f(from)))
         publish(reload = false)
     }
 
     fun endDrag(label: String = "Trim") {
         val h = history ?: return
-        dragFrom?.let { h.settle(it, label) }
+        dragFrom?.let { from ->
+            h.settle(from, label)
+            if (Cutouts.count(h.current) < Cutouts.count(from)) say("Its cutout had nothing left in the clip, so it's gone · Undo brings it back")
+        }
         dragFrom = null
         publish(reload = true)
     }

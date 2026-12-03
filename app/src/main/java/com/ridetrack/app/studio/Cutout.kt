@@ -29,6 +29,9 @@ data class Cutout(
     val edges: Boolean = true,
     /** Hidden from its row's eye: kept, but the clip plays as if it had none. */
     val hidden: Boolean = false,
+    /** The part of the clip it covers, in the clip's own file time; null: from its in point / to its out point. */
+    val fromMs: Long? = null,
+    val toMs: Long? = null,
 )
 
 /**
@@ -171,6 +174,8 @@ object Cutouts {
 
     fun toJson(c: Cutout): JSONObject = JSONObject().put("mode", c.mode.name).put("bg", c.bg.name).put("colour", c.colour).put("edges", c.edges).apply {
         if (c.hidden) put("hidden", true)
+        c.fromMs?.let { put("from", it) }
+        c.toMs?.let { put("to", it) }
         c.box?.let { put("box", boxJson(it)) }
         if (c.track.isNotEmpty()) put("track", JSONArray().apply { c.track.forEach { put(boxJson(it)) } })
     }
@@ -183,5 +188,48 @@ object Cutouts {
         track = o.optJSONArray("track")?.let { a -> (0 until a.length()).mapNotNull { runCatching { boxFrom(a.getJSONArray(it)) }.getOrNull() } }.orEmpty(),
         edges = o.optBoolean("edges", true),
         hidden = o.optBoolean("hidden", false),
+        fromMs = if (o.has("from")) o.optLong("from") else null,
+        toMs = if (o.has("to")) o.optLong("to") else null,
     )
+
+    /** The least a cutout's part of its clip can be. */
+    const val MIN_MS = 300L
+
+    /**
+     * The part of [cs] (its file time) its cutout covers: its own range kept inside the clip's in/out.
+     * Null when it has no cutout, the clip can't have one, or less than [MIN_MS] is left.
+     */
+    fun span(cs: ClipSegment): LongRange? {
+        val c = cs.cutout ?: return null
+        if (cs.tail || cs.still != null || cs.reverse != null) return null
+        val a = cs.inMs
+        val b = cs.inMs + cs.sourceMs
+        val f = (c.fromMs ?: a).coerceIn(a, b)
+        val t = (c.toMs ?: b).coerceIn(a, b)
+        return if (t - f < MIN_MS) null else f..t
+    }
+
+    /** [cs]'s cutout plays at [clipMs] of its file: shown, not hidden, and inside its range. */
+    fun activeAt(cs: ClipSegment, clipMs: Long): Boolean =
+        cs.cutout?.hidden == false && span(cs)?.let { clipMs in it } == true
+
+    /**
+     * Every cutout kept inside its clip after an edit (trim, slip, split): a range reaching an
+     * edge follows that edge; one with nothing left is taken off. Speed doesn't move it (file time).
+     */
+    fun clampAll(plan: StudioPlan): StudioPlan {
+        if (plan.segments.none { it is ClipSegment && it.cutout?.let { c -> c.fromMs != null || c.toMs != null } == true }) return plan
+        return plan.copy(segments = plan.segments.map { sg ->
+            if (sg !is ClipSegment || sg.cutout == null || sg.tail || sg.still != null || sg.reverse != null) sg
+            else {
+                val c = sg.cutout
+                val sp = span(sg)
+                if (sp == null) sg.copy(cutout = null)
+                else sg.copy(cutout = c.copy(fromMs = sp.first.takeIf { it > sg.inMs }, toMs = sp.last.takeIf { it < sg.inMs + sg.sourceMs }))
+            }
+        })
+    }
+
+    /** How many clips have a cutout. */
+    fun count(plan: StudioPlan): Int = plan.segments.count { it is ClipSegment && it.cutout != null }
 }

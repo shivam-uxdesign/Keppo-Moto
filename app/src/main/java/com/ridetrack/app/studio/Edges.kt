@@ -22,6 +22,11 @@ object Edges {
             val s = plan.segments.getOrNull(pick.index) as? ClipSegment
             s?.lines?.getOrNull(pick.line)?.let { l -> plan.startOf(pick.index) + if (start) l.startMs else minOf(l.endMs, s.durMs) }
         }
+        is TimelinePick.Cutout -> {
+            val s = plan.segments.getOrNull(pick.clipIndex) as? ClipSegment
+            val sp = s?.let { Cutouts.span(it) }
+            if (s == null || sp == null) null else plan.startOf(pick.clipIndex) + reelOf(s, if (start) sp.first else sp.last)
+        }
         else -> null
     }
 
@@ -64,8 +69,24 @@ object Edges {
                 plan.copy(segments = plan.segments.toMutableList().also { it[pick.index] = s.copy(lines = lines) })
             }
         }
+        is TimelinePick.Cutout -> {
+            val s = plan.segments.getOrNull(pick.clipIndex) as? ClipSegment
+            val sp = s?.let { Cutouts.span(it) }
+            if (s == null || sp == null) plan else {
+                // Dragged on the Reel's clock, kept in the clip's own file time.
+                val d = ms * s.sourceMs / s.durMs.coerceAtLeast(1)
+                val end = s.inMs + s.sourceMs
+                val c = s.cutout!!
+                val nc = if (start) c.copy(fromMs = (sp.first + d).coerceIn(s.inMs, sp.last - Cutouts.MIN_MS), toMs = sp.last)
+                else c.copy(fromMs = sp.first, toMs = (sp.last + d).coerceIn(sp.first + Cutouts.MIN_MS, end))
+                Cutouts.clampAll(plan.copy(segments = plan.segments.toMutableList().also { it[pick.clipIndex] = s.copy(cutout = nc) }))
+            }
+        }
         else -> plan
     }
+
+    /** Where [clipMs] of [s]'s file falls on the Reel, from the clip's start. */
+    fun reelOf(s: ClipSegment, clipMs: Long): Long = (clipMs - s.inMs) * s.durMs / s.sourceMs.coerceAtLeast(1)
 
     /** A copy of text [id] right after it (the same length, inside the Reel), under [newId]. */
     fun duplicateText(plan: StudioPlan, id: String, newId: String): StudioPlan {
