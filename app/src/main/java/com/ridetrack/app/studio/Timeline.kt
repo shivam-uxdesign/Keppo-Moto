@@ -19,6 +19,8 @@ sealed interface TimelinePick {
     data class Take(val index: Int) : TimelinePick
     /** The Reel's music track (the one picked for the whole Reel, not a placed song). */
     data object Music : TimelinePick
+    /** A clip's cutout, on the Cutout row. */
+    data class Cutout(val clipIndex: Int) : TimelinePick
 }
 
 /**

@@ -33,6 +33,9 @@ object CutoutMasks {
     /** Masks can be made for this segment: a clip playing forwards (not a freeze frame or reversed). */
     fun fits(cs: ClipSegment): Boolean = !cs.tail && cs.still == null && cs.reverse == null
 
+    /** The clip's cutout plays: it has one, it isn't hidden, and the clip plays forwards. */
+    fun shows(cs: ClipSegment): Boolean = cs.cutout?.hidden == false && fits(cs)
+
     /** The mask at [clipMs] of [cut] (Auto's, or the followed box's), placed on an [artW]×[artH] frame. */
     internal fun frame(cut: Cutout, track: MaskTrack, clipMs: Long, artW: Int, artH: Int, rotation: Int, flip: Boolean): MaskFrame? {
         val auto = track.at(clipMs) ?: return null

@@ -697,7 +697,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 val cutNow by remember(plan, maskVersion) {
                     derivedStateOf(structuralEqualityPolicy()) {
                         val (ci, cl) = TimelineEdits.at(plan, pos)
-                        val c = (plan.segments.getOrNull(ci) as? ClipSegment)?.takeIf { it.cutout != null && CutoutMasks.fits(it) }
+                        val c = (plan.segments.getOrNull(ci) as? ClipSegment)?.takeIf { CutoutMasks.shows(it) }
                         val t = c?.let { cutMasks(ci) }
                         if (c == null || t == null) null else CutoutMasks.frame(c.cutout!!, t, c.inMs + cl * c.sourceMs / c.durMs.coerceAtLeast(1), t.w, t.h, 0, false)?.let { f -> Triple(c.cutout, f.bytes, f.w to f.h) }
                     }
@@ -1384,6 +1384,26 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     }
                                 }
                             }
+                            // Cutouts: one block per clip that has one
+                            run {
+                                val cutStarts = TimelineEdits.starts(plan)
+                                val cutClips = plan.segments.withIndex().mapNotNull { (k, sg) -> (sg as? ClipSegment)?.takeIf { it.cutout != null }?.let { k to it } }
+                                if (cutClips.isNotEmpty()) {
+                                    Rows(1, "Cutout", Icons.Rounded.Person, eye(cutClips.all { it.second.cutout?.hidden == true }) { h ->
+                                        vm.change(if (h) "Hide cutouts" else "Show cutouts") { p -> p.copy(segments = p.segments.map { sg -> if (sg is ClipSegment && sg.cutout != null) sg.copy(cutout = sg.cutout.copy(hidden = h)) else sg }) }
+                                    }) {
+                                        cutClips.forEach { (k, cs) ->
+                                            val selected = (s.pick as? TimelinePick.Cutout)?.clipIndex == k
+                                            androidx.compose.runtime.key("cut$k") {
+                                                TrackBlock(
+                                                    if (CutoutMasks.fits(cs)) "Cutout · " + cs.cutout!!.bg.label else "Cutout · off (plays backwards)", cutStarts[k], cs.durMs, 0, map, Color(0x552DD4BF), selected, cs.cutout!!.hidden || !CutoutMasks.fits(cs),
+                                                    onClick = { vm.pick(if (selected) null else TimelinePick.Cutout(k)) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             // Your voice: each clip's own sound (its mic), on a row of its own
                             run {
                                 val starts = TimelineEdits.starts(plan)
@@ -1546,6 +1566,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 is TimelinePick.Marker -> "Marker"
                 is TimelinePick.Take -> "Voice-over ${p.index + 1}"
                 TimelinePick.Music -> "Music"
+                is TimelinePick.Cutout -> "Cutout · clip ${p.clipIndex + 1}"
                 else -> "Selected"
             }
             fun leaf(icon: ImageVector, label: String, danger: Boolean = false, on: Boolean = false, enabled: Boolean = true, action: () -> Unit) = TNode(icon, label, danger, on, enabled, action = action)
@@ -1600,7 +1621,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     ToolTab.VOICE -> voiceOn = true
                     ToolTab.FILTERS -> filterOpen = true
                     ToolTab.ADJUST -> { adjustTab = "Adjust"; adjustOpen = vm.adjustTarget() }
-                    ToolTab.CUTOUT -> { cutIdx = TimelineEdits.at(plan, pos).first; cutoutTab = "Auto" }
+                    ToolTab.CUTOUT -> { val k = TimelineEdits.at(plan, pos).first; if ((plan.segments.getOrNull(k) as? ClipSegment)?.let { CutoutMasks.fits(it) } != true) flash = "Cutouts work on clips that play forwards" else { cutIdx = k; cutoutTab = "Auto" } }
                     ToolTab.ADD -> { addTabNow = "Clips"; adding = AddWhat.CLIP }
                 }
             }
@@ -1639,7 +1660,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         parent(Icons.Rounded.Contrast, "Look", listOf(
                             leaf(Icons.Rounded.Contrast, "Colour") { clipTab = ClipTab.LOOK },
                             leaf(Icons.Rounded.Tune, "Adjust", on = seg?.adjust != null) { adjustTab = "Adjust"; adjustOpen = AdjustTarget.Clip(i) },
-                            leaf(Icons.Rounded.Person, "Cutout", on = seg?.cutout != null) { cutIdx = i; cutoutTab = "Auto" },
+                            leaf(Icons.Rounded.Person, "Cutout", on = seg?.cutout != null) { if (seg != null && !CutoutMasks.fits(seg)) flash = "Cutouts work on clips that play forwards" else { cutIdx = i; cutoutTab = "Auto" } },
                             leaf(Icons.Rounded.Crop, "Crop") { clipTab = ClipTab.FRAME },
                             leaf(Icons.Rounded.Animation, "Transition") { if (i == 0) flash = "The first clip has no cut before it" else { cutAt = i; vm.pick(null); loopAt = plan.startOf(i) } },
                         )),
@@ -1714,6 +1735,17 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     listOf(
                         leaf(Icons.AutoMirrored.Rounded.VolumeUp, "Sound") { soundCard = "Volume" },
                         leaf(Icons.Rounded.Delete, "Delete", danger = true) { if (t != null) { vm.deleteTake(t); flash = "Voice-over deleted" }; vm.pick(null) },
+                    )
+                }
+                is TimelinePick.Cutout -> {
+                    val k = p.clipIndex
+                    val cut = (plan.segments.getOrNull(k) as? ClipSegment)?.cutout
+                    val hid = cut?.hidden == true
+                    fun setCut(label: String, f: (Cutout) -> Cutout?) = vm.change(label) { pl -> pl.copy(segments = pl.segments.mapIndexed { j, sg -> if (j == k && sg is ClipSegment && sg.cutout != null) sg.copy(cutout = f(sg.cutout)) else sg }) }
+                    listOf(
+                        leaf(Icons.Rounded.Person, "Edit") { cutIdx = k; cutoutTab = "Auto" },
+                        leaf(if (hid) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (hid) "Show" else "Hide", on = hid) { setCut(if (hid) "Show cutout" else "Hide cutout") { it.copy(hidden = !hid) } },
+                        leaf(Icons.Rounded.Delete, "Delete", danger = true) { setCut("Delete cutout") { null }; vm.pick(null) },
                     )
                 }
                 TimelinePick.Music -> listOf(
@@ -2150,7 +2182,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 } else if (!voiceOn && !(picked is TimelinePick.Clip && seg != null && clipTab != ClipTab.EDIT)) {
                     // At most 5 icons, never scrolling: a parent opens its own set, ‹ goes back up.
                     if (picked == null) {
-                        ToolTabs(null) { t -> openTool(t) }
+                        val cutOk = (plan.segments.getOrNull(TimelineEdits.at(plan, pos).first) as? ClipSegment)?.let { CutoutMasks.fits(it) } == true
+                        ToolTabs(null, dim = if (cutOk) emptySet() else setOf(ToolTab.CUTOUT)) { t -> openTool(t) }
                     } else {
                         // Something selected: only its tools, its name on the left, ✕ back to the tabs.
                         ToolBar(toolTree(picked, seg), toolPath, onPath = { toolPath = it }, label = pickLabel(picked), onClose = { vm.pick(null) })

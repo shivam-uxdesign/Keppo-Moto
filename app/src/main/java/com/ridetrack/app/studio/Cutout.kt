@@ -27,6 +27,8 @@ data class Cutout(
     val track: List<CutBox> = emptyList(),
     /** Custom: Auto's outline inside the box (else the box's soft oval). */
     val edges: Boolean = true,
+    /** Hidden from its row's eye: kept, but the clip plays as if it had none. */
+    val hidden: Boolean = false,
 )
 
 /**
@@ -168,6 +170,7 @@ object Cutouts {
     private fun boxFrom(a: JSONArray) = CutBox(a.getLong(0), a.getDouble(1).toFloat(), a.getDouble(2).toFloat(), a.getDouble(3).toFloat(), a.getDouble(4).toFloat())
 
     fun toJson(c: Cutout): JSONObject = JSONObject().put("mode", c.mode.name).put("bg", c.bg.name).put("colour", c.colour).put("edges", c.edges).apply {
+        if (c.hidden) put("hidden", true)
         c.box?.let { put("box", boxJson(it)) }
         if (c.track.isNotEmpty()) put("track", JSONArray().apply { c.track.forEach { put(boxJson(it)) } })
     }
@@ -179,5 +182,6 @@ object Cutouts {
         box = o.optJSONArray("box")?.let { runCatching { boxFrom(it) }.getOrNull() },
         track = o.optJSONArray("track")?.let { a -> (0 until a.length()).mapNotNull { runCatching { boxFrom(a.getJSONArray(it)) }.getOrNull() } }.orEmpty(),
         edges = o.optBoolean("edges", true),
+        hidden = o.optBoolean("hidden", false),
     )
 }

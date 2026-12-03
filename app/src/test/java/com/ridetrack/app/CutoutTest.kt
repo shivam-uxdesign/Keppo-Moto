@@ -74,4 +74,11 @@ class CutoutTest {
         val c = Cutout(CutoutMode.CUSTOM, CutoutBg.COLOUR, 0xFF2563EB.toInt(), CutBox(200, 0.1f, 0.2f, 0.3f, 0.4f), listOf(CutBox(0, 0.1f, 0.2f, 0.3f, 0.4f)), edges = false)
         assertEquals(c, Cutouts.fromJson(Cutouts.toJson(c)))
     }
+
+    @Test
+    fun `a hidden cutout survives saving, and old saves are shown`() {
+        val c = Cutout(hidden = true)
+        assertEquals(c, Cutouts.fromJson(Cutouts.toJson(c)))
+        assertEquals(false, Cutouts.fromJson(Cutouts.toJson(Cutout())).hidden)
+    }
 }

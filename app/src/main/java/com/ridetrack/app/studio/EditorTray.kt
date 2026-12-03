@@ -397,7 +397,7 @@ internal enum class ToolTab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-internal fun ToolTabs(selected: ToolTab?, onSelect: (ToolTab) -> Unit) {
+internal fun ToolTabs(selected: ToolTab?, dim: Set<ToolTab> = emptySet(), onSelect: (ToolTab) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(top = 4.dp).border(width = 0.5.dp, color = RtColors.Hairline, shape = RoundedCornerShape(0.dp)).padding(vertical = 4.dp)
             // fades at the right edge, so it reads as a row that scrolls
@@ -408,7 +408,7 @@ internal fun ToolTabs(selected: ToolTab?, onSelect: (ToolTab) -> Unit) {
         ToolTab.entries.forEach { t ->
             val on = t == selected
             Column(
-                Modifier.width(68.dp).clickable(role = Role.Tab, onClickLabel = t.label) { onSelect(t) }.padding(vertical = 4.dp),
+                Modifier.width(68.dp).alpha(if (t in dim) 0.35f else 1f).clickable(role = Role.Tab, onClickLabel = t.label) { onSelect(t) }.padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {

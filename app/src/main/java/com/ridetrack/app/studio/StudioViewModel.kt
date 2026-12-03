@@ -1627,7 +1627,7 @@ class StudioViewModel(
             val uri = files()[seg.bit.momentId] ?: seg.bit.source?.let(Uri::parse) ?: return@launch say("Couldn't find that clip")
             say("Reversing…")
             runCatching { c.reelMaker.keepRunning { ClipMedia.reverse(c.appContext, uri, seg.inMs, seg.sourceMs) } }
-                .onSuccess { f -> change("Reverse") { ClipTools.reverse(it, i, f.path) }; say("Reversed · plays backwards in the saved video") }
+                .onSuccess { f -> change("Reverse") { ClipTools.reverse(it, i, f.path) }; say(if (seg.cutout != null) "Reversed · its cutout is off while it plays backwards" else "Reversed · plays backwards in the saved video") }
                 .onFailure { e -> c.errors.record("Studio reverse", "Couldn't reverse the clip", e); say("Couldn't reverse it") }
         }
     }

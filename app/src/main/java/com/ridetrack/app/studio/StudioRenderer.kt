@@ -107,7 +107,7 @@ class StudioRenderer(private val context: Context) {
         // Cutouts: the rider found on each clip first (kept in the cache, so usually done already).
         masks = withContext(Dispatchers.IO) {
             plan.segments.mapIndexedNotNull { i, seg ->
-                val cs = (seg as? ClipSegment)?.takeIf { it.cutout != null && CutoutMasks.fits(it) } ?: return@mapIndexedNotNull null
+                val cs = (seg as? ClipSegment)?.takeIf { CutoutMasks.shows(it) } ?: return@mapIndexedNotNull null
                 val uri = uriOf(input, cs.bit) ?: return@mapIndexedNotNull null
                 val (a, b) = CutoutMasks.range(cs)
                 CutoutMasks.make(context, uri, a, b)?.let { i to it }
@@ -485,7 +485,7 @@ class StudioRenderer(private val context: Context) {
         val frameAt = { localMs: Long -> Cuts.frameAt(plan, i, localMs, dur, beatMs) }
         val clipStart = clip.bit.atMillis - clip.bit.inMs
         val cut = cs?.cutout
-        val cutTrack = if (cut != null && CutoutMasks.fits(cs)) masks[i] else null
+        val cutTrack = if (cut != null && CutoutMasks.shows(cs)) masks[i] else null
         val overlay = SegmentOverlay(overlayBitmap(art.w, art.h), clock) { c, localMs ->
             // The clip's own time runs at its speed; a freeze holds its moment.
             val live = (seg as? ClipSegment)?.let { cseg -> ReelOverlay.liveAt(input, cseg, clipStart + from + if (cs?.still != null) 0 else localMs * srcLen / dur.coerceAtLeast(1)) }
