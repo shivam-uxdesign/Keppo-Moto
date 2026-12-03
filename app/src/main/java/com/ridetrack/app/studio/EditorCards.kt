@@ -62,47 +62,11 @@ internal fun HalfCard(
     onDone: () -> Unit,
     applyToTrack: Boolean? = null,
     onApplyToTrack: (Boolean) -> Unit = {},
+    size: CardSize = CardSize.M,
+    action: Pair<String, () -> Unit>? = null,
+    scrub: CardScrub? = null,
     content: @Composable () -> Unit,
-) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(RtColors.Surface)
-            .pointerInput(Unit) { detectVerticalSwipeDown(onDone) },
-    ) {
-        Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(RtColors.Outline))
-        }
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = RtType.bodyStrong, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
-            if (applyToTrack != null) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Checkbox) { onApplyToTrack(!applyToTrack) }.padding(end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(applyToTrack, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = RtColors.Primary))
-                    Text("Apply to track", style = RtType.caption, color = RtColors.TextSecondary)
-                }
-            }
-            Text(
-                "Done", style = RtType.button, color = RtColors.Primary,
-                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onDone).padding(horizontal = 10.dp, vertical = 8.dp),
-            )
-        }
-        if (tabs.size > 1) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                tabs.forEach { t ->
-                    val on = t == tab
-                    Text(
-                        t, style = RtType.button, color = if (on) RtColors.TextPrimary else RtColors.TextSecondary,
-                        modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(if (on) RtColors.SurfaceRaised else Color.Transparent)
-                            .clickable(role = Role.Tab) { onTab(t) }.padding(horizontal = 12.dp, vertical = 7.dp),
-                    )
-                }
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(RtColors.Hairline))
-        Column(Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 300.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) { content() }
-    }
-}
+) = EditorCard(title, tabs, tab, onTab, onDone, size, action, applyToTrack, onApplyToTrack, null, scrub, content)
 
 /** A firm swipe down on the card closes it. */
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectVerticalSwipeDown(onDown: () -> Unit) {

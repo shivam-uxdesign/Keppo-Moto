@@ -585,9 +585,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
 
     Box(modifier.fingerTaps { fingers -> if (fingers == 2) undoBanner(vm.undo(), false) else if (fingers == 3) undoBanner(vm.redo(), true) }) {
     Column(Modifier.fillMaxSize().imePadding()) {
+        // A half card is open: the top bar steps aside so the video moves up into its place.
+        val cardOpen = card != null || overlaysTab != null || captionsOpen || adjustOpen != null || soundCard != null || cutoutTab != null
+        val clipStarts = remember(plan) { TimelineEdits.starts(plan) }
+        val cardScrub = CardScrub(playing, { if (playing) active.pause() else active.play() }, { pos }, plan.totalMs, clipStarts, ::seekTo)
         // ---- top bar: close, Studio's suggestions, more, Post
         val cuts = remember(plan) { EditSuggestions.cuts(plan) }.filter { it.key !in keptCuts }
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!cardOpen) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoundIcon(Icons.Rounded.KeyboardArrowDown, "Close the editor") { close() }
             Spacer(Modifier.weight(1f))
             if (cuts.isNotEmpty()) {
@@ -1883,7 +1887,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     HalfCard(
                         title = if (which == "Transform") "Transform" else "Text",
                         tabs = if (which == "Transform") TRANSFORM_TABS else TEXT_TABS,
-                        tab = tab, onTab = { card = which to it }, onDone = { card = null },
+                        tab = tab, onTab = { card = which to it }, onDone = { card = null }, size = CardSize.S, scrub = cardScrub,
                         applyToTrack = if (which == "Text") trackAll else null, onApplyToTrack = { trackAll = it },
                     ) {
                         if (which == "Transform") TransformBody(
@@ -1916,7 +1920,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     }
                     val clipTexts = plan.texts.filter { t -> val st = TimelineEdits.starts(plan).getOrElse(ci) { 0L }; t.endMs > st && t.startMs < st + (ccs?.durMs ?: 0L) }
                     fun setCut(label: String, f: (Cutout?) -> Cutout?) = vm.change(label) { p -> p.copy(segments = p.segments.mapIndexed { k, sg -> if (k == ci && sg is ClipSegment) sg.copy(cutout = f(sg.cutout)) else sg }) }
-                    HalfCard(title = "Cutout · clip ${plan.segments.take(ci + 1).count { it is ClipSegment && !it.tail }}", tabs = CUTOUT_TABS, tab = tabNow, onTab = { cutoutTab = it }, onDone = { cutoutTab = null }) {
+                    HalfCard(title = "Cutout · clip ${plan.segments.take(ci + 1).count { it is ClipSegment && !it.tail }}", tabs = CUTOUT_TABS, tab = tabNow, onTab = { cutoutTab = it }, onDone = { cutoutTab = null }, size = if (tabNow == "Custom") CardSize.S else CardSize.M, scrub = cardScrub) {
                         CutoutCardBody(
                             tabNow, ccs?.cutout, cutWork[ci], still, stillAt, clipTexts,
                             CutoutActions(
@@ -1941,7 +1945,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         if (plan.audio.any { it.kind == TrackKind.ENGINE }) add(TrackKind.ENGINE)
                         if (plan.layers.any { it.volume > 0f }) add(TrackKind.LAYERS)
                     }
-                    HalfCard(title = "Sound", tabs = SOUND_TABS, tab = soundCard ?: "Volume", onTab = { soundCard = it }, onDone = { soundCard = null }) {
+                    HalfCard(title = "Sound", tabs = SOUND_TABS, tab = soundCard ?: "Volume", onTab = { soundCard = it }, onDone = { soundCard = null }, scrub = cardScrub) {
                         SoundCardBody(
                             soundCard ?: "Volume", plan, kinds, pos,
                             SoundActions(
@@ -1962,7 +1966,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         is AdjustTarget.Clip -> "Adjust · clip ${plan.segments.take(t.index + 1).count { it is ClipSegment && !it.tail }}"
                         is AdjustTarget.Item -> plan.adjusts.firstOrNull { it.id == t.id }?.takeIf { !it.whole }?.let { "Adjust · ${it.name.ifBlank { "block" }}" } ?: "Adjust · whole Reel"
                     }
-                    HalfCard(title = title, tabs = ADJUST_TABS, tab = adjustTab, onTab = { adjustTab = it }, onDone = { adjustOpen = null }) {
+                    HalfCard(title = title, tabs = ADJUST_TABS, tab = adjustTab, onTab = { adjustTab = it }, onDone = { adjustOpen = null }, size = CardSize.S, scrub = cardScrub) {
                         AdjustCardBody(
                             adjustTab, a, presets,
                             AdjustActions(
@@ -1989,7 +1993,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             cs?.let { c -> inp.momentAt(c.bit.momentId, c.bit.atMillis - c.bit.inMs + c.inMs + if (c === plan.segments.getOrNull(k)) l else 0) }
                         }
                     }
-                    HalfCard(title = "Overlays", tabs = OVERLAY_TABS, tab = ovTab, onTab = { overlaysTab = it }, onDone = { overlaysTab = null }) {
+                    HalfCard(title = "Overlays", tabs = OVERLAY_TABS, tab = ovTab, onTab = { overlaysTab = it }, onDone = { overlaysTab = null }, scrub = cardScrub) {
                         OverlaysCardBody(
                             ovTab, s.options, Overlays.of(plan, s.options), selCard?.let { ShareOnReel.styleOf(it) }, art.share, sample, ovIn?.shareCard,
                             OverlayActions(
