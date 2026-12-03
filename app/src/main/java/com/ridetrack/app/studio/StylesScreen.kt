@@ -570,6 +570,7 @@ internal fun StyleEditor(start: StudioStyle, frame: Bitmap?, onSaved: (StudioSty
                         Chips("Text", TextLook.entries.map { it.label to (st.textLook == it) }) { i -> st = st.copy(textLook = TextLook.entries[i]) }
                         Chips("Font", FontChoice.entries.map { it.label to (st.textFont == it) }) { i -> st = st.copy(textFont = FontChoice.entries[i]) }
                         Colours("Colour", st.textColor) { st = st.copy(textColor = it) }
+                        Toggle("Title behind you on the first clip (Studio finds you and asks first)", st.titleBehind) { st = st.copy(titleBehind = it) }
                         Slide("Size", st.textSize, 0.5f..2f, { "${(it * 100).toInt()}%" }) { st = st.copy(textSize = it) }
                         Slide("Height", st.textY ?: -1f, 0.05f..0.95f, { if (it < 0) "Where each text is" else "${(it * 100).toInt()}% down" }, onReset = { st = st.copy(textY = null) }) { st = st.copy(textY = it) }
                         Chips("Comes in", TextAnim.entries.map { it.label to (st.textIn == it) }) { i -> st = st.copy(textIn = TextAnim.entries[i]) }

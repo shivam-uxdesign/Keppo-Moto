@@ -677,6 +677,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
         }
         // ---- top bar: close, search, the Reel card, Save
         val cuts = remember(plan) { EditSuggestions.cuts(plan) }.filter { it.key !in keptCuts }
+        // The style's "title behind you": look for the rider on the first clip, then offer it in Ask.
+        val behindOffer = remember(plan) { StyleCutouts.offer(plan) }
+        var behindFound by remember { mutableStateOf<Int?>(null) }
+        LaunchedEffect(behindOffer?.first) {
+            val i = behindOffer?.first ?: return@LaunchedEffect
+            findRider(i) { t -> if (t.cover() >= 0.02f) { behindFound = i; flash = "Studio suggests: the title behind you · in Ask" } }
+        }
         if (!cardOpen && viewP.value > 0f) Row(Modifier.shareOfHeight { viewP.value }.graphicsLayer { alpha = ((viewP.value - 0.3f) / 0.7f).coerceIn(0f, 1f) }.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoundIcon(Icons.Rounded.Close, "Close the editor") { close() }
             Spacer(Modifier.weight(1f))
@@ -2145,6 +2152,11 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             // What Studio suggests: the jump cuts it left in, and graphics the style suggests.
                             val cutsLeft = EditSuggestions.cuts(plan).filter { it.key !in keptCuts }
                             if (cutsLeft.isNotEmpty()) CardOption(if (cutsLeft.size == 1) "1 pause to cut ›" else "${cutsLeft.size} pauses to cut ›", false, Modifier.fillMaxWidth()) { pausesAll = true; cutsOpen = true }
+                            val bo = behindOffer
+                            if (bo != null && behindFound == bo.first) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CardOption("Put “${bo.second.text.take(24)}” behind you?", false, Modifier.weight(1f)) { tick(); vm.change("Title behind you") { StyleCutouts.apply(it, bo.first, bo.second.id) }; flash = "Behind you · trim it on the Cutout row" }
+                                Text("No thanks", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { vm.change("No thanks") { StyleCutouts.decline(it) } }.padding(10.dp))
+                            }
                             val suggestion = Overlays.of(plan, s.options).let { Overlays.suggestion(plan.vibe, it) }.takeIf { noThanks != plan.vibe }
                             if (suggestion != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 CardOption(suggestion.label, false, Modifier.weight(1f)) { tick(); vm.setOverlays(suggestion.label.removeSuffix("?")) { suggestion.set } }

@@ -600,6 +600,8 @@ data class StudioPlan(
     val adjusts: List<AdjustItem> = emptyList(),
     /** The Sound card: voice and engine lines, fades, what dips under the voice. */
     val sound: SoundShape = SoundShape(),
+    /** The style asks for the title behind the rider on the first clip: offered once Studio finds the rider ([StyleCutouts]). */
+    val offerBehind: Boolean = false,
 ) {
     val totalMs: Long = segments.sumOf { it.durMs }
     /** The clips the rider chose (the loop tail and the flash-forward teaser are not among them). */

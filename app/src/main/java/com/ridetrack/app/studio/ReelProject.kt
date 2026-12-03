@@ -133,6 +133,7 @@ object ReelJson {
         put("markers", JSONArray().apply { p.plan.markers.forEach { m -> put(JSONObject().put("id", m.id).put("at", m.atMs).put("label", m.label)) } })
         put("redlines", JSONArray().apply { p.plan.redlines.forEach { r -> put(JSONObject().put("id", r.id).put("from", r.startMs).put("to", r.endMs)) } })
         put("openerLifted", p.plan.openerLifted)
+        if (p.plan.offerBehind) put("offerBehind", true)
         put("adjusts", JSONArray().apply { p.plan.adjusts.forEach { put(Adjusts.itemJson(it)) } })
         if (!p.plan.sound.empty) put("sound", SoundLines.toJson(p.plan.sound))
         put("takes", JSONArray().apply { p.takes.forEach { t -> put(JSONObject().put("start", t.startMs).put("dur", t.durMs).put("file", t.file).put("lines", lines(t.lines))) } })
@@ -199,6 +200,7 @@ object ReelJson {
                 markers = o.optJSONArray("markers")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { m -> Marker(m.getString("id"), m.getLong("at"), m.optString("label")) } } }.orEmpty(),
                 redlines = o.optJSONArray("redlines")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { r -> RedlineTag(r.getString("id"), r.getLong("from"), r.getLong("to")) } } }.orEmpty(),
                 openerLifted = o.optBoolean("openerLifted"),
+                offerBehind = o.optBoolean("offerBehind"),
                 sound = SoundLines.fromJson(o.optJSONObject("sound")),
                 adjusts = o.optJSONArray("adjusts")?.let { a -> (0 until a.length()).mapNotNull { runCatching { Adjusts.itemFrom(a.getJSONObject(it)) }.getOrNull() } }.orEmpty(),
             ),

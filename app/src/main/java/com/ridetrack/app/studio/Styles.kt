@@ -49,6 +49,11 @@ data class StudioStyle(
     val brand: Boolean = false,
     /** The style's colour (ARGB); null = its own. */
     val accent: Int? = null,
+    /**
+     * The title goes behind the rider on the first clip: after a Reel is made, Studio looks for the
+     * rider there and offers it (never puts it in on its own).
+     */
+    val titleBehind: Boolean = false,
 ) {
     /** In words, for Gemini choosing among the rider's styles. */
     fun describe(): String = buildString {
@@ -121,7 +126,7 @@ object Styles {
      * sound. [newId] names new stickers.
      */
     fun apply(plan: StudioPlan, s: StudioStyle, newId: () -> String): StudioPlan {
-        var p = plan.copy(vibe = s.base, captionLook = s.captions.copy(english = s.captions.english || plan.captionLook.english), mix = plan.mix.copy(duck = s.duck, cleanVoice = s.cleanVoice))
+        var p = plan.copy(vibe = s.base, captionLook = s.captions.copy(english = s.captions.english || plan.captionLook.english), mix = plan.mix.copy(duck = s.duck, cleanVoice = s.cleanVoice), offerBehind = s.titleBehind)
         // Text presets onto the timeline's text.
         p = p.copy(texts = p.texts.map { it.copy(look = s.textLook, color = s.textColor, animIn = s.textIn, animOut = s.textOut, font = s.textFont, size = s.textSize, y = s.textY ?: it.y) })
         // Pace: riding shots (no words) longer or shorter, within their clip.
@@ -184,7 +189,7 @@ object Styles {
         StylePart.CAPTIONS -> s.copy(captions = original.captions)
         StylePart.TEXT -> s.copy(
             textLook = original.textLook, textColor = original.textColor, textIn = original.textIn, textOut = original.textOut,
-            textFont = original.textFont, textSize = original.textSize, textY = original.textY,
+            textFont = original.textFont, textSize = original.textSize, textY = original.textY, titleBehind = original.titleBehind,
         )
         StylePart.TRANSITIONS -> s.copy(transition = original.transition, everyCut = original.everyCut)
         StylePart.PACE -> s.copy(pace = original.pace)
@@ -210,7 +215,7 @@ object StyleJson {
         .put("transition", s.transition.kind.name).put("transitionLength", s.transition.length.name).put("transitionMs", s.transition.customMs ?: JSONObject.NULL).put("everyCut", s.everyCut)
         .put("pace", s.pace.toDouble()).put("punchIn", s.punchIn)
         .put("color", JSONObject().put("exp", s.color.exposure.toDouble()).put("con", s.color.contrast.toDouble()).put("sat", s.color.saturation.toDouble()).put("warm", s.color.warmth.toDouble()).put("look", s.color.look))
-        .put("duck", s.duck).put("clean", s.cleanVoice).put("brand", s.brand).put("accent", s.accent ?: JSONObject.NULL)
+        .put("duck", s.duck).put("clean", s.cleanVoice).put("brand", s.brand).put("accent", s.accent ?: JSONObject.NULL).put("titleBehind", s.titleBehind)
 
     fun read(o: JSONObject): StudioStyle? = runCatching {
         val base = Vibe.entries.firstOrNull { it.name == o.optString("base") } ?: Vibe.HYPE
@@ -239,6 +244,7 @@ object StyleJson {
             // Older styles also held speedBadge/speedSticker/leanSticker/map/intro/outro/watermark: ignored now.
             duck = o.optBoolean("duck", true), cleanVoice = o.optBoolean("clean"), brand = o.optBoolean("brand"),
             accent = if (o.isNull("accent") || !o.has("accent")) null else o.getInt("accent"),
+            titleBehind = o.optBoolean("titleBehind"),
         )
     }.getOrNull()
 

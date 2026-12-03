@@ -233,3 +233,38 @@ object Cutouts {
     /** How many clips have a cutout. */
     fun count(plan: StudioPlan): Int = plan.segments.count { it is ClipSegment && it.cutout != null }
 }
+
+/**
+ * A style's "title behind you": the first clip's cutout over the title's time, the title put behind
+ * the rider. Offered in Studio suggests once the rider is found there; never applied on its own. Pure, unit-tested.
+ */
+object StyleCutouts {
+    /** The clip and the text to offer it for, or null when there's nothing to offer. */
+    fun offer(plan: StudioPlan): Pair<Int, TextItem>? {
+        if (!plan.offerBehind) return null
+        val i = plan.segments.indexOfFirst { it is ClipSegment && it.hook && !it.tail }
+        val cs = plan.segments.getOrNull(i) as? ClipSegment ?: return null
+        if (cs.cutout != null || cs.still != null || cs.reverse != null) return null
+        val st = plan.startOf(i)
+        val t = plan.texts.filter { !it.behind && !it.hidden && it.endMs > st && it.startMs < st + cs.durMs }.minByOrNull { it.startMs } ?: return null
+        return i to t
+    }
+
+    /** Yes: the cutout over the text's part of clip [i] (its file time), the text behind the rider. */
+    fun apply(plan: StudioPlan, i: Int, textId: String): StudioPlan {
+        val cs = plan.segments.getOrNull(i) as? ClipSegment ?: return plan
+        val t = plan.texts.firstOrNull { it.id == textId } ?: return plan
+        val st = plan.startOf(i)
+        fun file(reelMs: Long) = cs.inMs + (reelMs - st).coerceIn(0, cs.durMs) * cs.sourceMs / cs.durMs.coerceAtLeast(1)
+        val cut = Cutout(mode = CutoutMode.AUTO, fromMs = file(t.startMs), toMs = file(t.endMs))
+        val p = plan.copy(
+            segments = plan.segments.toMutableList().also { it[i] = cs.copy(cutout = cut) },
+            texts = plan.texts.map { if (it.id == textId) it.copy(behind = true) else it },
+            offerBehind = false,
+        )
+        return Cutouts.clampAll(p)
+    }
+
+    /** No thanks: not offered again on this Reel. */
+    fun decline(plan: StudioPlan): StudioPlan = plan.copy(offerBehind = false)
+}
