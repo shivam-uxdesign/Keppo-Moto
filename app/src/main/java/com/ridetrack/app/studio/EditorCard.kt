@@ -257,8 +257,6 @@ private fun CardTabs(tabs: List<String>, tab: String, onTab: (String) -> Unit, m
  */
 @Composable
 private fun ScrubBar(sc: CardScrub) {
-    val seek by rememberUpdatedState(sc.onSeek)
-    val pos by rememberUpdatedState(sc.pos)
     Row(
         Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -269,39 +267,49 @@ private fun ScrubBar(sc: CardScrub) {
             contentAlignment = Alignment.Center,
         ) { Icon(if (sc.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null, tint = RtColors.TextPrimary, modifier = Modifier.size(24.dp)) }
         TimeLabel(sc.pos, sc.totalMs, Modifier.width(92.dp))
-        // The strip: the Reel drawn 6× the bar's width, scrolled so the playhead stays in the middle.
-        Canvas(
-            Modifier.weight(1f).height(28.dp).clip(RoundedCornerShape(6.dp))
-                .semantics { contentDescription = "Drag to move through the Reel" }
-                .pointerInput(sc.totalMs) {
-                    detectHorizontalDragGestures { ch, dx ->
-                        ch.consume()
-                        val msPerPx = sc.totalMs / (size.width * 6f)
-                        seek((pos() - (dx * msPerPx).toLong()).coerceIn(0, sc.totalMs))
-                    }
+        ReelStrip(sc.pos, sc.totalMs, sc.cuts, sc.onSeek, Modifier.weight(1f).height(28.dp))
+    }
+}
+
+/**
+ * The Reel's clips as a strip, 6× its own width, under a fixed playhead in the middle: drag to
+ * scrub, tap a place to jump there.
+ */
+@Composable
+internal fun ReelStrip(pos0: () -> Long, totalMs: Long, cuts: List<Long>, onSeek: (Long) -> Unit, modifier: Modifier) {
+    val seek by rememberUpdatedState(onSeek)
+    val pos by rememberUpdatedState(pos0)
+    Canvas(
+        modifier.clip(RoundedCornerShape(6.dp))
+            .semantics { contentDescription = "Drag to move through the Reel" }
+            .pointerInput(totalMs) {
+                detectHorizontalDragGestures { ch, dx ->
+                    ch.consume()
+                    val msPerPx = totalMs / (size.width * 6f)
+                    seek((pos() - (dx * msPerPx).toLong()).coerceIn(0, totalMs))
                 }
-                .pointerInput(sc.totalMs) {
-                    detectTapGestures { o ->
-                        val msPerPx = sc.totalMs / (size.width * 6f)
-                        seek((pos() + ((o.x - size.width / 2f) * msPerPx).toLong()).coerceIn(0, sc.totalMs))
-                    }
-                },
-        ) {
-            val total = sc.totalMs.coerceAtLeast(1)
-            val pxPerMs = size.width * 6f / total
-            val left = size.width / 2f - pos() * pxPerMs
-            val ends = sc.cuts.drop(1) + total
-            sc.cuts.forEachIndexed { i, from ->
-                val x0 = left + from * pxPerMs
-                val x1 = left + ends[i] * pxPerMs
-                if (x1 < 0f || x0 > size.width) return@forEachIndexed
-                drawRoundRect(
-                    if (i % 2 == 0) Color(0xFF3A3F47) else Color(0xFF2C3036),
-                    Offset(x0 + 1f, 4f), Size((x1 - x0 - 2f).coerceAtLeast(1f), size.height - 8f),
-                    androidx.compose.ui.geometry.CornerRadius(4f, 4f),
-                )
             }
-            drawRect(Color(0xFFFFD23F), Offset(size.width / 2f - 1f, 0f), Size(2f, size.height))
+            .pointerInput(totalMs) {
+                detectTapGestures { o ->
+                    val msPerPx = totalMs / (size.width * 6f)
+                    seek((pos() + ((o.x - size.width / 2f) * msPerPx).toLong()).coerceIn(0, totalMs))
+                }
+            },
+    ) {
+        val total = totalMs.coerceAtLeast(1)
+        val pxPerMs = size.width * 6f / total
+        val left = size.width / 2f - pos() * pxPerMs
+        val ends = cuts.drop(1) + total
+        cuts.forEachIndexed { i, from ->
+            val x0 = left + from * pxPerMs
+            val x1 = left + ends[i] * pxPerMs
+            if (x1 < 0f || x0 > size.width) return@forEachIndexed
+            drawRoundRect(
+                if (i % 2 == 0) Color(0xFF3A3F47) else Color(0xFF2C3036),
+                Offset(x0 + 1f, 4f), Size((x1 - x0 - 2f).coerceAtLeast(1f), size.height - 8f),
+                androidx.compose.ui.geometry.CornerRadius(4f, 4f),
+            )
         }
+        drawRect(Color(0xFFFFD23F), Offset(size.width / 2f - 1f, 0f), Size(2f, size.height))
     }
 }

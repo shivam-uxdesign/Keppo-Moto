@@ -1,5 +1,6 @@
 package com.ridetrack.app.studio
 
+import androidx.compose.foundation.combinedClickable
 import com.ridetrack.app.ui.format.Units
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -251,6 +252,7 @@ internal const val TIMELINE_MIN_DP = 120f
  * Tools change with what's selected. Edits are kept as you go; Save makes the video once.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
     val plan = s.timeline ?: return
@@ -264,7 +266,15 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var pos by remember { mutableLongStateOf(0L) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var safe by remember { mutableStateOf(false) }
-    var full by remember { mutableStateOf(false) }
+    // Which view: 1 = the edit view (timeline and tools; the editor opens here), 0 = the big
+    // preview. In between while a finger moves it or it settles.
+    val viewP = remember { androidx.compose.animation.core.Animatable(1f) }
+    val viewScope = androidx.compose.runtime.rememberCoroutineScope()
+    fun goView(edit: Boolean) {
+        viewScope.launch { viewP.animateTo(if (edit) 1f else 0f, androidx.compose.animation.core.tween(if (edit) 320 else 280, easing = if (edit) EaseRise else EaseLeave)) }
+    }
+    // Where a finger started moving the view from (1 or 0), while it moves it.
+    var viewFrom by remember { mutableStateOf<Float?>(null) }
     var ask by remember { mutableStateOf<TextAsk?>(null) }
     // What's open: one card, sheet or panel at a time (EditorPanel). The names below are views onto it.
     val open = remember { mutableStateOf<EditorPanel?>(null) }
@@ -559,6 +569,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     // Two fingers tap: undo; three: redo. A short banner says what went.
     fun undoBanner(label: String?, redo: Boolean) { label?.let { tick(); flash = (if (redo) "Redo · " else "Undo · ") + it } }
     BackHandler { if (s.canUndo) discard = true else vm.closeEdit() }
+    BackHandler(enabled = viewP.targetValue < 1f) { goView(true) }
     BackHandler(enabled = cutAt != null || s.pick != null) { if (cutAt != null) { cutAt = null; loopAt = null } else vm.pick(null) }
 
     fun seekTo(ms: Long) {
@@ -591,8 +602,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
         val cardScrub = CardScrub(playing, { if (playing) active.pause() else active.play() }, { pos }, plan.totalMs, clipStarts, ::seekTo)
         // ---- top bar: close, Studio's suggestions, more, Post
         val cuts = remember(plan) { EditSuggestions.cuts(plan) }.filter { it.key !in keptCuts }
-        if (!cardOpen) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RoundIcon(Icons.Rounded.KeyboardArrowDown, "Close the editor") { close() }
+        if (!cardOpen && viewP.value > 0f) Row(Modifier.shareOfHeight { viewP.value }.graphicsLayer { alpha = ((viewP.value - 0.3f) / 0.7f).coerceIn(0f, 1f) }.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RoundIcon(Icons.Rounded.Close, "Close the editor") { close() }
             Spacer(Modifier.weight(1f))
             if (cuts.isNotEmpty()) {
                 Row(
@@ -606,7 +617,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 }
             }
             Spacer(Modifier.weight(1f))
-            RoundIcon(Icons.Rounded.Search, "Find a tool") { full = false; asking = false; filterOpen = false; cutAt = null; voiceOn = false; vm.pick(null); finding = true }
+            RoundIcon(Icons.Rounded.Search, "Find a tool") { goView(true); asking = false; filterOpen = false; cutAt = null; voiceOn = false; vm.pick(null); finding = true }
             Box {
                 RoundIcon(Icons.Rounded.MoreHoriz, "More") { moreOpen = true }
                 androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
@@ -616,18 +627,21 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 }
             }
             Text(
-                "Post", style = RtType.button, color = RtColors.OnPrimary,
+                "Save", style = RtType.button, color = RtColors.OnPrimary,
                 modifier = Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(RtColors.Primary)
-                    .clickable(role = Role.Button, onClickLabel = "Make it and post") { active.pause(); vm.saveEdit() }.padding(horizontal = 18.dp, vertical = 10.dp),
+                    .clickable(role = Role.Button, onClickLabel = "Save and go back") { active.pause(); vm.saveEdit() }.padding(horizontal = 18.dp, vertical = 10.dp),
             )
         }
 
-        // ---- preview: tap plays, swipe sideways for another style, hold to see it before, swipe down to close
+        // ---- preview: tap plays, swipe sideways for another style, hold to see it before, up and down change view
+        val swipesOk = rememberUpdatedState(s.pick == null && !cardOpen)
+        val viewTravelPx = with(density) { 240.dp.toPx() }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             BoxWithConstraints(
-                Modifier.fillMaxHeight().aspectRatio(9f / 16f).clip(RoundedCornerShape(16.dp)).background(Color.Black)
-                    .previewGestures(
+                Modifier.fillMaxHeight().aspectRatio(9f / 16f).clip(RoundedCornerShape((16f * viewP.value).dp)).background(Color.Black)
+                    .videoGestures(
                         keys = arrayOf(active, s.video, s.canUndo),
+                        swipes = { swipesOk.value },
                         onTap = { yf ->
                             // Tap the words on the video to fix them; anywhere else plays or pauses.
                             val starts = TimelineEdits.starts(plan)
@@ -644,14 +658,17 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         onHold = { on ->
                             if (s.video == null) { if (on) flash = "Nothing made yet to compare" } else { if (on) active.pause(); holding = on }
                         },
-                        onSwipe = { dir ->
-                            when (dir) {
-                                Swipe.LEFT -> nextStyle(1)
-                                Swipe.RIGHT -> nextStyle(-1)
-                                // Down: to the big preview (down again closes); up: back to editing.
-                                Swipe.DOWN -> if (full) close() else full = true
-                                Swipe.UP -> full = false
-                            }
+                        onStyle = { step -> nextStyle(step) },
+                        // Up and down follow the finger between the two views (full at 240 dp of travel).
+                        onView = { dy ->
+                            if (viewFrom == null) viewFrom = viewP.targetValue
+                            viewScope.launch { viewP.snapTo((viewP.value + dy / viewTravelPx).coerceIn(0f, 1f)) }
+                        },
+                        onViewEnd = { v ->
+                            val from = viewFrom ?: viewP.targetValue
+                            viewFrom = null
+                            val fast = v / density.density
+                            goView(if (from >= 1f) !(1f - viewP.value > 0.35f || fast > 1_000f) else (viewP.value > 0.35f || fast < -1_000f))
                         },
                     ),
             ) {
@@ -1044,38 +1061,58 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     Pill("Looping the cut · ${kind.label}", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
                 }
             }
+            if (viewP.value < 1f) {
+                Box(Modifier.align(Alignment.TopStart).padding(8.dp).graphicsLayer { alpha = 1f - viewP.value }) {
+                    Box(Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))) { RoundIcon(Icons.Rounded.Close, "Close the editor") { close() } }
+                }
+                Row(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).graphicsLayer { alpha = 1f - viewP.value }
+                        .clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.45f))
+                        .clickable(role = Role.Button, onClickLabel = "Edit") { goView(true) }.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Text("Edit", style = RtType.button, color = Color.White)
+                }
+            } else if (s.pick == null && !cardOpen) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp).size(48.dp).clip(CircleShape)
+                        .clickable(role = Role.Button, onClickLabel = "Bigger video") { goView(false) },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Bigger video", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(24.dp)) }
+            }
         }
-        // ---- transport: play, a frame either way, the time, undo and redo
+        // ---- transport: play, the time, split, undo (hold: history) and redo
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             SmallIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play") { if (playing) active.pause() else active.play() }
-            Text("‹", style = RtType.bodyStrong, color = RtColors.TextPrimary, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "One frame back") { seekTo(pos - FRAME_MS) }.padding(horizontal = 8.dp))
-            Text("›", style = RtType.bodyStrong, color = RtColors.TextPrimary, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "One frame on") { seekTo(pos + FRAME_MS) }.padding(horizontal = 8.dp))
             TimeLabel({ pos }, plan.totalMs, Modifier.weight(1f))
             // Split, by the time: cuts the clip under the playhead.
             SmallIcon(Icons.Rounded.ContentCut, "Split at the playhead") { vm.change("Split") { TimelineEdits.split(it, pos) } }
-            SmallIcon(Icons.AutoMirrored.Rounded.Undo, "Undo", enabled = s.canUndo) { undoBanner(vm.undo(), false) }
+            // Undo; hold it for the history.
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).combinedClickable(
+                    enabled = s.canUndo || s.steps.isNotEmpty(), role = Role.Button, onClickLabel = "Undo", onLongClickLabel = "History",
+                    onLongClick = { if (s.steps.isNotEmpty()) { tick(); historyOpen = true } },
+                ) { if (s.canUndo) undoBanner(vm.undo(), false) },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo", tint = if (s.canUndo) RtColors.TextPrimary else RtColors.TextTertiary, modifier = Modifier.size(22.dp)) }
             SmallIcon(Icons.AutoMirrored.Rounded.Redo, "Redo", enabled = s.canRedo) { undoBanner(vm.redo(), true) }
-            SmallIcon(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (full) "Show the timeline" else "Bigger video") { full = !full }
         }
-        // The big preview: just the video, a way back to editing, and Ask Studio.
-        if (full) {
-            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClickLabel = "Edit") { full = false }.padding(horizontal = 14.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null, tint = RtColors.TextPrimary, modifier = Modifier.size(20.dp))
-                    Text("Edit", style = RtType.button, color = RtColors.TextPrimary)
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp).height(44.dp).clip(RoundedCornerShape(22.dp)).background(RtColors.Surface)
-                        .border(1.dp, RtColors.Outline, RoundedCornerShape(22.dp)).clickable(role = Role.Button, onClickLabel = "Change it") { vm.pick(null); full = false; asking = true }.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) { Text("Ask Studio to change it…", style = RtType.body, color = RtColors.TextTertiary) }
-            }
+        // The big preview: the Reel's strip to scrub and Ask Studio; it grows as the edit view goes.
+        if (viewP.value < 1f) Column(
+            Modifier.shareOfHeight { 1f - viewP.value }.fillMaxWidth().padding(bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ReelStrip({ pos }, plan.totalMs, clipStarts, ::seekTo, Modifier.fillMaxWidth().height(56.dp))
+            Row(
+                Modifier.graphicsLayer { alpha = (1f - viewP.value / 0.3f).coerceIn(0f, 1f) }
+                    .fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(RtColors.Surface)
+                    .border(1.dp, RtColors.Outline, RoundedCornerShape(24.dp)).clickable(role = Role.Button, onClickLabel = "Change it") { vm.pick(null); goView(true); asking = true }.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { Text("Ask Studio to change it…", style = RtType.body, color = RtColors.TextTertiary) }
         }
 
-        if (!full) {
+        if (viewP.value > 0f) Column(Modifier.shareOfHeight { viewP.value }.graphicsLayer { alpha = ((viewP.value - 0.2f) / 0.8f).coerceIn(0f, 1f) }) {
             // While asking Studio the timeline steps aside, so the video fills what's left above the keyboard.
             if (!asking && card == null && overlaysTab == null && !captionsOpen && adjustOpen == null && soundCard == null && cutoutTab == null) {
             // ---- the handle: drag it up for a taller timeline, down for a bigger video

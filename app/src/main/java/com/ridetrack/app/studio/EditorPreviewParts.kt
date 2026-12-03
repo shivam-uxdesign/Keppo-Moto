@@ -1,5 +1,6 @@
 package com.ridetrack.app.studio
 
+import androidx.compose.ui.draw.clipToBounds
 import com.ridetrack.app.ui.format.Units
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -477,20 +478,44 @@ internal fun Modifier.fingerTaps(onTap: (Int) -> Unit): Modifier = pointerInput(
 /** A crop being pinched: zoom, move (px) and turn (degrees) on top of what's kept. */
 internal data class CropLive(val z: Float = 1f, val x: Float = 0f, val y: Float = 0f, val r: Float = 0f)
 
-/** Which way a finger swiped. */
-internal enum class Swipe { LEFT, RIGHT, UP, DOWN }
+
+/** A short note in a dark pill, on the video. */
+@Composable
+internal fun Pill(text: String, modifier: Modifier) {
+    Text(text, style = RtType.caption, color = Color.White, modifier = modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 10.dp, vertical = 4.dp))
+}
 
 /**
- * The video's gestures: a tap, a hold ([onHold] true, then false on letting go) and a swipe.
- * A touch something on the video took (text, a sticker, a layer) is left to it. Restarts when
- * [keys] change.
+ * Lays its content out as usual but takes only [share] (0..1) of its height, clipped: how the
+ * timeline, tools and the big preview's strip grow and shrink as the views change. Read at layout,
+ * so moving the share never recomposes.
  */
-internal fun Modifier.previewGestures(keys: Array<Any?>, onTap: (yFraction: Float) -> Unit, onHold: (Boolean) -> Unit, onSwipe: (Swipe) -> Unit): Modifier = pointerInput(*keys) {
+internal fun Modifier.shareOfHeight(share: () -> Float): Modifier = this.then(Modifier.clipToBounds()).layout { m, c ->
+    val p = m.measure(c.copy(minHeight = 0))
+    val h = (p.height * share().coerceIn(0f, 1f)).roundToInt()
+    layout(p.width, h) { p.place(0, 0) }
+}
+
+/**
+ * The video's gestures. Tap and hold as before; a drag picks its direction once it passes the
+ * touch slop and keeps it: sideways is a style swipe (on letting go, past 48 dp), up or down
+ * follows the finger to change view ([onView] gets each move, [onViewEnd] the speed). Swipes only
+ * while [swipes] says so (nothing selected, no card open).
+ */
+internal fun Modifier.videoGestures(
+    keys: Array<Any?>,
+    swipes: () -> Boolean,
+    onTap: (yFraction: Float) -> Unit,
+    onHold: (Boolean) -> Unit,
+    onStyle: (step: Int) -> Unit,
+    onView: (dyPx: Float) -> Unit,
+    onViewEnd: (velocityPxPerS: Float) -> Unit,
+): Modifier = pointerInput(*keys) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val slop = viewConfiguration.touchSlop
         var up: androidx.compose.ui.input.pointer.PointerInputChange? = null
-        var moved = false
+        var movedTo: androidx.compose.ui.geometry.Offset? = null
         var other = false
         val beforeHold = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
             while (true) {
@@ -498,38 +523,46 @@ internal fun Modifier.previewGestures(keys: Array<Any?>, onTap: (yFraction: Floa
                 val c = e.changes.firstOrNull { it.id == down.id }
                 if (c == null || e.changes.count { it.pressed } > 1 || (c.pressed && c.isConsumed)) { other = true; break }
                 if (!c.pressed) { up = c; break }
-                if ((c.position - down.position).getDistance() > slop) { moved = true; break }
+                if ((c.position - down.position).getDistance() > slop) { movedTo = c.position; break }
             }
         }
         if (other) return@awaitEachGesture
         if (beforeHold == null) {
-            // Held: until every finger is up.
             onHold(true)
             do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed })
             onHold(false)
             return@awaitEachGesture
         }
         up?.let { if (!it.isConsumed) onTap(if (size.height > 0) it.position.y / size.height else 0.5f); return@awaitEachGesture }
-        if (!moved) return@awaitEachGesture
-        var last = down.position
-        while (true) {
-            val e = awaitPointerEvent()
-            val c = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-            if (c.isConsumed) return@awaitEachGesture
-            last = c.position
-            if (!c.pressed) break
-        }
-        val d = last - down.position
-        val far = 48.dp.toPx()
-        when {
-            abs(d.x) > abs(d.y) && abs(d.x) > far -> onSwipe(if (d.x < 0) Swipe.LEFT else Swipe.RIGHT)
-            abs(d.y) > far -> onSwipe(if (d.y < 0) Swipe.UP else Swipe.DOWN)
+        val first = movedTo ?: return@awaitEachGesture
+        if (!swipes()) return@awaitEachGesture
+        val d0 = first - down.position
+        if (abs(d0.y) > abs(d0.x)) {
+            val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            onView(d0.y)
+            var last = first
+            while (true) {
+                val e = awaitPointerEvent()
+                val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                tracker.addPosition(c.uptimeMillis, c.position)
+                if (!c.pressed) break
+                c.consume()
+                onView(c.position.y - last.y)
+                last = c.position
+            }
+            onViewEnd(tracker.calculateVelocity().y)
+        } else {
+            var last = first
+            while (true) {
+                val e = awaitPointerEvent()
+                val c = e.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                if (c.isConsumed) return@awaitEachGesture
+                last = c.position
+                if (!c.pressed) break
+            }
+            val dx = last.x - down.position.x
+            if (abs(dx) > 48.dp.toPx()) onStyle(if (dx < 0) 1 else -1)
         }
     }
-}
-
-/** A short note in a dark pill, on the video. */
-@Composable
-internal fun Pill(text: String, modifier: Modifier) {
-    Text(text, style = RtType.caption, color = Color.White, modifier = modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 10.dp, vertical = 4.dp))
 }
