@@ -252,8 +252,21 @@ internal fun HistorySheet(
     onDeleteMark: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var marks by remember(visible) { mutableStateOf(false) }
-    StudioSheet(visible, onDismiss) {
+    StudioSheet(visible, onDismiss) { HistoryBody(steps, markers, onUndoTo, onSeek, onDeleteMark, onDismiss) }
+}
+
+/** History's Changes and Marks, in a sheet or a card. */
+@Composable
+internal fun HistoryBody(
+    steps: List<String>,
+    markers: List<Marker>,
+    onUndoTo: (Int) -> Unit,
+    onSeek: (Long) -> Unit,
+    onDeleteMark: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var marks by remember { mutableStateOf(false) }
+    Column {
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised).padding(3.dp)) {
             listOf(false to "Changes", true to "Marks").forEach { (m, label) ->
                 Text(
@@ -265,7 +278,7 @@ internal fun HistorySheet(
                 )
             }
         }
-        Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+        Column {
             if (!marks) {
                 Text("Tap a change to go back to just before it. Nothing is lost: Redo brings later changes back. Two fingers tap to undo, three to redo.", style = RtType.caption, color = RtColors.TextTertiary)
                 HistoryRow("Now", null, RtColors.Primary) { onDismiss() }

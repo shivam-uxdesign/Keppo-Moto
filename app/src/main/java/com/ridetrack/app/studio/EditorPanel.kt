@@ -26,6 +26,7 @@ internal sealed interface EditorPanel {
     data object Search : EditorPanel
     data object Ask : EditorPanel
     data class Transition(val cut: Int) : EditorPanel
+    data class Reel(val tab: String) : EditorPanel
 }
 
 /**

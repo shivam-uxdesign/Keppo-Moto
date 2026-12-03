@@ -281,14 +281,16 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var adding by open.slot({ (it as? EditorPanel.Adding)?.what }) { EditorPanel.Adding(it) }
     /** A horn or bump tapped on the engine row: (sound item, where it starts in the source, horn?). */
     var noisePick by remember { mutableStateOf<Triple<String, Long, Boolean>?>(null) }
-    var historyOpen by remember { mutableStateOf(false) }
+    // The Reel card (quality, safe zones, history): its tab; null = closed.
+    var reelTab by open.slot({ (it as? EditorPanel.Reel)?.tab }) { EditorPanel.Reel(it) }
+    var pausesAll by remember { mutableStateOf(false) }
+    var noThanks by remember { mutableStateOf<Vibe?>(null) }
     var clipTab by remember { mutableStateOf(ClipTab.EDIT) }
     /** A tab's tool that picks the clip under the playhead and opens straight onto its panel. */
     var pendingTab by remember { mutableStateOf<ClipTab?>(null) }
-    var qualityOpen by remember { mutableStateOf(false) }
     // 4K and 60 fps only when every clip allows them (asked once, when the sheet first opens).
     var qualityChoices by remember { mutableStateOf(false to false) }
-    LaunchedEffect(qualityOpen) { if (qualityOpen) qualityChoices = vm.exportChoices() }
+    LaunchedEffect(reelTab != null) { if (reelTab != null) qualityChoices = vm.exportChoices() }
     /** Where the edit history stood when a clip panel opened (✕ goes back to it), and the clip's length then. */
     var panelFrom by remember { mutableStateOf<Pair<Int, Long>?>(null) }
     var addSticker by open.flag(EditorPanel.Sticker)
@@ -333,7 +335,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var askReply by remember { mutableStateOf<String?>(null) }
     var askIdeas by remember { mutableStateOf(false) }
     // Studio's suggestions (jump cuts it left in), and the ones the rider said to keep.
-    var moreOpen by remember { mutableStateOf(false) }
     var cutsOpen by open.flag(EditorPanel.Suggests)
     var soundRowsOpen by remember { mutableStateOf(false) }
     var keptCuts by remember { mutableStateOf(setOf<String>()) }
@@ -603,35 +604,16 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     Column(Modifier.fillMaxSize().imePadding()) {
         // A half card is open: the top bar steps aside so the video moves up into its place.
         val cardOpen = card != null || overlaysTab != null || captionsOpen || adjustOpen != null || soundCard != null || cutoutTab != null ||
-            styleOpen || filterOpen || voiceOn || adding != null
+            styleOpen || filterOpen || voiceOn || adding != null || asking || cutsOpen || reelTab != null || finding
         val clipStarts = remember(plan) { TimelineEdits.starts(plan) }
         val cardScrub = CardScrub(playing, { if (playing) active.pause() else active.play() }, { pos }, plan.totalMs, clipStarts, ::seekTo)
-        // ---- top bar: close, Studio's suggestions, more, Post
+        // ---- top bar: close, search, the Reel card, Save
         val cuts = remember(plan) { EditSuggestions.cuts(plan) }.filter { it.key !in keptCuts }
         if (!cardOpen && viewP.value > 0f) Row(Modifier.shareOfHeight { viewP.value }.graphicsLayer { alpha = ((viewP.value - 0.3f) / 0.7f).coerceIn(0f, 1f) }.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoundIcon(Icons.Rounded.Close, "Close the editor") { close() }
             Spacer(Modifier.weight(1f))
-            if (cuts.isNotEmpty()) {
-                Row(
-                    Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(RtColors.PrimaryContainer)
-                        .clickable(role = Role.Button, onClickLabel = "Studio's suggestions") { active.pause(); cutsOpen = true }.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(16.dp))
-                    Text(if (cuts.size == 1) "1 suggestion" else "${cuts.size} suggestions", style = RtType.button, color = RtColors.Primary)
-                }
-            }
-            Spacer(Modifier.weight(1f))
             RoundIcon(Icons.Rounded.Search, "Find a tool") { goView(true); asking = false; filterOpen = false; cutAt = null; voiceOn = false; vm.pick(null); finding = true }
-            Box {
-                RoundIcon(Icons.Rounded.MoreHoriz, "More") { moreOpen = true }
-                androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("Quality · ${s.quality.label}") }, onClick = { moreOpen = false; qualityOpen = true })
-                    androidx.compose.material3.DropdownMenuItem(text = { Text("History") }, enabled = s.steps.isNotEmpty(), onClick = { moreOpen = false; historyOpen = true })
-                    androidx.compose.material3.DropdownMenuItem(text = { Text(if (safe) "Hide safe zones" else "Show safe zones") }, onClick = { moreOpen = false; safe = !safe })
-                }
-            }
+            RoundIcon(Icons.Rounded.MoreHoriz, "Quality, safe zones, history") { reelTab = "Quality" }
             Text(
                 "Save", style = RtType.button, color = RtColors.OnPrimary,
                 modifier = Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(RtColors.Primary)
@@ -1048,20 +1030,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     Text(said, style = RtType.bodyStrong, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 14.dp, vertical = 8.dp))
                 }
                 s.recordingAt?.let { RecordingPill({ pos }, it, Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) }
-                // What the style suggests putting on the video: never added until the rider taps it.
-                var noThanks by remember { mutableStateOf<Vibe?>(null) }
-                val suggestion = Overlays.of(plan, s.options).let { Overlays.suggestion(plan.vibe, it) }.takeIf { noThanks != plan.vibe }
-                if (suggestion != null) Row(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.75f)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        suggestion.label, style = RtType.bodyStrong, color = Color.White,
-                        modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Add") { tick(); vm.setOverlays(suggestion.label.removeSuffix("?")) { suggestion.set } }.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
-                    )
-                    Text("Add", style = RtType.bodyStrong, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { tick(); vm.setOverlays(suggestion.label.removeSuffix("?")) { suggestion.set } }.padding(horizontal = 6.dp, vertical = 8.dp))
-                    Text("✕", style = RtType.bodyStrong, color = Color.White.copy(alpha = 0.7f), modifier = Modifier.clickable(role = Role.Button, onClickLabel = "No thanks") { noThanks = plan.vibe }.padding(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 8.dp))
-                }
                 if (cutAt != null && loopAt != null) {
                     val kind = (plan.segments.getOrNull(cutAt ?: 0) as? ClipSegment)?.transition?.kind ?: TransitionKind.STYLE
                     Pill("Looping the cut · ${kind.label}", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
@@ -1098,7 +1066,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             Box(
                 Modifier.size(40.dp).clip(CircleShape).combinedClickable(
                     enabled = s.canUndo || s.steps.isNotEmpty(), role = Role.Button, onClickLabel = "Undo", onLongClickLabel = "History",
-                    onLongClick = { if (s.steps.isNotEmpty()) { tick(); historyOpen = true } },
+                    onLongClick = { if (s.steps.isNotEmpty()) { tick(); reelTab = "History" } },
                 ) { if (s.canUndo) undoBanner(vm.undo(), false) },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo", tint = if (s.canUndo) RtColors.TextPrimary else RtColors.TextTertiary, modifier = Modifier.size(22.dp)) }
@@ -1120,8 +1088,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
 
         if (viewP.value > 0f) Column(Modifier.shareOfHeight { viewP.value }.graphicsLayer { alpha = ((viewP.value - 0.2f) / 0.8f).coerceIn(0f, 1f) }) {
             // While asking Studio the timeline steps aside, so the video fills what's left above the keyboard.
-            val itemCard = soundCard != null || cutoutTab != null || adjustOpen is AdjustTarget.Clip
-            if (!asking && (!cardOpen || itemCard)) {
+            val itemCard = soundCard != null || cutoutTab != null || adjustOpen is AdjustTarget.Clip || (cutsOpen && !pausesAll && s.pick is TimelinePick.Clip)
+            if (!cardOpen || itemCard) {
             // ---- the handle: drag it up for a taller timeline, down for a bigger video
             val maxTimeline = LocalConfiguration.current.screenHeightDp * 0.6f
             Box(
@@ -1853,7 +1821,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             }
 
             val seg = (s.pick as? TimelinePick.Clip)?.let { plan.segments.getOrNull(it.index) as? ClipSegment }
-            val barKey = if (styleOpen) "style" else if (filterOpen) "filters" else if (voiceOn) "voice" else if (adding != null) "add" else if (cutoutTab != null) "cutout" else if (soundCard != null) "soundcard" else if (adjustOpen != null) "adjust" else if (captionsOpen) "captions" else if (overlaysTab != null) "overlays" else if (cutAt != null) "cut" else if (voiceOn) "voice" else if (filterOpen) "filter" else "${s.pick?.javaClass?.simpleName}:${(s.pick as? TimelinePick.Clip)?.index}:$clipTab"
+            val barKey = if (finding) "find" else if (asking) "ask" else if (cutsOpen) "pauses" else if (reelTab != null) "reel" else if (styleOpen) "style" else if (filterOpen) "filters" else if (voiceOn) "voice" else if (adding != null) "add" else if (cutoutTab != null) "cutout" else if (soundCard != null) "soundcard" else if (adjustOpen != null) "adjust" else if (captionsOpen) "captions" else if (overlaysTab != null) "overlays" else if (cutAt != null) "cut" else if (voiceOn) "voice" else if (filterOpen) "filter" else "${s.pick?.javaClass?.simpleName}:${(s.pick as? TimelinePick.Clip)?.index}:$clipTab"
             androidx.compose.runtime.key(barKey) {
                 val cut = cutAt
                 val picked = s.pick
@@ -2017,6 +1985,101 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         onAll = { vm.change("Transition on all cuts") { ClipTools.transitionAll(it, tr) }; flash = "${tr.kind.label} on every cut" },
                         onDone = { cutAt = null; loopAt = null; active.pause() },
                     )
+                } else if (finding) {
+                    ToolSearch(
+                        index = buildList {
+                            fun go(t: ToolTab, tab: String?, act: () -> Unit) = add(Found(t, emptyList(), tab?.let { leaf(t.icon, it, action = act) }, if (tab == null) t.label else "${t.label} › $tab"))
+                            ToolTab.entries.forEach { t -> go(t, null) { openTool(t) } }
+                            STYLE_TABS.forEach { k -> go(ToolTab.STYLE, k) { styleTab = k; styleOpen = true } }
+                            CAPTION_TABS.forEach { k -> go(ToolTab.CAPTIONS, k) { captionLine = null; captionTab = if (k == "Words") CaptionTab.WORDS else CaptionTab.LOOK; captionsOpen = true } }
+                            OVERLAY_TABS.forEach { k -> go(ToolTab.ONVIDEO, k) { overlaysTab = k } }
+                            SOUND_ITEM_TABS.forEach { k -> go(ToolTab.SOUND, k) { soundCard = k } }
+                            ADJUST_TABS.forEach { k -> go(ToolTab.ADJUST, k) { adjustTab = k; adjustOpen = vm.adjustTarget() } }
+                            CUTOUT_TABS.forEach { k -> go(ToolTab.CUTOUT, k) { cutIdx = TimelineEdits.at(plan, pos).first; cutoutTab = k } }
+                            ADD_TABS.forEach { k -> go(ToolTab.ADD, k) { addTabNow = k; adding = if (k == "Over the video") AddWhat.LAYER else AddWhat.CLIP } }
+                        },
+                        onPick = { f ->
+                            finding = false
+                            val n = f.node
+                            if (n == null) openTool(f.tab) else n.action?.invoke()
+                        },
+                        onClose = { finding = false },
+                    )
+                } else if (asking) {
+                    HalfCard(title = "Ask Studio", tabs = emptyList(), tab = "", onTab = {}, onDone = { asking = false; askReply = null; askIdeas = false }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // What Studio suggests: the jump cuts it left in, and graphics the style suggests.
+                            val cutsLeft = EditSuggestions.cuts(plan).filter { it.key !in keptCuts }
+                            if (cutsLeft.isNotEmpty()) CardOption(if (cutsLeft.size == 1) "1 pause to cut ›" else "${cutsLeft.size} pauses to cut ›", false, Modifier.fillMaxWidth()) { pausesAll = true; cutsOpen = true }
+                            val suggestion = Overlays.of(plan, s.options).let { Overlays.suggestion(plan.vibe, it) }.takeIf { noThanks != plan.vibe }
+                            if (suggestion != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CardOption(suggestion.label, false, Modifier.weight(1f)) { tick(); vm.setOverlays(suggestion.label.removeSuffix("?")) { suggestion.set } }
+                                Text("No thanks", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { noThanks = plan.vibe }.padding(10.dp))
+                            }
+                            EditorAsk(
+                                vm, s, reply = askReply, ideas = askIdeas,
+                                onSend = { t -> val (line, other) = vm.askChange(t); askReply = line; if (other) askIdeas = true },
+                                onIdea = { key -> asking = false; vm.editIdea(key) },
+                                onClose = { asking = false; askReply = null; askIdeas = false },
+                            )
+                        }
+                    }
+                } else if (cutsOpen) {
+                    val clipPick = (picked as? TimelinePick.Clip)?.index
+                    val perClip = clipPick != null && !pausesAll
+                    val all = EditSuggestions.cuts(plan).filter { it.key !in keptCuts && (!perClip || it.index == clipPick) }
+                    HalfCard(
+                        title = if (perClip) "Pauses · clip ${plan.segments.take((clipPick ?: 0) + 1).count { it is ClipSegment && !it.tail }}" else "Pauses · whole Reel",
+                        tabs = emptyList(), tab = "", onTab = {}, onDone = { cutsOpen = false; pausesAll = false },
+                        size = if (perClip) CardSize.S else CardSize.M,
+                        action = if (clipPick != null) (if (perClip) "Every clip" else "This clip") to { pausesAll = perClip } else null,
+                        scrub = if (perClip) null else cardScrub,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (all.isEmpty()) {
+                                Text("Nothing left to cut here.", style = RtType.body, color = RtColors.TextSecondary)
+                            } else {
+                                Text("Jump cuts: pauses, “umm”s and things said twice. Nothing is cut until you say so.", style = RtType.caption, color = RtColors.TextSecondary)
+                                CardOption(if (all.size == 1) "Cut it" else "Cut all ${all.size}", false, Modifier.fillMaxWidth()) {
+                                    val keys = all.map { it.key }.toSet()
+                                    vm.change("Jump cuts") { p -> EditSuggestions.applyAll(p, EditSuggestions.cuts(p).filter { it.key in keys }) }; flash = "Cut ${all.size}"
+                                }
+                                all.forEach { c ->
+                                    val at = plan.startOf(c.index) + c.fromMs
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(c.why, style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                                            Text("At ${clock(at)} · clip ${c.index + 1}", style = RtType.caption, color = RtColors.TextSecondary)
+                                        }
+                                        Text("Play", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Play around it") { seekTo((at - 1_200).coerceAtLeast(0)); active.play() }.padding(10.dp))
+                                        Text("Keep", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { keptCuts = keptCuts + c.key }.padding(10.dp))
+                                        Text("Cut", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { vm.change("Jump cut") { p -> EditSuggestions.cuts(p).firstOrNull { it.key == c.key }?.let { x -> EditSuggestions.apply(p, x) } ?: p } }.padding(10.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (reelTab != null) {
+                    val rt = reelTab ?: "Quality"
+                    HalfCard(title = "Reel", tabs = listOf("Quality", "Safe zones", "History"), tab = rt, onTab = { reelTab = it }, onDone = { reelTab = null }) {
+                        when (rt) {
+                            "Quality" -> QualityPicker(s.quality, plan.totalMs, choices = qualityChoices, onPick = vm::setQuality)
+                            "Safe zones" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Show safe zones", style = RtType.body, color = RtColors.TextPrimary)
+                                    Text("Where Instagram's buttons and caption sit over the video", style = RtType.caption, color = RtColors.TextSecondary)
+                                }
+                                androidx.compose.material3.Switch(safe, onCheckedChange = { safe = it }, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = RtColors.Primary))
+                            }
+                            else -> HistoryBody(
+                                s.steps, plan.markers,
+                                onUndoTo = { vm.undoTo(it) },
+                                onSeek = { ms -> seekTo(ms); scope.launch { scroll.animateScrollTo(map.x(ms).roundToInt()) } },
+                                onDeleteMark = { id -> vm.change("Delete marker") { TrackEdits.deleteMarker(it, id) } },
+                                onDismiss = { reelTab = null },
+                            )
+                        }
+                    }
                 } else if (styleOpen) {
                     HalfCard(title = "Style", tabs = STYLE_TABS, tab = styleTab, onTab = { styleTab = it }, onDone = { styleOpen = false }, scrub = cardScrub) {
                         if (styleTab == "Styles") {
@@ -2086,33 +2149,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     }
                 } else if (!voiceOn && !(picked is TimelinePick.Clip && seg != null && clipTab != ClipTab.EDIT)) {
                     // At most 5 icons, never scrolling: a parent opens its own set, ‹ goes back up.
-                    if (picked == null && asking) {
-                        EditorAsk(
-                            vm, s, reply = askReply, ideas = askIdeas,
-                            onSend = { t -> val (line, other) = vm.askChange(t); askReply = line; if (other) askIdeas = true },
-                            onIdea = { key -> asking = false; vm.editIdea(key) },
-                            onClose = { asking = false; askReply = null; askIdeas = false },
-                        )
-                    } else if (picked == null) {
-                        if (finding) ToolSearch(
-                            index = buildList {
-                                fun go(t: ToolTab, tab: String?, act: () -> Unit) = add(Found(t, emptyList(), tab?.let { leaf(t.icon, it, action = act) }, if (tab == null) t.label else "${t.label} › $tab"))
-                                ToolTab.entries.forEach { t -> go(t, null) { openTool(t) } }
-                                STYLE_TABS.forEach { k -> go(ToolTab.STYLE, k) { styleTab = k; styleOpen = true } }
-                                CAPTION_TABS.forEach { k -> go(ToolTab.CAPTIONS, k) { captionLine = null; captionTab = if (k == "Words") CaptionTab.WORDS else CaptionTab.LOOK; captionsOpen = true } }
-                                OVERLAY_TABS.forEach { k -> go(ToolTab.ONVIDEO, k) { overlaysTab = k } }
-                                SOUND_ITEM_TABS.forEach { k -> go(ToolTab.SOUND, k) { soundCard = k } }
-                                ADJUST_TABS.forEach { k -> go(ToolTab.ADJUST, k) { adjustTab = k; adjustOpen = vm.adjustTarget() } }
-                                CUTOUT_TABS.forEach { k -> go(ToolTab.CUTOUT, k) { cutIdx = TimelineEdits.at(plan, pos).first; cutoutTab = k } }
-                                ADD_TABS.forEach { k -> go(ToolTab.ADD, k) { addTabNow = k; adding = if (k == "Over the video") AddWhat.LAYER else AddWhat.CLIP } }
-                            },
-                            onPick = { f ->
-                                finding = false
-                                val n = f.node
-                                if (n == null) openTool(f.tab) else n.action?.invoke()
-                            },
-                            onClose = { finding = false },
-                        )
+                    if (picked == null) {
                         ToolTabs(null) { t -> openTool(t) }
                     } else {
                         // Something selected: only its tools, its name on the left, ✕ back to the tabs.
@@ -2229,44 +2266,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             },
             onDismiss = { addSticker = false },
         )
-        HistorySheet(
-            s.steps,
-            plan.markers,
-            historyOpen,
-            onUndoTo = { vm.undoTo(it) },
-            onSeek = { ms -> seekTo(ms); scope.launch { scroll.animateScrollTo(map.x(ms).roundToInt()) } },
-            onDeleteMark = { id -> vm.change("Delete marker") { TrackEdits.deleteMarker(it, id) } },
-            onDismiss = { historyOpen = false },
-        )
-        // Studio's suggestions: each jump cut it left in, to watch, cut or keep; or all at once.
-        StudioSheet(cutsOpen, { cutsOpen = false }, title = "Studio suggests") {
-            val all = EditSuggestions.cuts(plan).filter { it.key !in keptCuts }
-            if (all.isEmpty()) {
-                Text("Nothing left to suggest.", style = RtType.body, color = RtColors.TextSecondary, modifier = Modifier.padding(vertical = 8.dp))
-            } else {
-                Text("Jump cuts: pauses, “umm”s and things said twice. Nothing is cut until you say so.", style = RtType.caption, color = RtColors.TextSecondary)
-                Text(
-                    if (all.size == 1) "Cut it" else "Cut all ${all.size}", style = RtType.button, color = RtColors.OnPrimary,
-                    modifier = Modifier.padding(vertical = 6.dp).clip(RoundedCornerShape(20.dp)).background(RtColors.Primary)
-                        .clickable(role = Role.Button) { vm.change("Jump cuts") { p -> EditSuggestions.applyAll(p, EditSuggestions.cuts(p).filter { it.key !in keptCuts }) }; flash = "Cut ${all.size}"; cutsOpen = false }
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
-                )
-                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    all.forEach { c ->
-                        val at = plan.startOf(c.index) + c.fromMs
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(c.why, style = RtType.bodyStrong, color = RtColors.TextPrimary)
-                                Text("At ${clock(at)} · clip ${c.index + 1}", style = RtType.caption, color = RtColors.TextSecondary)
-                            }
-                            Text("Play", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Play around it") { cutsOpen = false; seekTo((at - 1_200).coerceAtLeast(0)); active.play() }.padding(8.dp))
-                            Text("Keep", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { keptCuts = keptCuts + c.key }.padding(8.dp))
-                            Text("Cut", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { vm.change("Jump cut") { p -> EditSuggestions.cuts(p).firstOrNull { it.key == c.key }?.let { x -> EditSuggestions.apply(p, x) } ?: p } }.padding(8.dp))
-                        }
-                    }
-                }
-            }
-        }
         if (typing) {
             val editingText = typingId?.let { id -> plan.texts.firstOrNull { it.id == id } }
             TextComposer(editingText, plan.vibe, onCancel = { typing = false }) { d ->
@@ -2278,9 +2277,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     else -> vm.change("Edit text") { p -> p.copy(texts = p.texts.map { if (it.id == editingText.id) styled(it).copy(text = d.text.trim()) else it }) }
                 }
             }
-        }
-        StudioSheet(qualityOpen, { qualityOpen = false }, "Quality") {
-            QualityPicker(s.quality, plan.totalMs, choices = qualityChoices, onPick = vm::setQuality)
         }
     }
     ask?.let { a ->

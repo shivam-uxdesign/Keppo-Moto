@@ -491,7 +491,8 @@ internal fun ToolSearch(index: List<Found>, onPick: (Found) -> Unit, onClose: ()
     var q by remember { mutableStateOf("") }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    StudioSheet(true, onClose, "Find a tool") {
+    HalfCard(title = "Find a tool", tabs = emptyList(), tab = "", onTab = {}, onDone = onClose) {
+    Column {
         OutlinedTextField(
             value = q, onValueChange = { q = it.take(40) }, singleLine = true,
             placeholder = { Text("Fade, speed, font, marker…", style = RtType.body, color = RtColors.TextTertiary) },
@@ -501,7 +502,7 @@ internal fun ToolSearch(index: List<Found>, onPick: (Found) -> Unit, onClose: ()
         )
         val words = q.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val hits = index.filter { f -> f.node?.enabled != false && words.all { w -> f.crumb.lowercase().contains(w) } }.take(30)
-        Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+        Column {
             hits.forEach { f ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { onPick(f) }.padding(vertical = 10.dp, horizontal = 4.dp),
@@ -517,5 +518,6 @@ internal fun ToolSearch(index: List<Found>, onPick: (Found) -> Unit, onClose: ()
             }
             if (hits.isEmpty()) Text("No tool by that name.", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(vertical = 10.dp))
         }
+    }
     }
 }
