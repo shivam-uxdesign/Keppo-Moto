@@ -305,7 +305,6 @@ private val RtColorsHairline = Color(0x33FFFFFF)
 
 /** Levels up to 150% fit the graph. */
 private const val TOP = 1.5f
-private const val FRAME_MS = 33L
 
 private fun DrawScope.drawLevelLine(pts: List<VolumePoint>, total: Long, ink: Color, points: Boolean, picked: Int) {
     if (pts.isEmpty()) {
