@@ -33,6 +33,11 @@ data class SoundShape(
     val musicLine: List<VolumePoint> = emptyList(),
     /** The Reel's music track deleted (kept, so Undo brings it back; it isn't played or saved into the video). */
     val musicOff: Boolean = false,
+    /** Audio FX on the voice-over (every take) and on the music track. */
+    val voiceFx: SoundFx? = null,
+    val musicFx: SoundFx? = null,
+    /** The whole Reel's loudness made ready for Reels (−14 LUFS), with a limiter so it never distorts. */
+    val loudness: Boolean = false,
 ) {
     val empty: Boolean get() = this == SoundShape()
 }
@@ -154,6 +159,9 @@ object SoundLines {
         s.duckLevel?.let { put("duckLevel", it.toDouble()) }
         if (s.musicLine.isNotEmpty()) put("musicLine", points(s.musicLine))
         if (s.musicOff) put("musicOff", true)
+        s.voiceFx?.let { put("voiceFx", SoundFxJson.write(it)) }
+        s.musicFx?.let { put("musicFx", SoundFxJson.write(it)) }
+        if (s.loudness) put("loudness", true)
         if (s.takes.isNotEmpty()) put("takes", JSONObject().apply {
             s.takes.forEach { (f, t) -> put(f, JSONObject().put("level", t.level.toDouble()).put("in", t.fadeInMs).put("out", t.fadeOutMs).put("curve", points(t.curve)).put("deleted", t.deleted)) }
         })
@@ -179,6 +187,9 @@ object SoundLines {
             duckLevel = if (o.has("duckLevel")) o.optDouble("duckLevel").toFloat() else null,
             musicLine = readPoints(o.optJSONArray("musicLine")),
             musicOff = o.optBoolean("musicOff"),
+            voiceFx = SoundFxJson.read(o.optJSONObject("voiceFx")),
+            musicFx = SoundFxJson.read(o.optJSONObject("musicFx")),
+            loudness = o.optBoolean("loudness"),
             takes = o.optJSONObject("takes")?.let { m ->
                 m.keys().asSequence().associateWith { f ->
                     m.getJSONObject(f).let { t -> TakeSound(t.optDouble("level", 1.0).toFloat(), t.optLong("in"), t.optLong("out"), readPoints(t.optJSONArray("curve")), t.optBoolean("deleted")) }

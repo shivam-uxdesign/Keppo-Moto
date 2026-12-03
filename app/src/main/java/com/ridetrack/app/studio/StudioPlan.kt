@@ -105,6 +105,8 @@ data class ClipSegment(
     val adjust: Adjust? = null,
     /** The rider cut out from the background (Auto or a followed box); null = none. */
     val cutout: Cutout? = null,
+    /** Audio FX on the clip's own sound (null: none, as before). */
+    val fx: SoundFx? = null,
     /** Its own sound fading in at its start and out at its end (ms; 0 = none). */
     val fadeInMs: Long = 0,
     val fadeOutMs: Long = 0,
@@ -550,6 +552,8 @@ data class AudioItem(
      * ms). Not listed = the default, [NoiseChoice.REDUCE] (horns turned down, bumps softened).
      */
     val noise: Map<Long, NoiseChoice> = emptyMap(),
+    /** Audio FX on this sound (null: none). */
+    val fx: SoundFx? = null,
 ) {
     val endMs: Long get() = startMs + durMs
 }

@@ -304,6 +304,7 @@ object ReelJson {
             .apply { if (s.curve.isNotEmpty()) put("curve", curve(s.curve)) }
             .apply { s.adjust?.let { put("adjust", Adjusts.toJson(it)) } }
             .apply { s.cutout?.let { put("cutout", Cutouts.toJson(it)) } }
+            .apply { s.fx?.let { put("fx", SoundFxJson.write(it)) } }
             .apply { if (s.fadeInMs > 0) put("fadeIn", s.fadeInMs); if (s.fadeOutMs > 0) put("fadeOut", s.fadeOutMs) }
         is TitleSegment -> JSONObject().put("type", "title").put("dur", s.durMs)
         is StatsSegment -> JSONObject().put("type", "stats").put("dur", s.durMs)
@@ -337,6 +338,7 @@ object ReelJson {
             curve = readCurve(o.optJSONArray("curve")),
             adjust = o.optJSONObject("adjust")?.let { runCatching { Adjusts.fromJson(it) }.getOrNull() },
             cutout = o.optJSONObject("cutout")?.let { runCatching { Cutouts.fromJson(it) }.getOrNull() },
+            fx = SoundFxJson.read(o.optJSONObject("fx")),
             fadeInMs = o.optLong("fadeIn"),
             fadeOutMs = o.optLong("fadeOut"),
         )
@@ -408,6 +410,7 @@ object ReelJson {
         .put("noise", JSONObject().apply { a.noise.forEach { (k, v) -> put(k.toString(), v.name) } })
         .put("curve", curve(a.curve))
         .put("fadeShape", a.fadeShape.name)
+        .apply { a.fx?.let { put("fx", SoundFxJson.write(it)) } }
 
     private fun readAudio(o: JSONObject) = AudioItem(
         id = o.getString("id"), kind = TrackKind.valueOf(o.getString("kind")), bit = readBit(o.getJSONObject("bit")), inMs = o.getLong("in"), startMs = o.getLong("start"), durMs = o.getLong("dur"),
@@ -417,6 +420,7 @@ object ReelJson {
         noise = o.optJSONObject("noise")?.let { n ->
             n.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { at -> NoiseChoice.entries.firstOrNull { it.name == n.optString(k) }?.let { at to it } } }.toMap()
         }.orEmpty(),
+        fx = SoundFxJson.read(o.optJSONObject("fx")),
     )
 
     private fun mix(m: TrackMix) = JSONObject()

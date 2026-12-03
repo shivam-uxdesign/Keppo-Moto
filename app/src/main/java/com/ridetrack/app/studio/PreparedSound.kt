@@ -1,0 +1,209 @@
+package com.ridetrack.app.studio
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+import android.util.Log
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.nio.ShortBuffer
+import java.nio.channels.FileChannel
+import java.security.MessageDigest
+
+/**
+ * Audio FX's heavy part, worked out once per recording and kept in the cache: the sound with Fix
+ * a sound's boxes done ("dry"), with its noise print taken off ("clean"), and its voice alone
+ * ("voice", the DeepFilterNet model). The rider's amounts mix these as it plays ([mono]).
+ */
+object PreparedSound {
+    private const val TAG = "PreparedSound"
+    /** The part of a recording worked out: its used part, out to whole 5 s steps (small trims don't redo it). */
+    private const val STEP_MS = 5_000L
+
+    /** One recording's prepared parts, 16-bit mono at its own rate from [startMs] (file time). */
+    class Data(val rate: Int, val startMs: Long, private val dry: ShortBuffer, private val clean: ShortBuffer?, private val voice: ShortBuffer?) {
+        val frames: Int = dry.limit()
+
+        /** The sound at [i] (frames from [startMs]) as [fx]'s amounts mix it. */
+        fun mono(fx: SoundFx, i: Int): Float {
+            if (i < 0 || i >= frames) return 0f
+            val d = dry.get(i) / 32768f
+            val base = if (fx.noiseOn && clean != null) d + (clean.get(i) / 32768f - d) * fx.noise else d
+            if (!fx.voiceOn || voice == null) return base
+            val v = voice.get(i) / 32768f
+            return v * fx.voice + (base - v) * fx.background
+        }
+
+        /** Ready for everything [fx] asks of it. */
+        fun covers(fx: SoundFx) = (!fx.noiseOn || clean != null) && (!fx.voiceOn || voice != null)
+    }
+
+    /** The part of a recording to work out for a sound using [fromMs]..[toMs] of it. */
+    fun range(fromMs: Long, toMs: Long): Pair<Long, Long> =
+        ((fromMs - 500).coerceAtLeast(0) / STEP_MS * STEP_MS) to ((toMs + 500 + STEP_MS - 1) / STEP_MS * STEP_MS)
+
+    private fun dir(context: Context) = File(context.cacheDir, "audiofx").apply { mkdirs() }
+
+    private fun hash(vararg parts: Any?): String =
+        MessageDigest.getInstance("SHA-1").digest(parts.joinToString("|").toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
+
+    private fun names(uri: Uri, fromMs: Long, toMs: Long, fx: SoundFx): Triple<String, String, String> {
+        val fixes = fx.copy(learnFrom = null, learnTo = null).preparedKey
+        val dry = hash(uri, fromMs, toMs, fixes)
+        return Triple(dry, hash(dry, fx.learnFrom, fx.learnTo), hash(dry, "voice"))
+    }
+
+    /** What's already worked out (no work); null when the dry part isn't. */
+    fun cached(context: Context, uri: Uri, fromMs: Long, toMs: Long, fx: SoundFx): Data? {
+        if (!fx.prepared) return null
+        val (d, c, v) = names(uri, fromMs, toMs, fx)
+        val meta = File(dir(context), "$d.meta").takeIf { it.isFile }?.readText()?.split(',') ?: return null
+        val rate = meta.getOrNull(0)?.toIntOrNull() ?: return null
+        val start = meta.getOrNull(1)?.toLongOrNull() ?: return null
+        val dry = map(File(dir(context), "$d.pcm")) ?: return null
+        return Data(rate, start, dry, if (fx.noiseOn) map(File(dir(context), "$c.pcm")) else null, if (fx.voiceOn) map(File(dir(context), "$v.pcm")) else null)
+    }
+
+    /**
+     * Works out what [fx] needs of [uri]'s [fromMs]..[toMs] (a few seconds; the voice takes the
+     * longest), keeping each part; [progress] 0..1. Null when the sound can't be read.
+     */
+    fun make(context: Context, uri: Uri, fromMs: Long, toMs: Long, fx: SoundFx, progress: (Float) -> Unit = {}): Data? {
+        if (!fx.prepared) return null
+        val (d, c, v) = names(uri, fromMs, toMs, fx)
+        val dir = dir(context)
+        cached(context, uri, fromMs, toMs, fx)?.takeIf { it.covers(fx) }?.let { return it }
+        var dryPcm: FloatArray? = null
+        var rate = 0
+        val dryFile = File(dir, "$d.pcm")
+        if (!dryFile.isFile || !File(dir, "$d.meta").isFile) {
+            val (x, r) = decode(context, uri, fromMs, toMs) ?: return null
+            rate = r
+            dryPcm = Spectral.fix(x, r, fromMs, fx.fixes)
+            write(dryFile, dryPcm)
+            File(dir, "$d.meta").writeText("$r,$fromMs")
+        }
+        progress(0.1f)
+        fun dry(): Pair<FloatArray, Int> = dryPcm?.let { it to rate } ?: run {
+            val meta = File(dir, "$d.meta").readText().split(',')
+            val buf = map(dryFile)!!
+            FloatArray(buf.limit()) { buf.get(it) / 32768f } to meta[0].toInt()
+        }
+        if (fx.noiseOn && !File(dir, "$c.pcm").isFile) {
+            val (x, r) = dry()
+            write(File(dir, "$c.pcm"), Spectral.denoise(x, r, fromMs, fx.learnFrom, fx.learnTo))
+        }
+        progress(0.2f)
+        if (fx.voiceOn && !File(dir, "$v.pcm").isFile) {
+            val (x, r) = dry()
+            val voice = voice(context, x, r) { p -> progress(0.2f + 0.8f * p) }
+            if (voice != null) write(File(dir, "$v.pcm"), voice)
+        }
+        progress(1f)
+        return cached(context, uri, fromMs, toMs, fx)
+    }
+
+    /** [x]'s voice alone (at [rate]), through the model at 48 kHz; null if the model can't load. */
+    private fun voice(context: Context, x: FloatArray, rate: Int, progress: (Float) -> Unit): FloatArray? = runCatching {
+        val env = OrtEnvironment.getEnvironment()
+        val bytes = context.assets.open("deepfilter/deepfilter.onnx").use { it.readBytes() }
+        val aux = DeepFilter.Aux.read(context.assets.open("deepfilter/deepfilter-auxiliary.bin").use { it.readBytes() })
+        val opts = OrtSession.SessionOptions().apply { setIntraOpNumThreads(2); setInterOpNumThreads(1) }
+        env.createSession(bytes, opts).use { session ->
+            val model = DeepFilter.Model { erb, spec, frames ->
+                OnnxTensor.createTensor(env, FloatBuffer.wrap(erb), longArrayOf(1, 1, frames.toLong(), DeepFilter.ERB.toLong())).use { te ->
+                    OnnxTensor.createTensor(env, FloatBuffer.wrap(spec), longArrayOf(1, 2, frames.toLong(), DeepFilter.DF.toLong())).use { ts ->
+                        session.run(mapOf("feat_erb" to te, "feat_spec" to ts)).use { r ->
+                            val m = (r.get("erb_mask").get() as OnnxTensor).floatBuffer.let { b -> FloatArray(b.remaining()).also { b.get(it) } }
+                            val k = (r.get("df_coefs").get() as OnnxTensor).floatBuffer.let { b -> FloatArray(b.remaining()).also { b.get(it) } }
+                            m to k
+                        }
+                    }
+                }
+            }
+            val at48 = Resample.to(x, rate, DeepFilter.RATE)
+            val v = DeepFilter(aux, model).voice(at48, progress)
+            Resample.to(v, DeepFilter.RATE, rate).let { if (it.size == x.size) it else it.copyOf(x.size) }
+        }
+    }.onFailure { Log.e(TAG, "voice model failed", it) }.getOrNull()
+
+    private fun write(f: File, x: FloatArray) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        val b = ByteBuffer.allocate(x.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        x.forEach { b.putShort((it * 32767f).toInt().coerceIn(-32768, 32767).toShort()) }
+        tmp.writeBytes(b.array())
+        tmp.renameTo(f)
+    }
+
+    private fun map(f: File): ShortBuffer? = runCatching {
+        java.io.RandomAccessFile(f, "r").use { raf -> raf.channel.map(FileChannel.MapMode.READ_ONLY, 0, raf.length()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer() }
+    }.getOrNull()
+
+    /** [uri]'s first sound track, mono at its own rate, from [fromMs] to [toMs]. */
+    fun decode(context: Context, uri: Uri, fromMs: Long, toMs: Long): Pair<FloatArray, Int>? {
+        val ex = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            if (uri.scheme == "file") ex.setDataSource(uri.path!!) else ex.setDataSource(context, uri, null)
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
+            ex.selectTrack(track)
+            val format = ex.getTrackFormat(track)
+            var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            ex.seekTo(fromMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val c = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+            c.configure(format, null, null, 0)
+            c.start()
+            var out = FloatArray(rate * ((toMs - fromMs) / 1000 + 2).toInt().coerceAtLeast(1))
+            var n = 0
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            while (true) {
+                if (!inputDone) {
+                    val i = c.dequeueInputBuffer(10_000)
+                    if (i >= 0) {
+                        val buf = c.getInputBuffer(i)!!
+                        val size = ex.readSampleData(buf, 0)
+                        if (size < 0 || ex.sampleTime > toMs * 1000 + 100_000) { c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
+                        else { c.queueInputBuffer(i, 0, size, ex.sampleTime, 0); ex.advance() }
+                    }
+                }
+                val o = c.dequeueOutputBuffer(info, 10_000)
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    c.outputFormat.let { f -> rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }
+                } else if (o >= 0) {
+                    val sb = c.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                    val ch = channels.coerceAtLeast(1)
+                    val frames = sb.remaining() / ch
+                    for (k in 0 until frames) {
+                        val us = info.presentationTimeUs + k * 1_000_000L / rate
+                        if (us < fromMs * 1000) continue
+                        if (us >= toMs * 1000) break
+                        var s = 0
+                        for (q in 0 until ch) s += sb.get(k * ch + q)
+                        if (n == out.size) out = out.copyOf(out.size * 2)
+                        out[n++] = s / ch / 32768f
+                    }
+                    c.releaseOutputBuffer(o, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                    if (info.presentationTimeUs > toMs * 1000) break
+                }
+            }
+            return out.copyOf(n) to rate
+        } catch (e: Exception) {
+            Log.w(TAG, "couldn't read the sound", e)
+            return null
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            ex.release()
+        }
+    }
+}
