@@ -1622,6 +1622,29 @@ class StudioViewModel(
         return runCatching { StudioRenderer(c.appContext).soundMix(input, out) }.getOrNull()
     }
 
+    private var fxN = 0
+
+    /**
+     * The clips with Audio FX, their sound only, as the made video will have it, in the background
+     * (their noise, voice and fixes worked out first if they aren't yet); null file when there are none.
+     */
+    suspend fun previewFxSound(plan: StudioPlan): Pair<File?, Set<Int>> {
+        val input = previewInput(plan) ?: return null to emptySet()
+        val r = StudioRenderer(c.appContext)
+        val segs = r.fxClips(plan)
+        if (segs.isEmpty()) return null to emptySet()
+        val out = File(c.appContext.cacheDir, "studio-preview-fx-${fxN++ % 2}.m4a")
+        return runCatching { r.soundMix(input, out, fxClips = true) }.getOrNull() to segs
+    }
+
+    /** Audio FX's heavy part (noise, voice, fixes) worked out for [plan]; [progress] 0..1 while it runs. False if nothing needed it. */
+    suspend fun prepareFx(plan: StudioPlan, progress: (Float) -> Unit = {}): Boolean {
+        val input = previewInput(plan) ?: return false
+        val r = StudioRenderer(c.appContext)
+        if (r.fxReady(input)) return false
+        return runCatching { r.prepareFx(input, progress); true }.getOrDefault(false)
+    }
+
     // ---- clip tools that need the clip's pictures --------------------------------------------
 
     /** Holds the frame under the playhead for 2 s (a freeze frame, to put text on). */

@@ -56,7 +56,9 @@ object PreparedSound {
 
     private fun names(uri: Uri, fromMs: Long, toMs: Long, fx: SoundFx): Triple<String, String, String> {
         val fixes = fx.copy(learnFrom = null, learnTo = null).preparedKey
-        val dry = hash(uri, fromMs, toMs, fixes)
+        // A file made again under the same name (the voice-over) is a new recording.
+        val stamp = uri.takeIf { it.scheme == "file" }?.path?.let(::File)?.let { "${it.length()}@${it.lastModified()}" }
+        val dry = hash(uri, stamp, fromMs, toMs, fixes)
         return Triple(dry, hash(dry, fx.learnFrom, fx.learnTo), hash(dry, "voice"))
     }
 
@@ -199,6 +201,62 @@ object PreparedSound {
             return out.copyOf(n) to rate
         } catch (e: Exception) {
             Log.w(TAG, "couldn't read the sound", e)
+            return null
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            ex.release()
+        }
+    }
+}
+
+/** A made video's loudness (LUFS, every channel), as Reels measure it; null when it can't be read. */
+object Loudness {
+    fun measure(context: Context, uri: Uri): Double? {
+        val ex = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            if (uri.scheme == "file") ex.setDataSource(uri.path!!) else ex.setDataSource(context, uri, null)
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return null
+            ex.selectTrack(track)
+            val format = ex.getTrackFormat(track)
+            var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+            var meter = LoudnessMeter(rate, channels)
+            val c = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
+            c.configure(format, null, null, 0)
+            c.start()
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var frame = DoubleArray(channels)
+            while (true) {
+                if (!inputDone) {
+                    val i = c.dequeueInputBuffer(10_000)
+                    if (i >= 0) {
+                        val size = ex.readSampleData(c.getInputBuffer(i)!!, 0)
+                        if (size < 0) { c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
+                        else { c.queueInputBuffer(i, 0, size, ex.sampleTime, 0); ex.advance() }
+                    }
+                }
+                val o = c.dequeueOutputBuffer(info, 10_000)
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    c.outputFormat.let { f -> rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1) }
+                    meter = LoudnessMeter(rate, channels)
+                    frame = DoubleArray(channels)
+                } else if (o >= 0) {
+                    val sb = c.getOutputBuffer(o)!!.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                    val n = sb.remaining() / channels
+                    for (k in 0 until n) {
+                        for (q in 0 until channels) frame[q] = sb.get(k * channels + q) / 32768.0
+                        meter.add(frame)
+                    }
+                    c.releaseOutputBuffer(o, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                }
+            }
+            return meter.lufs()
+        } catch (e: Exception) {
+            Log.w("Loudness", "couldn't measure", e)
             return null
         } finally {
             runCatching { codec?.stop() }

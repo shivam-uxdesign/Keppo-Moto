@@ -37,6 +37,14 @@ class EditorPreview(context: Context) {
     /** The song, voice-over, engine and other sound tracks, mixed (see [StudioRenderer.soundMix]). */
     private val sound: ExoPlayer = ExoPlayer.Builder(context).build()
 
+    /** Clips with Audio FX, their sound as made (see soundMix's fxClips); those clips are muted on [player]. */
+    private val fxSound: ExoPlayer = ExoPlayer.Builder(context).build()
+    private var fxSegs: Set<Int> = emptySet()
+
+    /** Held to compare: the clips' own sound without Audio FX. */
+    var original: Boolean = false
+        set(v) { field = v; applyLevel(); fxSound.volume = if (v) 0f else level }
+
     /** A freeze frame being shown (drawn over the picture); null when a clip plays. */
     var still by mutableStateOf<Bitmap?>(null)
         private set
@@ -69,6 +77,7 @@ class EditorPreview(context: Context) {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) { tries = 0; problem = null }
                 sound.playWhenReady = isPlaying
+                fxSound.playWhenReady = isPlaying
                 if (isPlaying) syncSound(force = true)
             }
 
@@ -104,6 +113,8 @@ class EditorPreview(context: Context) {
         val edge = (plan?.segments?.getOrNull(i) as? ClipSegment)?.let { c -> SoundLines.edge(local, c.durMs, c.fadeInMs, c.fadeOutMs) } ?: 1f
         // The Sound card's voice line and fades on the clips' sound.
         val shape = plan?.sound?.takeUnless { it.empty }?.let { SoundLines.level(it, TrackKind.CLIPS, positionMs(), plan?.totalMs ?: 0L) } ?: 1f
+        // Audio FX's clips play from fxSound once it's mixed (unless held to hear the original).
+        if (i in fxSegs && fxSound.mediaItemCount > 0 && !original) { player.volume = 0f; return }
         player.volume = (volumes.getOrElse(i) { 1f } * line * edge * shape * level).coerceIn(0f, 1f)
     }
 
@@ -190,12 +201,26 @@ class EditorPreview(context: Context) {
         sound.playWhenReady = player.isPlaying
     }
 
+    /** Plays the Audio FX clips' sound from [file] (null: none); [segs] are the segments in it. */
+    fun setFxSound(file: File?, segs: Set<Int>) {
+        if (file == null || segs.isEmpty()) { fxSound.clearMediaItems(); fxSegs = emptySet(); applyLevel(); return }
+        fxSound.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+        fxSound.prepare()
+        fxSegs = segs
+        fxSound.volume = if (original) 0f else level
+        applyLevel()
+        syncSound(force = true)
+        fxSound.playWhenReady = player.isPlaying
+    }
+
     /** Keeps the sound tracks with the picture (call often while playing); [force] jumps it there now. */
     fun syncSound(force: Boolean = false) {
         // The clip's volume line follows the playhead (called often enough to sound smooth).
         if (curves.getOrNull(player.currentMediaItemIndex)?.isNotEmpty() == true || plan?.sound?.empty == false || plan?.segments?.any { it is ClipSegment && (it.fadeInMs > 0 || it.fadeOutMs > 0) } == true) applyLevel()
-        if (sound.mediaItemCount == 0) return
+        if (fxSegs.isNotEmpty()) applyLevel()
         val at = positionMs()
+        if (fxSound.mediaItemCount > 0 && (force || abs(fxSound.currentPosition - at) > DRIFT_MS)) fxSound.seekTo(at)
+        if (sound.mediaItemCount == 0) return
         if (force || abs(sound.currentPosition - at) > DRIFT_MS) sound.seekTo(at)
     }
 
@@ -204,6 +229,7 @@ class EditorPreview(context: Context) {
         level = v
         applyLevel()
         sound.volume = v
+        fxSound.volume = if (original) 0f else v
     }
 
     /** After "tap to try again". */
@@ -217,6 +243,7 @@ class EditorPreview(context: Context) {
     fun release() {
         player.release()
         sound.release()
+        fxSound.release()
     }
 
     private companion object {

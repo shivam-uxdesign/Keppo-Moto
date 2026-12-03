@@ -113,6 +113,8 @@ class StudioRenderer(private val context: Context) {
                 CutoutMasks.make(context, uri, a, b)?.let { i to it }
             }.toMap()
         }
+        // Audio FX: noise, voice and fixes worked out (usually done already while editing).
+        prepared = withContext(Dispatchers.Default) { preparedFor(input, make = true) }
         val extras = input.music != null || input.voice != null || plan.audio.isNotEmpty() || plan.layers.any { it.volume > 0f }
         val hasLayers = plan.layers.isNotEmpty()
         val first = if (hasLayers) LayerMode.COMPOSITE else LayerMode.NONE
@@ -140,6 +142,7 @@ class StudioRenderer(private val context: Context) {
                 delay(3_000)
                 r = export(input, a, output, onProgress)
             }
+            if (a.sound && plan.sound.loudness) r = r.mapCatching { f -> readyForReels(f) }
             r.onSuccess { return Result.success(Rendered(it, a.note?.let { n -> if (a.sound) n else "$n (${reasons.joinToString(" / ")})" }, failures)) }
             val e = r.exceptionOrNull()!!
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -271,7 +274,12 @@ class StudioRenderer(private val context: Context) {
         sequences += EditedMediaItemSequence(items)
         fun build(): Composition = Composition.Builder(if (preview) sequences.map(::withDurations) else sequences)
             .apply { if (a.layers == LayerMode.COMPOSITE) setVideoCompositorSettings(LayerCompositor(stacked, art.w, art.h)) }
-            .apply { input.output?.let { o -> setEffects(Effects(emptyList(), outputEffects(o))) } }
+            .apply {
+                // Ready for Reels: a limiter on the whole mix now; the level is set after (see readyForReels).
+                val master = listOfNotNull<androidx.media3.common.audio.AudioProcessor>(MasterProcessor(0.0).takeIf { a.sound && plan.sound.loudness && !preview })
+                val out = input.output?.let(::outputEffects).orEmpty()
+                if (master.isNotEmpty() || out.isNotEmpty()) setEffects(Effects(master, out))
+            }
             .apply { if (a.sound) experimentalSetForceAudioTrack(true) }
             .build()
         if (!a.sound || !a.extraTracks) return build()
@@ -293,7 +301,8 @@ class StudioRenderer(private val context: Context) {
             if (mix.duck && SoundLines.ducks(shape, k)) GainProcessor.ducking(talk, shape.duckLevel ?: level) else { _ -> 1f }
         input.voice?.let { wav ->
             val g = mix.gain(TrackKind.VOICE_OVER)
-            sequences += EditedMediaItemSequence(listOf(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav))).setEffects(Effects(listOf(GainProcessor { us -> g * line(TrackKind.VOICE_OVER, us / 1000) }), emptyList())).build()))
+            val fx = listOfNotNull(shape.voiceFx?.takeIf { it.active }?.let { FxProcessor(it, prepared["voice"], 0) })
+            sequences += EditedMediaItemSequence(listOf(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav))).setEffects(Effects(fx + GainProcessor { us -> g * line(TrackKind.VOICE_OVER, us / 1000) }, emptyList())).build()))
         }
         input.music?.let { uri ->
             val duck = dips(TrackKind.MUSIC, input.duck)
@@ -301,7 +310,7 @@ class StudioRenderer(private val context: Context) {
             val music = EditedMediaItem.Builder(MediaItem.fromUri(uri))
                 .setRemoveVideo(true)
                 // The song fades in and out at the ends, and dips while the rider talks.
-                .setEffects(Effects(listOf(GainProcessor { us -> MUSIC_LEVEL * g * duck(us) * fade(us / 1000, total) * line(TrackKind.MUSIC, us / 1000) * VolumeCurve.at(shape.musicLine, us / 1000) }), emptyList()))
+                .setEffects(Effects(listOfNotNull(shape.musicFx?.takeIf { it.active }?.let { FxProcessor(it.copy(noiseOn = false, voiceOn = false, fixes = emptyList()), null, 0) }) + GainProcessor { us -> MUSIC_LEVEL * g * duck(us) * fade(us / 1000, total) * line(TrackKind.MUSIC, us / 1000) * VolumeCurve.at(shape.musicLine, us / 1000) }, emptyList()))
                 .build()
             sequences += EditedMediaItemSequence(listOf(music), true)
         }
@@ -317,7 +326,8 @@ class StudioRenderer(private val context: Context) {
             } else {
                 null
             }
-            sequences += audioSequence(au.startMs, uri, au.inMs, au.durMs, clean = mix.cleanVoice && au.kind == TrackKind.DETACHED, extra = listOfNotNull(cleanEngine)) { local ->
+            val fx = au.fx?.takeIf { it.active }?.let { FxProcessor(it, prepared["audio:${au.id}"], au.inMs) }
+            sequences += audioSequence(au.startMs, uri, au.inMs, au.durMs, clean = mix.cleanVoice && au.kind == TrackKind.DETACHED, extra = listOfNotNull(fx, cleanEngine)) { local ->
                 TrackEdits.levelAt(au, local) * g * duck((au.startMs + local) * 1000) * line(au.kind, au.startMs + local)
             }
         }
@@ -334,11 +344,13 @@ class StudioRenderer(private val context: Context) {
      * For the editor's preview: the sound tracks besides the clips' own mixed into one audio file
      * ([out], AAC) as long as the Reel. Null when there are none.
      */
-    suspend fun soundMix(input: RenderInput, out: File): File? {
+    suspend fun soundMix(input: RenderInput, out: File, fxClips: Boolean = false): File? {
         // Off the screen's thread: getting the sounds ready reads whole files (the engine mic's
         // horns and bumps are found by decoding it), which froze the editor ("isn't responding").
         val (extras, silence) = withContext(Dispatchers.Default) {
-            (runCatching { extraSequences(input) }.getOrNull() ?: return@withContext null to null).let { ex ->
+            prepared = preparedFor(input, make = false)
+            val made = runCatching { if (fxClips) listOfNotNull(fxClipSequence(input)) else extraSequences(input) }.getOrNull()
+            (made ?: return@withContext null to null).let { ex ->
                 if (ex.isEmpty()) ex to null else ex to Fillers.silence(context, input.plan.totalMs)
             }
         }
@@ -367,6 +379,68 @@ class StudioRenderer(private val context: Context) {
                 cont.invokeOnCancellation { TransformerThread.cancel { t.cancel(); out.delete() } }
             }
         }
+    }
+
+    /** Segments whose own sound has Audio FX on (the preview plays these from [soundMix] with fxClips). */
+    fun fxClips(plan: StudioPlan): Set<Int> = plan.segments.indices.filter { i ->
+        (plan.segments[i] as? ClipSegment)?.takeIf { !it.tail && it.still == null && it.reverse == null }?.fx?.active == true
+    }.toSet()
+
+    /** The clips with Audio FX, their sound only, each at its place in the Reel. Null when there are none. */
+    private fun fxClipSequence(input: RenderInput): EditedMediaItemSequence? {
+        val plan = input.plan
+        val which = fxClips(plan).sorted()
+        if (which.isEmpty()) return null
+        val items = ArrayList<EditedMediaItem>()
+        var at = 0L
+        for (i in which) {
+            val cs = plan.segments[i] as ClipSegment
+            val uri = uriOf(input, cs.bit) ?: continue
+            val from = cs.inMs
+            val srcLen = cs.sourceMs.coerceAtMost(cs.bit.clipDurationMs - from).coerceAtLeast(300)
+            val dur = Speed.outMs(srcLen, cs.speed, cs.steps)
+            val start = plan.startOf(i)
+            if (start > at) items += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(Fillers.silence(context, start - at)))).build()
+            items += EditedMediaItem.Builder(clipped(uri, from, from + srcLen)).setRemoveVideo(true)
+                .setEffects(Effects(audioProcs(input, i, cs, from, srcLen, dur), emptyList())).build()
+            at = maxOf(at, start) + dur
+        }
+        return items.takeIf { it.isNotEmpty() }?.let { EditedMediaItemSequence(it) }
+    }
+
+    /**
+     * Ready for Reels' second step: the made video's loudness measured, then its sound set to
+     * −14 LUFS (with the limiter again) and the picture copied as it is. [f] when it's already close.
+     */
+    private suspend fun readyForReels(f: File): File {
+        val lufs = withContext(Dispatchers.IO) { Loudness.measure(context, Uri.fromFile(f)) } ?: return f
+        val gain = LoudnessMeter.gainFor(lufs)
+        if (kotlin.math.abs(gain) < 0.5) return f
+        val tmp = File(f.parentFile, f.nameWithoutExtension + "-level.mp4")
+        tmp.delete()
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(f))).setEffects(Effects(listOf(MasterProcessor(gain)), emptyList())).build()
+        val ok = withContext(TransformerThread.dispatcher) {
+            suspendCancellableCoroutine { cont ->
+                val t = Transformer.Builder(context)
+                    .setLooper(TransformerThread.looper)
+                    .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .setMuxerFactory(InAppMuxer.Factory.Builder().build())
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) { if (cont.isActive) cont.resume(true) }
+                        override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                            Log.w(TAG, "Ready for Reels level failed", exportException)
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    })
+                    .build()
+                t.start(item, tmp.path)
+                cont.invokeOnCancellation { TransformerThread.cancel { t.cancel(); tmp.delete() } }
+            }
+        }
+        // If the level step fails, the video stays as made (limited, just not levelled).
+        if (!ok || !tmp.isFile || tmp.length() == 0L) { tmp.delete(); return f }
+        if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+        return f
     }
 
     /** The export's own size and frame rate on the finished picture. */
@@ -534,6 +608,21 @@ class StudioRenderer(private val context: Context) {
         }
         video += OverlayEffect(listOf(overlay))
 
+        // A still or a reversed copy has no sound of its own (silence fills in).
+        val silent = cs?.still != null || (cs?.reverse != null && File(cs.reverse).isFile)
+        if (!sound || silent) {
+            return EditedMediaItem.Builder(media).setRemoveAudio(true).apply { if (cs?.still != null) setFrameRate(30) }.setEffects(Effects(emptyList(), video)).build()
+        }
+        val procs = audioProcs(input, i, seg, from, srcLen, dur)
+        return EditedMediaItem.Builder(media).setEffects(Effects(procs, video)).build()
+    }
+
+    /** A segment's sound chain: Audio FX, speed, clean-up, then its level (volume, lines, fades, dips). */
+    private fun audioProcs(input: RenderInput, i: Int, seg: Segment, from: Long, srcLen: Long, dur: Long): List<androidx.media3.common.audio.AudioProcessor> {
+        val plan = input.plan
+        val cs = (seg as? ClipSegment)?.takeIf { !it.tail }
+        val sped = cs != null && cs.still == null && cs.sped
+        val segStart = plan.startOf(i)
         // Talking clips at full volume, riding noise softer, the title and stats silent; short fades at the
         // cuts; the clip dips under the voice-over.
         val level = when (seg) {
@@ -548,18 +637,14 @@ class StudioRenderer(private val context: Context) {
         val fout = (seg as? ClipSegment)?.fadeOutMs ?: 0L
         val total = plan.totalMs
         val audio = GainProcessor { us -> level * g * VolumeCurve.at(curve, us / 1000) * SoundLines.edge(us / 1000, dur, fin, fout) * fade(us / 1000, dur, 60) * underVoice(us) * SoundLines.level(plan.sound, TrackKind.CLIPS, segStart + us / 1000, total) }
-        // A still or a reversed copy has no sound of its own (silence fills in).
-        val silent = cs?.still != null || (cs?.reverse != null && File(cs.reverse).isFile)
-        if (!sound || silent) {
-            return EditedMediaItem.Builder(media).setRemoveAudio(true).apply { if (cs?.still != null) setFrameRate(30) }.setEffects(Effects(emptyList(), video)).build()
-        }
         // Sped up or slowed: the sound at the same speed. The voice clean-up on talking clips.
-        val procs = listOfNotNull(
+        return listOfNotNull(
+            // Audio FX first, on the file's own time.
+            cs?.fx?.takeIf { it.active }?.let { FxProcessor(it, prepared["clip:$i"], from) },
             if (sped) SpeedChangingAudioProcessor(RampSpeed(cs!!.speed, cs.steps, srcLen * 1000)) else null,
             if (plan.mix.cleanVoice && seg is ClipSegment && seg.lines.isNotEmpty()) HighPassProcessor() else null,
             audio,
         )
-        return EditedMediaItem.Builder(media).setEffects(Effects(procs, video)).build()
     }
 
     /** The style's camera with the rider's zoom and pan on top. */
@@ -668,6 +753,49 @@ class StudioRenderer(private val context: Context) {
 
     /** Each cut-out segment's rider masks, made before the video. */
     private var masks: Map<Int, MaskTrack> = emptyMap()
+
+    /** Audio FX's prepared copies ("clip:<segment>", "audio:<id>", "voice"), made before the video. */
+    private var prepared: Map<String, PreparedSound.Data> = emptyMap()
+
+    /** One sound that Audio FX needs worked out first: [uri]'s [fromMs]..[toMs]. */
+    private class FxSource(val key: String, val uri: Uri, val fromMs: Long, val toMs: Long, val fx: SoundFx)
+
+    private fun fxSources(input: RenderInput): List<FxSource> {
+        val plan = input.plan
+        val out = ArrayList<FxSource>()
+        plan.segments.forEachIndexed { i, seg ->
+            val cs = (seg as? ClipSegment)?.takeIf { !it.tail && it.still == null && it.reverse == null } ?: return@forEachIndexed
+            val fx = cs.fx?.takeIf { it.prepared } ?: return@forEachIndexed
+            val uri = uriOf(input, cs.bit) ?: return@forEachIndexed
+            val (a, b) = PreparedSound.range(cs.inMs, cs.inMs + cs.sourceMs)
+            out += FxSource("clip:$i", uri, a, b, fx)
+        }
+        plan.audio.forEach { au ->
+            val fx = au.fx?.takeIf { it.prepared } ?: return@forEach
+            val uri = au.file?.let(Uri::parse) ?: uriOf(input, au.bit) ?: return@forEach
+            val (a, b) = PreparedSound.range(au.inMs, au.inMs + au.durMs)
+            out += FxSource("audio:${au.id}", uri, a, b, fx)
+        }
+        val vfx = plan.sound.voiceFx?.takeIf { it.prepared }
+        if (vfx != null && input.voice != null) out += FxSource("voice", Uri.fromFile(input.voice), 0, PreparedSound.range(0, plan.totalMs).second, vfx)
+        return out
+    }
+
+    /** Audio FX's prepared copies: worked out where missing ([make]), else only what's in the cache. */
+    private fun preparedFor(input: RenderInput, make: Boolean, progress: (Float) -> Unit = {}): Map<String, PreparedSound.Data> {
+        val all = fxSources(input)
+        return all.mapIndexedNotNull { k, s ->
+            val d = if (make) PreparedSound.make(context, s.uri, s.fromMs, s.toMs, s.fx) { p -> progress((k + p) / all.size) }
+            else PreparedSound.cached(context, s.uri, s.fromMs, s.toMs, s.fx)
+            d?.let { s.key to it }
+        }.toMap()
+    }
+
+    /** True when every prepared copy [input] needs is in the cache already. */
+    fun fxReady(input: RenderInput): Boolean = fxSources(input).all { s -> PreparedSound.cached(context, s.uri, s.fromMs, s.toMs, s.fx)?.covers(s.fx) == true }
+
+    /** Works out every prepared copy [input] needs ([progress] 0..1); the editor runs it as the rider turns rows on. */
+    suspend fun prepareFx(input: RenderInput, progress: (Float) -> Unit = {}) = withContext(Dispatchers.Default) { preparedFor(input, make = true, progress).size }
 
     private fun overlayBitmap(w: Int, h: Int): Bitmap =
         shared?.takeIf { it.width == w && it.height == h && !it.isRecycled } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { shared = it }

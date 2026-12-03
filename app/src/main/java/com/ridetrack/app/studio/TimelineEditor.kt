@@ -535,6 +535,12 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
         delay(600)
         preview.setSound(vm.previewSound(current))
     }
+    // Clips with Audio FX: their sound made as the video will have it (worked out first if needed).
+    LaunchedEffect(s.timelineVersion) {
+        delay(600)
+        val (f, segs) = vm.previewFxSound(current)
+        preview.setFxSound(f, segs)
+    }
     // Playing: the timeline follows the video.
     LaunchedEffect(playing, map) {
         while (playing) {
