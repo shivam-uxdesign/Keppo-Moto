@@ -832,6 +832,12 @@ Every phase:
 - Every Studio suggestion lives in the Ask card.
 - Takes become selectable without a save-format change.
 
+**Owner's answers (3 Dec):**
+- Q1: the editor **opens on the timeline** (edit view), not the big preview.
+- Q2: no Post in the editor. A **Save** button saves and goes back to the previous screen (the Studio page), which has the Post button.
+- Q3: style-made cutouts are offered in Studio suggests, as recommended.
+- Q4, Q5: explained again; answers pending.
+
 **Still for the owner** (3b is built on the recommendations to 4 and 5, so it waits for your answer to both):
 1. **Where does the editor open: the big preview or the timeline?** *Recommendation: the big preview.* Most riders change little; they should see their Reel first, and one swipe up gets them to the tools.
 2. **Should Post show in the big preview?** Edits hides everything there. *Recommendation: yes, a small Post at the top right,* because "watch it, then post it" is the common path and it shouldn't need a trip to the timeline.
