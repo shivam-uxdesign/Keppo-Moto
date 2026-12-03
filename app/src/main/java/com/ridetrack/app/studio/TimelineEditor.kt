@@ -296,8 +296,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var captionsOpen by open.flag(EditorPanel.Captions)
     var discard by remember { mutableStateOf(false) }
     var styleOpen by open.flag(EditorPanel.Style)
+    var styleTab by remember { mutableStateOf("Styles") }
+    var addTabNow by remember { mutableStateOf("Clips") }
     var filterOpen by open.flag(EditorPanel.Filters)
-    var addOpen by open.flag(EditorPanel.Add)
     var soundOpen by open.flag(EditorPanel.Music)
     // "Ask Studio to change it": open while typing (the timeline hides, so the video fills what's left above the keyboard).
     var asking by open.flag(EditorPanel.Ask)
@@ -349,8 +350,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     // Which parents are open in the tool bar (indices down the tree); back to the top on a new selection.
     var toolPath by remember { mutableStateOf(emptyList<Int>()) }
     LaunchedEffect(s.pick) { toolPath = emptyList() }
-    // With nothing selected: the tab shown at the bottom (Edit · Sound · Text · Look · Add).
-    var toolTab by remember { mutableStateOf<ToolTab?>(null) }
     var micAllowed by remember {
         mutableStateOf(androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
     }
@@ -597,7 +596,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     Box(modifier.fingerTaps { fingers -> if (fingers == 2) undoBanner(vm.undo(), false) else if (fingers == 3) undoBanner(vm.redo(), true) }) {
     Column(Modifier.fillMaxSize().imePadding()) {
         // A half card is open: the top bar steps aside so the video moves up into its place.
-        val cardOpen = card != null || overlaysTab != null || captionsOpen || adjustOpen != null || soundCard != null || cutoutTab != null
+        val cardOpen = card != null || overlaysTab != null || captionsOpen || adjustOpen != null || soundCard != null || cutoutTab != null ||
+            styleOpen || filterOpen || voiceOn || adding != null
         val clipStarts = remember(plan) { TimelineEdits.starts(plan) }
         val cardScrub = CardScrub(playing, { if (playing) active.pause() else active.play() }, { pos }, plan.totalMs, clipStarts, ::seekTo)
         // ---- top bar: close, Studio's suggestions, more, Post
@@ -1114,7 +1114,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
 
         if (viewP.value > 0f) Column(Modifier.shareOfHeight { viewP.value }.graphicsLayer { alpha = ((viewP.value - 0.2f) / 0.8f).coerceIn(0f, 1f) }) {
             // While asking Studio the timeline steps aside, so the video fills what's left above the keyboard.
-            if (!asking && card == null && overlaysTab == null && !captionsOpen && adjustOpen == null && soundCard == null && cutoutTab == null) {
+            if (!asking && !cardOpen) {
             // ---- the handle: drag it up for a taller timeline, down for a bigger video
             val maxTimeline = LocalConfiguration.current.screenHeightDp * 0.6f
             Box(
@@ -1318,7 +1318,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             Box(
                                 Modifier.offset { IntOffset(map.xEnd(plan.totalMs).roundToInt() + 8.dp.roundToPx(), 8.dp.roundToPx()) }
                                     .size(36.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.TextPrimary)
-                                    .clickable(role = Role.Button, onClickLabel = "Add videos") { addOpen = true },
+                                    .clickable(role = Role.Button, onClickLabel = "Add videos") { addTabNow = "Clips"; adding = AddWhat.CLIP },
                                 contentAlignment = Alignment.Center,
                             ) { Icon(Icons.Rounded.Add, contentDescription = null, tint = RtColors.Background, modifier = Modifier.size(22.dp)) }
                             }
@@ -1609,60 +1609,21 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 pendingTab = tab
                 vm.pick(TimelinePick.Clip(k))
             }
-            fun tabTree(tab: ToolTab): List<TNode> = when (tab) {
-                ToolTab.SOUND -> SOUND_TABS.map { t -> leaf(if (t == "Voice & engine") Icons.Rounded.GraphicEq else Icons.Rounded.Tune, t) { soundCard = t } } + listOf(
-                    leaf(Icons.Rounded.Tune, "Mixer") { mixer = true },
-                    leaf(Icons.AutoMirrored.Rounded.VolumeDown, "Duck", on = plan.mix.duck) {
-                        val on = !plan.mix.duck
-                        vm.change(if (on) "Dip under voice" else "No dip under voice") { TrackEdits.duck(it, on) }
-                        flash = if (on) "Engine and music dip while you talk" else "No dip while you talk"
-                    },
-                    leaf(Icons.Rounded.MusicNote, "Music") { soundOpen = true },
-                    parent(Icons.Rounded.MoreVert, "More", listOfNotNull(
-                        clipHere()?.let { k -> leaf(Icons.AutoMirrored.Rounded.CallSplit, "Detach clip sound") { vm.detach(k) } },
-                    )),
-                )
-                ToolTab.TEXT -> listOf(
-                    leaf(Icons.Rounded.TextFields, "Text") { active.pause(); typingId = null; typing = true },
-                )
-                ToolTab.CAPTIONS -> listOf(
-                    leaf(Icons.Rounded.ClosedCaption, "Look") { captionTab = CaptionTab.LOOK; captionLine = null; captionsOpen = true },
-                    leaf(Icons.Rounded.Subtitles, "Add a line") { ask = TextAsk.NewCaption },
-                    leaf(if (s.options.captions) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (s.options.captions) "Hide captions" else "Show captions", on = !s.options.captions) { vm.setOptions { o -> o.copy(captions = !o.captions) } },
-                )
-                ToolTab.STYLE -> {
-                    // Every cut plain, or back to what Studio chose.
-                    val plain = plan.segments.drop(1).filterIsInstance<ClipSegment>().filter { !it.tail && it.still == null }.let { cs -> cs.isNotEmpty() && cs.all { it.transition?.kind == TransitionKind.CUT } }
-                    listOf(
-                        leaf(Icons.Rounded.Palette, "Styles") { styleOpen = true },
-                        parent(Icons.Rounded.Animation, "Transitions", listOf(
-                            leaf(Icons.Rounded.Animation, "Choose", enabled = plan.segments.size > 1) { cutAt = 1; loopAt = plan.startOf(1) },
-                            leaf(Icons.Rounded.ContentCut, "None", on = plain, enabled = plan.segments.size > 1) {
-                                vm.change(if (plain) "Transitions back" else "No transitions") { ClipTools.transitionAll(it, if (plain) null else Transition(TransitionKind.CUT)) }
-                                flash = if (plain) "Studio's transitions are back" else "Plain cuts everywhere"
-                            },
-                        )),
-                    )
+            // One tray: each tool opens its card (Text still opens the typing page until text has one way).
+            fun openTool(t: ToolTab) {
+                when (t) {
+                    ToolTab.ASK -> asking = true
+                    ToolTab.STYLE -> { styleTab = "Styles"; styleOpen = true }
+                    ToolTab.TEXT -> { active.pause(); typingId = null; typing = true }
+                    ToolTab.CAPTIONS -> { captionTab = CaptionTab.LOOK; captionLine = null; captionsOpen = true }
+                    ToolTab.ONVIDEO -> overlaysTab = "Live"
+                    ToolTab.SOUND -> soundCard = "Volume"
+                    ToolTab.VOICE -> voiceOn = true
+                    ToolTab.FILTERS -> filterOpen = true
+                    ToolTab.ADJUST -> { adjustTab = "Adjust"; adjustOpen = vm.adjustTarget() }
+                    ToolTab.CUTOUT -> { cutIdx = TimelineEdits.at(plan, pos).first; cutoutTab = "Auto" }
+                    ToolTab.ADD -> { addTabNow = "Clips"; adding = AddWhat.CLIP }
                 }
-                // What's on the video: the rider's, per Reel (a style never changes it), and their default for new Reels.
-                // The Overlays card opens straight away (see ToolTabs); its tabs, for search.
-                ToolTab.ONVIDEO -> OVERLAY_TABS.map { t -> leaf(Icons.Rounded.Layers, t) { overlaysTab = t } }
-                // The Adjust card opens straight away; its tabs and a new block, for search.
-                ToolTab.CUTOUT -> CUTOUT_TABS.map { t -> leaf(Icons.Rounded.Person, t) { cutIdx = TimelineEdits.at(plan, pos).first; cutoutTab = t } }
-                ToolTab.ADJUST -> ADJUST_TABS.map { t -> leaf(Icons.Rounded.Tune, t) { adjustTab = t; adjustOpen = vm.adjustTarget() } } +
-                    leaf(Icons.Rounded.Add, "Adjustment block") { adjustOpen = AdjustTarget.Item(vm.addAdjustBlock()); adjustTab = "Adjust" }
-                // Filters and Voice open straight away (see ToolTabs); nothing to list.
-                ToolTab.FILTERS, ToolTab.VOICE -> emptyList()
-                ToolTab.ADD -> listOf(
-                    leaf(Icons.Rounded.VideoLibrary, "Clip") { adding = AddWhat.CLIP },
-                    leaf(Icons.Rounded.PictureInPicture, "Video on top") { adding = AddWhat.LAYER },
-                    leaf(Icons.Rounded.AcUnit, "Freeze frame") { vm.freeze() },
-                    leaf(Icons.Rounded.Layers, "Overlay") { overlaysTab = "Ride cards" },
-                    leaf(Icons.Rounded.Tune, "Adjustment") { adjustOpen = AdjustTarget.Item(vm.addAdjustBlock()); adjustTab = "Adjust" },
-                    // Markers and redline tags were only in an old menu the editor no longer showed.
-                    leaf(Icons.Rounded.Flag, "Marker") { vm.addMarker(); flash = "Marker at the playhead" },
-                    if (s.options.redlineLight) leaf(Icons.Rounded.Speed, "Tag redline") { vm.tagRedline() } else null,
-                ).filterNotNull()
             }
             fun toolTree(picked: TimelinePick?, seg: ClipSegment?): List<TNode> = when (val p = picked) {
                 null -> listOf(
@@ -1925,7 +1886,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             }
 
             val seg = (s.pick as? TimelinePick.Clip)?.let { plan.segments.getOrNull(it.index) as? ClipSegment }
-            val barKey = if (cutoutTab != null) "cutout" else if (soundCard != null) "soundcard" else if (adjustOpen != null) "adjust" else if (captionsOpen) "captions" else if (overlaysTab != null) "overlays" else if (cutAt != null) "cut" else if (voiceOn) "voice" else if (filterOpen) "filter" else "${s.pick?.javaClass?.simpleName}:${(s.pick as? TimelinePick.Clip)?.index}:$clipTab"
+            val barKey = if (styleOpen) "style" else if (filterOpen) "filters" else if (voiceOn) "voice" else if (adding != null) "add" else if (cutoutTab != null) "cutout" else if (soundCard != null) "soundcard" else if (adjustOpen != null) "adjust" else if (captionsOpen) "captions" else if (overlaysTab != null) "overlays" else if (cutAt != null) "cut" else if (voiceOn) "voice" else if (filterOpen) "filter" else "${s.pick?.javaClass?.simpleName}:${(s.pick as? TimelinePick.Clip)?.index}:$clipTab"
             androidx.compose.runtime.key(barKey) {
                 val cut = cutAt
                 val picked = s.pick
@@ -2075,9 +2036,73 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         onAll = { vm.change("Transition on all cuts") { ClipTools.transitionAll(it, tr) }; flash = "${tr.kind.label} on every cut" },
                         onDone = { cutAt = null; loopAt = null; active.pause() },
                     )
+                } else if (styleOpen) {
+                    HalfCard(title = "Style", tabs = STYLE_TABS, tab = styleTab, onTab = { styleTab = it }, onDone = { styleOpen = false }, scrub = cardScrub) {
+                        if (styleTab == "Styles") {
+                            val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
+                            StyleCardBody(vm, s, onAll = { styleOpen = false; nav(com.ridetrack.app.ui.nav.Routes.STYLES) })
+                        } else {
+                            // Every cut plain, or back to what Studio chose. One cut: tap its square on the timeline.
+                            val plain = plan.segments.drop(1).filterIsInstance<ClipSegment>().filter { !it.tail && it.still == null }.let { cs -> cs.isNotEmpty() && cs.all { it.transition?.kind == TransitionKind.CUT } }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CardOption("Studio's transitions", !plain, Modifier.weight(1f)) {
+                                        if (plain) { vm.change("Transitions back") { ClipTools.transitionAll(it, null) }; flash = "Studio's transitions are back" }
+                                    }
+                                    CardOption("Plain cuts everywhere", plain, Modifier.weight(1f)) {
+                                        if (!plain) { vm.change("No transitions") { ClipTools.transitionAll(it, Transition(TransitionKind.CUT)) }; flash = "Plain cuts everywhere" }
+                                    }
+                                }
+                                Text("To change one cut, tap the square between two clips on the timeline.", style = RtType.caption, color = RtColors.TextSecondary)
+                            }
+                        }
+                    }
                 } else if (filterOpen) {
-                    // Filters right under the video, so each one shows on it as it's tapped.
-                    FilterPanel(vm, s.options, onPicked = { f -> tick(); flash = f.label }) { filterOpen = false }
+                    // Each filter shows on the video as it's tapped. It goes under every graphic.
+                    HalfCard(title = "Filters", tabs = emptyList(), tab = "", onTab = {}, onDone = { filterOpen = false }, size = CardSize.S, scrub = cardScrub) {
+                        FilterPanel(vm, s.options, onPicked = { f -> tick(); flash = f.label }, header = false) { filterOpen = false }
+                    }
+                } else if (voiceOn) {
+                    HalfCard(
+                        title = "Voice-over", tabs = emptyList(), tab = "", onTab = {},
+                        onDone = { if (s.recordingAt != null) { vm.stopTake(); active.pause(); preview.setLevel(1f) }; voiceOn = false },
+                    ) {
+                        VoicePanel(
+                            s.takes,
+                            s.recordingAt,
+                            { pos },
+                            allowed = micAllowed,
+                            onAsk = { askMic.launch(android.Manifest.permission.RECORD_AUDIO) },
+                            onStart = {
+                                if (pos >= plan.totalMs - 200) seekTo(0)
+                                preview.setLevel(0f)
+                                vm.startTake(pos)
+                                active.play()
+                            },
+                            onStop = { vm.stopTake(); active.pause(); preview.setLevel(1f) },
+                            onDelete = { vm.deleteTake(it) },
+                            header = false,
+                            onBack = { if (s.recordingAt != null) { vm.stopTake(); active.pause(); preview.setLevel(1f) }; voiceOn = false },
+                        )
+                    }
+                } else if (adding != null) {
+                    val what = adding ?: AddWhat.CLIP
+                    val replacing = what == AddWhat.REPLACE
+                    val clipNo = (picked as? TimelinePick.Clip)?.let { cp -> plan.segments.take(cp.index + 1).count { it is ClipSegment && !it.tail } }
+                    HalfCard(
+                        title = if (replacing) "Replace clip ${clipNo ?: ""} · same length" else "Add",
+                        tabs = if (replacing) emptyList() else ADD_TABS,
+                        tab = if (replacing) "Clips" else addTabNow,
+                        onTab = { t -> addTabNow = t; adding = if (t == "Over the video") AddWhat.LAYER else AddWhat.CLIP },
+                        onDone = { adding = null },
+                        scrub = cardScrub,
+                    ) {
+                        AddCardBody(
+                            vm, s, what, marker = !replacing && addTabNow == "Marker",
+                            onMarker = { vm.addMarker(); flash = "Marker at the playhead"; adding = null },
+                            onDone = { adding = null },
+                        )
+                    }
                 } else if (!voiceOn && !(picked is TimelinePick.Clip && seg != null && clipTab != ClipTab.EDIT)) {
                     // At most 5 icons, never scrolling: a parent opens its own set, ‹ goes back up.
                     if (picked == null && asking) {
@@ -2088,52 +2113,26 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             onClose = { asking = false; askReply = null; askIdeas = false },
                         )
                     } else if (picked == null) {
-                        // Say what to change, above the tabs.
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 4.dp).height(44.dp).clip(RoundedCornerShape(22.dp)).background(RtColors.Surface)
-                                .border(1.dp, RtColors.Outline, RoundedCornerShape(22.dp)).clickable(role = Role.Button, onClickLabel = "Change it") { asking = true }.padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) { Text("Ask Studio to change it…", style = RtType.body, color = RtColors.TextTertiary) }
-                        // Nothing selected: the tab's tools over five fixed tabs, one tap between them.
-                        // Only once a tab is tapped do its tools appear above it; tapping it again hides them.
-                        toolTab?.let { t -> ToolBar(tabTree(t), toolPath, onPath = { toolPath = it }, label = t.label) }
                         if (finding) ToolSearch(
                             index = buildList {
-                                ToolTab.entries.forEach { t ->
-                                    if (t == ToolTab.FILTERS || t == ToolTab.VOICE) add(Found(t, emptyList(), null, t.label))
-                                    fun walk(nodes: List<TNode>, path: List<Int>, crumb: String) {
-                                        nodes.forEachIndexed { k, n ->
-                                            val c = "$crumb › ${n.label}"
-                                            add(Found(t, path + k, n, c))
-                                            n.kids?.let { walk(it, path + k, c) }
-                                        }
-                                    }
-                                    walk(unfoldMore(tabTree(t)), emptyList(), t.label)
-                                }
+                                fun go(t: ToolTab, tab: String?, act: () -> Unit) = add(Found(t, emptyList(), tab?.let { leaf(t.icon, it, action = act) }, if (tab == null) t.label else "${t.label} › $tab"))
+                                ToolTab.entries.forEach { t -> go(t, null) { openTool(t) } }
+                                STYLE_TABS.forEach { k -> go(ToolTab.STYLE, k) { styleTab = k; styleOpen = true } }
+                                CAPTION_TABS.forEach { k -> go(ToolTab.CAPTIONS, k) { captionLine = null; captionTab = if (k == "Words") CaptionTab.WORDS else CaptionTab.LOOK; captionsOpen = true } }
+                                OVERLAY_TABS.forEach { k -> go(ToolTab.ONVIDEO, k) { overlaysTab = k } }
+                                SOUND_TABS.forEach { k -> go(ToolTab.SOUND, k) { soundCard = k } }
+                                ADJUST_TABS.forEach { k -> go(ToolTab.ADJUST, k) { adjustTab = k; adjustOpen = vm.adjustTarget() } }
+                                CUTOUT_TABS.forEach { k -> go(ToolTab.CUTOUT, k) { cutIdx = TimelineEdits.at(plan, pos).first; cutoutTab = k } }
+                                ADD_TABS.forEach { k -> go(ToolTab.ADD, k) { addTabNow = k; adding = if (k == "Over the video") AddWhat.LAYER else AddWhat.CLIP } }
                             },
                             onPick = { f ->
                                 finding = false
                                 val n = f.node
-                                when {
-                                    n == null && f.tab == ToolTab.FILTERS -> filterOpen = true
-                                    n == null && f.tab == ToolTab.VOICE -> voiceOn = true
-                                    n != null && (n.kids != null || n.slider != null || n.panel != null) -> { toolTab = f.tab; toolPath = f.path }
-                                    n != null -> { toolTab = f.tab; toolPath = f.path.dropLast(1); n.action?.invoke() }
-                                }
+                                if (n == null) openTool(f.tab) else n.action?.invoke()
                             },
                             onClose = { finding = false },
                         )
-                        ToolTabs(toolTab) { t ->
-                            when (t) {
-                                ToolTab.FILTERS -> { toolTab = null; filterOpen = true }
-                                ToolTab.VOICE -> { toolTab = null; voiceOn = true }
-                                ToolTab.ONVIDEO -> { toolTab = null; overlaysTab = "Live" }
-                                ToolTab.ADJUST -> { toolTab = null; adjustTab = "Adjust"; adjustOpen = vm.adjustTarget() }
-                                ToolTab.CUTOUT -> { toolTab = null; cutIdx = TimelineEdits.at(plan, pos).first; cutoutTab = "Auto" }
-                                else -> { toolTab = if (toolTab == t) null else t }
-                            }
-                            toolPath = emptyList()
-                        }
+                        ToolTabs(null) { t -> openTool(t) }
                     } else {
                         // Something selected: only its tools, its name on the left, ✕ back to the tabs.
                         ToolBar(toolTree(picked, seg), toolPath, onPath = { toolPath = it }, label = pickLabel(picked), onClose = { vm.pick(null) })
@@ -2211,23 +2210,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     }
                     PanelActions(onCancel = cancel, onApplyAll = applyAll, onDone = back)
                     }
-                } else if (voiceOn) {
-                    VoicePanel(
-                        s.takes,
-                        s.recordingAt,
-                        { pos },
-                        allowed = micAllowed,
-                        onAsk = { askMic.launch(android.Manifest.permission.RECORD_AUDIO) },
-                        onStart = {
-                            if (pos >= plan.totalMs - 200) seekTo(0)
-                            preview.setLevel(0f)
-                            vm.startTake(pos)
-                            active.play()
-                        },
-                        onStop = { vm.stopTake(); active.pause(); preview.setLevel(1f) },
-                        onDelete = { vm.deleteTake(it) },
-                        onBack = { if (s.recordingAt != null) { vm.stopTake(); active.pause(); preview.setLevel(1f) }; voiceOn = false },
-                    )
                 }
             }
             s.toast?.let { Text(it, style = RtType.caption, color = RtColors.TextPrimary) }
@@ -2237,12 +2219,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
         // ---- sheets over the editor
         val pickVideos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris -> if (uris.isNotEmpty()) vm.addPhoneVideos(uris) }
         val pickSound = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.addSound(uri) }
-        StudioSheet(addOpen, { addOpen = false }, "Add videos") {
-            Text("They go in at the playhead.", style = RtType.caption, color = RtColors.TextSecondary)
-            SheetRow("From your phone") { addOpen = false; pickVideos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
-            SheetRow("From your rides and saved clips", "Find one by what you said") { addOpen = false; adding = AddWhat.CLIP }
-            SheetRow("Over the video", "Picture in picture, at the playhead") { addOpen = false; adding = AddWhat.LAYER }
-        }
         StudioSheet(soundOpen, { soundOpen = false }, "Add sound") {
             Text("Starts at the playhead, on its own row. Add as many as you like.", style = RtType.caption, color = RtColors.TextSecondary)
             SheetRow("Music or a sound from your phone") { soundOpen = false; pickSound.launch(arrayOf("audio/*")) }
@@ -2371,63 +2347,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             },
             dismissButton = { TextButton(onClick = { ask = null }) { Text("Cancel") } },
         )
-    }
-    adding?.let { what ->
-        val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris -> if (uris.isNotEmpty()) vm.addPhoneVideos(uris) }
-        androidx.compose.ui.window.Dialog(onDismissRequest = { adding = null }) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RtColors.SurfaceRaised).padding(14.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    when (what) {
-                        AddWhat.LAYER -> "Layer over the video, at the playhead"
-                        AddWhat.REPLACE -> "Replace the clip (same length)"
-                        AddWhat.CLIP -> "Add at the playhead"
-                    },
-                    style = RtType.bodyStrong,
-                    color = RtColors.TextPrimary,
-                )
-                Text("From your phone", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) {
-                    pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)); adding = null
-                }.padding(vertical = 6.dp))
-                var find by remember { mutableStateOf("") }
-                OutlinedTextField(
-                    value = find,
-                    onValueChange = { find = it },
-                    placeholder = { Text("Find what you said…", style = RtType.body, color = RtColors.TextTertiary) },
-                    singleLine = true,
-                    textStyle = RtType.body.copy(color = RtColors.TextPrimary),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                val list = if (what == AddWhat.LAYER) vm.insertable() + vm.layerable() else vm.insertable()
-                list.distinctBy { it.id }.filter { find.isBlank() || ClipSearch.matches(find, it.lines.joinToString(" ") { l -> l.text }) }.take(50).forEach { b ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
-                            when (what) {
-                                AddWhat.LAYER -> vm.addLayer(b, LayerPreset.CORNER)
-                                AddWhat.REPLACE -> (s.pick as? TimelinePick.Clip)?.let { vm.replace(it.index, b) }
-                                AddWhat.CLIP -> vm.insert(b)
-                            }
-                            adding = null
-                        }.padding(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Thumb(s.thumbs[b.momentId], Modifier.size(width = 36.dp, height = 48.dp).clip(RoundedCornerShape(6.dp)))
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(b.lines.joinToString(" ") { it.text }.ifBlank { "Riding · ${Units.kmhText(b.speedKmh)}" }, style = RtType.body, color = RtColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(listOfNotNull(b.fromRide, b.source?.takeIf { b.fromRide == null }?.let { "Phone" }, if (b.camera == "back") "Road" else null, String.format(Locale.US, "%.1f s", (b.outMs - b.inMs) / 1000.0)).joinToString(" · "), style = RtType.caption, color = RtColors.TextSecondary)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (styleOpen) {
-        val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
-        StylePicker(vm, s, onAll = { nav(com.ridetrack.app.ui.nav.Routes.STYLES) }, timeline = true) { styleOpen = false }
     }
     if (discard) {
         AlertDialog(

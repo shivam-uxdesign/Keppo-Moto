@@ -86,11 +86,11 @@ internal fun filterPaint(f: RideFilter, amount: Float): Paint = Paint(Paint.FILT
  * through that filter, with its name; the one on has a thick frame, a tick and its name lit.
  */
 @Composable
-internal fun FilterPanel(vm: StudioViewModel, options: StudioOptions, onPicked: (RideFilter) -> Unit, onDone: () -> Unit) {
+internal fun FilterPanel(vm: StudioViewModel, options: StudioOptions, onPicked: (RideFilter) -> Unit, header: Boolean = true, onDone: () -> Unit) {
     var thumb by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(Unit) { thumb = vm.filterFrame() ?: sampleFrame() }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (header) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Filter", style = RtType.bodyStrong, color = RtColors.TextPrimary)
             Spacer(Modifier.width(8.dp))
             Text(

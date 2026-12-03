@@ -210,8 +210,10 @@ internal fun EditorCard(
                 },
                 label = "card content",
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-            ) { _ ->
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) { content() }
+            ) { shown ->
+                androidx.compose.runtime.key(shown) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) { content() }
+                }
             }
         }
     }

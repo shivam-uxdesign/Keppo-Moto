@@ -140,6 +140,7 @@ internal fun VoicePanel(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onDelete: (VoiceTake) -> Unit,
+    header: Boolean = true,
     onBack: () -> Unit,
 ) {
     val rec by rememberUpdatedState(recordingAt != null)
@@ -148,7 +149,7 @@ internal fun VoicePanel(
     val stop by rememberUpdatedState(onStop)
     val ask by rememberUpdatedState(onAsk)
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (header) Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClickLabel = "Back to the tools", onClick = onBack), contentAlignment = Alignment.Center) {
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Back", tint = RtColors.TextPrimary)
             }

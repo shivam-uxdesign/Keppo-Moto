@@ -763,3 +763,44 @@ internal fun StylePicker(vm: StudioViewModel, s: StudioState, onAll: () -> Unit,
         }
     }
 }
+
+internal val STYLE_TABS = listOf("Styles", "Transitions")
+
+/**
+ * The Style card's Styles tab: every style as a 9:16 tile of the ride drawn in it, favourites
+ * first, three across. A tap puts it on the edit (the same as a swipe on the video). Edit, a new
+ * style and saving this look open over the editor as before.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun StyleCardBody(vm: StudioViewModel, s: StudioState, onAll: () -> Unit) {
+    val c = appContainer()
+    val styles by c.styles.styles.collectAsStateWithLifecycle()
+    val plan = s.timeline
+    var frame by remember(plan) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(plan) {
+        frame = withContext(Dispatchers.IO) { plan?.clips?.firstOrNull()?.bit?.momentId?.let { s.thumbs[it] }?.let { ClipWriter.load(it, 960) } } ?: bestFrame(c)
+    }
+    var savingLook by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<StudioStyle?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    if (savingLook) SaveLookDialog(vm, s) { savingLook = false }
+    editing?.let { st -> FullSheet({ editing = null }) { StyleEditor(st, frame, onSaved = { vm.styleOnTimeline(it) }, onDone = { editing = null }) } }
+    if (creating) FullSheet({ creating = false }) { Box(Modifier.fillMaxSize()) { NewStyleSheet(true, styles, onClose = { creating = false }) { made -> creating = false; editing = made } } }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 3) {
+            styles.sortedByDescending { it.favourite }.forEach { st ->
+                Column(Modifier.weight(1f)) {
+                    Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = "Use ${st.name}") { vm.styleOnTimeline(st) }) {
+                        StylePreview(st, frame, Modifier.fillMaxWidth().aspectRatio(9f / 16f))
+                        Text((if (st.favourite) "★ " else "") + st.name, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                    }
+                    Text("Edit", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Edit ${st.name}") { editing = st }.padding(vertical = 6.dp))
+                }
+            }
+        }
+        Text("+ New style", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { creating = true }.padding(vertical = 8.dp))
+        Text("Save this look ›", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { savingLook = true }.padding(vertical = 8.dp))
+        Text("All styles ›", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button, onClick = onAll).padding(vertical = 8.dp))
+    }
+}

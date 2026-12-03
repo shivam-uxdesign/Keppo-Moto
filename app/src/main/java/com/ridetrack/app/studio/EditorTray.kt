@@ -383,15 +383,16 @@ internal fun ToolBar(top0: List<TNode>, path: List<Int>, onPath: (List<Int>) -> 
 /** The five areas of the editor, always at the bottom while nothing is selected. */
 /** The editor's one row of tools (it scrolls); each opens its own tools above it, or straight away. */
 internal enum class ToolTab(val label: String, val icon: ImageVector) {
+    ASK("Ask", Icons.Rounded.AutoAwesome),
     STYLE("Style", Icons.Rounded.Palette),
     TEXT("Text", Icons.Rounded.TextFields),
     CAPTIONS("Captions", Icons.Rounded.ClosedCaption),
     ONVIDEO("Overlays", Icons.Rounded.Layers),
-    ADJUST("Adjust", Icons.Rounded.Tune),
-    FILTERS("Filters", Icons.Rounded.Gradient),
-    CUTOUT("Cutout", Icons.Rounded.Person),
     SOUND("Sound", Icons.Rounded.GraphicEq),
     VOICE("Voice", Icons.Rounded.Mic),
+    FILTERS("Filters", Icons.Rounded.Gradient),
+    ADJUST("Adjust", Icons.Rounded.Tune),
+    CUTOUT("Cutout", Icons.Rounded.Person),
     ADD("Add", Icons.Rounded.Add),
 }
 
