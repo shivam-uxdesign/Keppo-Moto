@@ -380,7 +380,7 @@ class StudioRenderer(private val context: Context) {
     /** A layer's own video track: clear until it starts, the clip, then clear to the end. */
     private fun layerSequence(input: RenderInput, art: StudioArt, l: LayerItem): EditedMediaItemSequence {
         val (w, h) = layerSize(l, art.w)
-        val fx: List<Effect> = listOf(Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)) + grade(input.plan.vibe) + filterEffects(input.options) + MaskEffect(l.shape, l.border, art.w / 540f)
+        val fx: List<Effect> = listOf(Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)) + grade(input.plan.vibe) + filterEffects(input.options) + listOfNotNull(l.adjust?.takeUnless { it.plain }?.let { a -> AdjustEffect { a } }) + MaskEffect(l.shape, l.border, art.w / 540f)
         val uri = uriOf(input, l.bit) ?: error("Layer clip missing")
         val items = ArrayList<EditedMediaItem>()
         if (l.startMs > 0) items += filler(l.startMs, fx)

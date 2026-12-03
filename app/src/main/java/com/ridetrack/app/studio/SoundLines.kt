@@ -31,6 +31,8 @@ data class SoundShape(
     val takes: Map<String, TakeSound> = emptyMap(),
     /** The music track's own volume line (Reel time; empty = steady). */
     val musicLine: List<VolumePoint> = emptyList(),
+    /** The Reel's music track deleted (kept, so Undo brings it back; it isn't played or saved into the video). */
+    val musicOff: Boolean = false,
 ) {
     val empty: Boolean get() = this == SoundShape()
 }
@@ -151,6 +153,7 @@ object SoundLines {
         s.ducked?.let { d -> put("ducked", JSONArray(d.map { it.name })) }
         s.duckLevel?.let { put("duckLevel", it.toDouble()) }
         if (s.musicLine.isNotEmpty()) put("musicLine", points(s.musicLine))
+        if (s.musicOff) put("musicOff", true)
         if (s.takes.isNotEmpty()) put("takes", JSONObject().apply {
             s.takes.forEach { (f, t) -> put(f, JSONObject().put("level", t.level.toDouble()).put("in", t.fadeInMs).put("out", t.fadeOutMs).put("curve", points(t.curve)).put("deleted", t.deleted)) }
         })
@@ -175,6 +178,7 @@ object SoundLines {
             ducked = o.optJSONArray("ducked")?.let { a -> (0 until a.length()).mapNotNull { i -> TrackKind.entries.firstOrNull { it.name == a.optString(i) } }.toSet() },
             duckLevel = if (o.has("duckLevel")) o.optDouble("duckLevel").toFloat() else null,
             musicLine = readPoints(o.optJSONArray("musicLine")),
+            musicOff = o.optBoolean("musicOff"),
             takes = o.optJSONObject("takes")?.let { m ->
                 m.keys().asSequence().associateWith { f ->
                     m.getJSONObject(f).let { t -> TakeSound(t.optDouble("level", 1.0).toFloat(), t.optLong("in"), t.optLong("out"), readPoints(t.optJSONArray("curve")), t.optBoolean("deleted")) }

@@ -273,112 +273,54 @@ internal fun BackTool(label: String, onClick: () -> Unit) {
     }
 }
 
-/** A mark for each transition, on the timeline and in the picker. */
-/** One tool bar icon: an action, a parent with its own set ([kids]), or a value ([slider]). */
+/** One tool in a selected item's row: an action ([danger]: Delete, pinned at the right end). */
 internal class TNode(
     val icon: ImageVector,
     val label: String,
     val danger: Boolean = false,
     val on: Boolean = false,
     val enabled: Boolean = true,
-    val kids: List<TNode>? = null,
-    val slider: TSlider? = null,
     val action: (() -> Unit)? = null,
-    /** A bigger control in place of the icons (the volume line). */
-    val panel: (@Composable () -> Unit)? = null,
 )
 
-internal fun TNode.copyKids(kids: List<TNode>?): TNode = if (kids === this.kids) this else TNode(icon, label, danger, on, enabled, kids, slider, action, panel)
-
-internal class TSlider(val value: Float, val range: ClosedFloatingPointRange<Float>, val format: (Float) -> String, val onChange: (Float) -> Unit, val onEnd: () -> Unit)
-
 /**
- * The tool bar: where you are ("Add › Sticker"), ‹ fixed on the left to go back, and at most 5
- * icons spread across the width (never scrolling). A parent (small corner mark) opens its set; a
- * value opens a slider in place of the icons.
+ * A selected item's tools: ‹ on the left (deselects), then one flat row that scrolls (no
+ * sub-rows), and Delete pinned at the right end behind a thin line, so it's never reached by
+ * habit while scrolling. The item's name sits above.
  */
-/** No "More": its tools follow on the next page instead (the tool bar and search index alike). */
-internal fun unfoldMore(l: List<TNode>): List<TNode> = l.flatMap { n -> if (n.label == "More" && n.kids != null) unfoldMore(n.kids) else listOf(n.copyKids(n.kids?.let(::unfoldMore))) }
-
 @Composable
-internal fun ToolBar(top0: List<TNode>, path: List<Int>, onPath: (List<Int>) -> Unit, label: String, onClose: (() -> Unit)? = null) {
-    val top = unfoldMore(top0)
-    var level = top
-    val names = ArrayList<String>()
-    var open: TNode? = null
-    for (k in path) {
-        val n = level.getOrNull(k) ?: break
-        names += n.label
-        if (n.kids != null) level = n.kids else { open = n; break }
-    }
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 44.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (names.isEmpty()) label else (listOf(label) + names).joinToString(" › "),
-                style = RtType.caption, color = if (onClose != null) RtColors.TextPrimary else RtColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (onClose != null) {
-                Text(
-                    "✕ Done", style = RtType.caption, color = RtColors.TextSecondary,
-                    modifier = Modifier.padding(end = 12.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = "Deselect", onClick = onClose).padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-        }
+internal fun ToolBar(items: List<TNode>, label: String, onClose: () -> Unit) {
+    val del = items.lastOrNull()?.takeIf { it.danger }
+    val row = if (del != null) items.dropLast(1) else items
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp)) {
+        Text(
+            label, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 48.dp, bottom = 2.dp),
+        )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(40.dp).height(48.dp), contentAlignment = Alignment.Center) {
-                if (path.isNotEmpty()) {
-                    IconButton(onClick = { onPath(path.dropLast(1)) }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = RtColors.TextPrimary) }
-                }
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Deselect", onClick = onClose), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Deselect", tint = RtColors.TextPrimary, modifier = Modifier.size(26.dp))
             }
-            val sl = open?.slider
-            val panel = open?.panel
-            if (panel != null) {
-                Box(Modifier.weight(1f).padding(end = 12.dp)) { panel() }
-            } else if (sl != null) {
-                var v by remember(open) { mutableFloatStateOf(sl.value) }
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Row {
-                        Text(open.label, style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.weight(1f))
-                        Text(sl.format(v), style = RtType.caption, color = RtColors.TextPrimary)
-                    }
-                    androidx.compose.material3.Slider(
-                        value = v, onValueChange = { v = it; sl.onChange(it) }, onValueChangeFinished = sl.onEnd, valueRange = sl.range,
-                        colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = RtColors.Primary, activeTrackColor = RtColors.Primary),
-                    )
-                }
-            } else {
-                // Five at a time; more than five: swipe sideways for the next five (dots say where).
-                val pages = (level.size + 4) / 5
-                val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { pages.coerceAtLeast(1) })
-                Column(Modifier.weight(1f)) {
-                    androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxWidth(), key = { "$it:${path.size}" }) { pg ->
-                        Row(Modifier.fillMaxWidth()) {
-                            val slice = level.drop(pg * 5).take(5)
-                            slice.forEachIndexed { j, n ->
-                                val k = pg * 5 + j
-                                TreeTool(n, Modifier.weight(1f)) {
-                                    when {
-                                        n.kids != null || n.slider != null || n.panel != null -> onPath(path + k)
-                                        else -> n.action?.invoke()
-                                    }
-                                }
-                            }
-                            repeat(5 - slice.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                    if (pages > 1) {
-                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Center) {
-                            repeat(pages) { d ->
-                                Box(Modifier.padding(horizontal = 3.dp).size(if (d == pager.currentPage) 7.dp else 5.dp).clip(CircleShape).background(if (d == pager.currentPage) RtColors.TextPrimary else RtColors.TextTertiary))
-                            }
-                        }
-                    }
-                }
+            Row(
+                Modifier.weight(1f)
+                    // fades at the right edge, so it reads as a row that scrolls
+                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                    .drawWithContent { drawContent(); drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(0.9f to Color.Black, 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn) }
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                row.forEach { n -> TreeTool(n, Modifier.width(TOOL_W)) { n.action?.invoke() } }
+                Spacer(Modifier.width(12.dp))
+            }
+            if (del != null) {
+                Box(Modifier.width(1.dp).height(40.dp).background(RtColors.Hairline))
+                TreeTool(del, Modifier.width(64.dp)) { del.action?.invoke() }
             }
         }
     }
 }
+
+/** A tool's width in the tray and in a selected item's row. */
+internal val TOOL_W = 56.dp
 
 /** The five areas of the editor, always at the bottom while nothing is selected. */
 /** The editor's one row of tools (it scrolls); each opens its own tools above it, or straight away. */
@@ -408,7 +350,7 @@ internal fun ToolTabs(selected: ToolTab?, dim: Set<ToolTab> = emptySet(), onSele
         ToolTab.entries.forEach { t ->
             val on = t == selected
             Column(
-                Modifier.width(68.dp).alpha(if (t in dim) 0.35f else 1f).clickable(role = Role.Tab, onClickLabel = t.label) { onSelect(t) }.padding(vertical = 4.dp),
+                Modifier.width(TOOL_W).alpha(if (t in dim) 0.35f else 1f).clickable(role = Role.Tab, onClickLabel = t.label) { onSelect(t) }.padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -422,19 +364,16 @@ internal fun ToolTabs(selected: ToolTab?, dim: Set<ToolTab> = emptySet(), onSele
 @Composable
 internal fun TreeTool(n: TNode, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        modifier.alpha(if (n.enabled) 1f else 0.35f).clickable(enabled = n.enabled, role = Role.Button, onClickLabel = if (n.kids != null) "Open" else null, onClick = onClick).padding(vertical = 2.dp),
+        modifier.alpha(if (n.enabled) 1f else 0.35f).clickable(enabled = n.enabled, role = Role.Button, onClick = onClick).padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
-            Modifier.size(48.dp, 40.dp).clip(RoundedCornerShape(12.dp))
+            Modifier.size(44.dp, 40.dp).clip(RoundedCornerShape(12.dp))
                 .background(if (n.on) RtColors.Primary.copy(alpha = 0.25f) else RtColors.Surface),
             contentAlignment = Alignment.Center,
         ) {
             Icon(n.icon, contentDescription = null, tint = if (n.danger) RtColors.Error else RtColors.TextPrimary, modifier = Modifier.size(20.dp))
-            if (n.kids != null || n.slider != null || n.panel != null) {
-                Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).size(5.dp).clip(RoundedCornerShape(1.dp)).background(RtColors.TextTertiary))
-            }
         }
         Text(n.label, style = RtType.caption, color = if (n.danger) RtColors.Error else RtColors.TextPrimary, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
     }

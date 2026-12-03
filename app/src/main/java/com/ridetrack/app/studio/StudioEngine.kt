@@ -538,7 +538,7 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             revAt = if (s.options.redlineLight || (s.options.speedBadge && s.options.speedDash)) { id, ms -> revAt(id, ms, wait = waitForRevs) } else { _, _ -> null },
             brand = c.styles.brand.value.takeIf { !it.empty },
             clockAt = { Format.timeOfDay(it).lowercase(Locale.getDefault()) },
-            music = s.musicUri,
+            music = s.musicUri.takeUnless { plan.sound.musicOff },
             // Once the title and label are texts on the timeline, the style doesn't draw them again.
             opener = if (plan.openerLifted) null else StudioArt.Opener(
                 label = if (s.options.introOn) s.label.takeIf { s.series.isNotBlank() } else s.label,

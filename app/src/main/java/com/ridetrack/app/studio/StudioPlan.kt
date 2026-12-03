@@ -439,6 +439,8 @@ data class LayerItem(
     val keys: List<LayerKey> = emptyList(),
     /** Hidden by the rider: kept on the timeline, left out of the preview and the made video (and its sound). */
     val hidden: Boolean = false,
+    /** Its own adjustments (light, colour…); null = none. */
+    val adjust: Adjust? = null,
 ) {
     val endMs: Long get() = startMs + durMs
 }

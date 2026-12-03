@@ -389,6 +389,7 @@ internal fun LayerPreview(
     var dx by remember(l) { mutableFloatStateOf(0f) }
     var dy by remember(l) { mutableFloatStateOf(0f) }
     var scale by remember(l) { mutableFloatStateOf(1f) }
+    val adjShader = remember { AdjustPreview.shader() }
     val shape: Shape = when (l.shape) {
         LayerShape.RECT -> RoundedCornerShape(0.dp)
         LayerShape.ROUNDED -> RoundedCornerShape((Tok.R_MD * boxW / 540f).dp)
@@ -406,7 +407,11 @@ internal fun LayerPreview(
                     p.place(((boxW * k.cx).dp.toPx() - w / 2f + dx).roundToInt(), ((boxH * k.cy).dp.toPx() - h / 2f + dy).roundToInt())
                 }
             }
-            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = l.opacity }
+            .graphicsLayer {
+                scaleX = scale; scaleY = scale; alpha = l.opacity
+                // Its own adjustments, as the made video has them (Android 13+).
+                if (android.os.Build.VERSION.SDK_INT >= 33) renderEffect = AdjustPreview.effect(l.adjust, size.width, size.height, adjShader)?.asComposeRenderEffect()
+            }
             .rotate(l.rotation)
             .clip(shape)
             .then(if (l.border) Modifier.border((Tok.BORDER * boxW / 540f).dp, Color.White.copy(alpha = Tok.BORDER_A), shape) else Modifier)

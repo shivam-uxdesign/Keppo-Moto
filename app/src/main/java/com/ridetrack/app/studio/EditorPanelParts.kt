@@ -268,28 +268,6 @@ internal fun QualityPicker(q: Quality, totalMs: Long, choices: Pair<Boolean, Boo
     }
 }
 
-/** Under a tool's panel: ✕ takes back everything since it opened, ✓ keeps it, Apply to all where it fits. */
-@Composable
-internal fun PanelActions(onCancel: () -> Unit, onApplyAll: (() -> Unit)?, onDone: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(56.dp, 40.dp).clip(RoundedCornerShape(12.dp)).background(RtColors.Surface).clickable(role = Role.Button, onClickLabel = "Cancel", onClick = onCancel),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = RtColors.TextPrimary) }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            if (onApplyAll != null) {
-                Text(
-                    "Apply to all", style = RtType.button, color = RtColors.TextPrimary,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(RtColors.Surface).clickable(role = Role.Button, onClick = onApplyAll).padding(horizontal = 16.dp, vertical = 9.dp),
-                )
-            }
-        }
-        Box(
-            Modifier.size(56.dp, 40.dp).clip(RoundedCornerShape(12.dp)).background(RtColors.Primary).clickable(role = Role.Button, onClickLabel = "Done", onClick = onDone),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.Check, contentDescription = "Done", tint = RtColors.OnPrimary) }
-    }
-}
 
 /**
  * The volume line of one sound, full width: tap to add a point, drag one to move it (sideways in

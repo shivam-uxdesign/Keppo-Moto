@@ -213,10 +213,16 @@ internal fun TextCardBody(t: TextItem, vibe: Vibe, tab: String, edit: (label: St
 internal val TRANSFORM_TABS = listOf("Size", "Rotate", "Left–right", "Up–down")
 
 @Composable
-internal fun TransformBody(tab: String, size: Float, rotation: Float, x: Float, y: Float, onSize: (Float) -> Unit, onRotate: (Float) -> Unit, onX: (Float) -> Unit, onY: (Float) -> Unit, onEnd: () -> Unit) {
+internal fun TransformBody(
+    tab: String, size: Float, rotation: Float, x: Float, y: Float,
+    onSize: (Float) -> Unit, onRotate: (Float) -> Unit, onX: (Float) -> Unit, onY: (Float) -> Unit, onEnd: () -> Unit,
+    sizeRange: ClosedFloatingPointRange<Float> = 0.4f..3f,
+    sizeSnaps: List<Float> = listOf(1f),
+    sizeLabel: (Float) -> String = { String.format(Locale.US, "%.2f×", it) },
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (tab) {
-            "Size" -> PrecisionDial(size, 0.4f..3f, 0.004f, { String.format(Locale.US, "%.2f×", it) }, listOf(1f), onSize, onEnd)
+            "Size" -> PrecisionDial(size, sizeRange, 0.004f * (sizeRange.endInclusive - sizeRange.start) / 2.6f, sizeLabel, sizeSnaps, onSize, onEnd)
             "Rotate" -> PrecisionDial(rotation, -180f..180f, 0.25f, { "${it.roundToInt()}°" }, listOf(-90f, 0f, 90f), onRotate, onEnd)
             "Left–right" -> PrecisionDial(x, 0.05f..0.95f, 0.0015f, { "X ${(it * 100).roundToInt()}" }, listOf(0.5f), onX, onEnd)
             else -> PrecisionDial(y, 0.05f..0.95f, 0.0015f, { "Y ${(it * 100).roundToInt()}" }, listOf(0.5f), onY, onEnd)

@@ -238,6 +238,13 @@ internal val LocalRowLeft = androidx.compose.runtime.staticCompositionLocalOf<()
 /** The snapping guide's place on the timeline (px from its start), or null when nothing's snapped. */
 internal val LocalGuide = androidx.compose.runtime.staticCompositionLocalOf { androidx.compose.runtime.mutableStateOf<Float?>(null) }
 
+/**
+ * Trimming a selected block by its edges: (which block, its start or end, ms since the drag began,
+ * direction, fast) → the Reel time it snapped onto (for the guide line), or null; then the end.
+ */
+internal class EdgeTrim(val drag: (TimelinePick, Boolean, Long, Int, Boolean) -> Long?, val end: () -> Unit)
+internal val LocalEdgeTrim = androidx.compose.runtime.staticCompositionLocalOf<EdgeTrim?> { null }
+
 /** Faster than this (px per ms) a drag passes through snap points. */
 internal const val FAST_PX_PER_MS = 0.6f
 
@@ -289,6 +296,8 @@ internal fun TrackBlock(
     snap: ((Long, Long, Int) -> Pair<Long, Long>?)? = null,
     /** A sound's level along the block (0..1 of its length → 0..1.5), drawn as a shape: fades and points show as you change them. */
     envelope: ((Float) -> Float)? = null,
+    /** What this block is, so its edges can be trimmed while it's selected. */
+    trim: TimelinePick? = null,
     onDrop: ((deltaMs: Long, rows: Int) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
@@ -381,7 +390,69 @@ internal fun TrackBlock(
             Text(label, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+    // Selected: a handle at each edge, its touch area outside the block so the middle stays free to drag.
+    val edges = LocalEdgeTrim.current
+    if (selected && !held && trim != null && edges != null) {
+        EdgeHandle(true, map.x(startMs), row, pxPerMs, { ms, dir, fast -> edges.drag(trim, true, ms, dir, fast) }, edges.end)
+        EdgeHandle(false, map.xEnd(startMs + durMs.coerceAtLeast(200)), row, pxPerMs, { ms, dir, fast -> edges.drag(trim, false, ms, dir, fast) }, edges.end)
+    }
 }
+
+/**
+ * A selected block's edge: a 16 dp yellow bar on the edge, a 48 dp touch area outside it. The
+ * touch area stays where it was while dragging (the bar follows the edge), so the drag reads true.
+ */
+@Composable
+private fun EdgeHandle(start: Boolean, x: Float, row: Int, pxPerMs: Float, onDrag: (ms: Long, dir: Int, fast: Boolean) -> Long?, onEnd: () -> Unit) {
+    val density = LocalDensity.current
+    val guide = LocalGuide.current
+    val map = LocalEdgeMap.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val drag by rememberUpdatedState(onDrag)
+    val end by rememberUpdatedState(onEnd)
+    val per by rememberUpdatedState(pxPerMs)
+    var held by remember { mutableStateOf<Float?>(null) }
+    val touch = with(density) { 48.dp.toPx() }
+    val bar = with(density) { 16.dp.toPx() }
+    val rowPx = with(density) { ROW.toPx() }
+    // The bar, on the live edge.
+    Box(
+        Modifier.offset { IntOffset((if (start) x - bar else x).roundToInt(), (row * rowPx).roundToInt()) }.zIndex(2f)
+            .width(16.dp).height(ROW - 4.dp).clip(RoundedCornerShape(if (start) 6.dp else 0.dp, if (start) 0.dp else 6.dp, if (start) 0.dp else 6.dp, if (start) 6.dp else 0.dp))
+            .background(RtColors.Primary),
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.width(2.dp).height(12.dp).background(Color.Black.copy(alpha = 0.55f))) }
+    // The touch area, outside the block.
+    val tx = held ?: x
+    Box(
+        Modifier.offset { IntOffset((if (start) tx - touch else tx).roundToInt(), (row * rowPx).roundToInt()) }.zIndex(3f)
+            .width(48.dp).height(ROW - 4.dp)
+            .semantics { contentDescription = if (start) "Start: drag to trim" else "End: drag to trim" }
+            .pointerInput(start) {
+                var acc = 0f
+                var lastT = 0L
+                var lastHit: Long? = null
+                detectHorizontalDragGestures(
+                    onDragStart = { acc = 0f; lastT = 0L; lastHit = null; held = x },
+                    onDragEnd = { held = null; guide.value = null; end() },
+                    onDragCancel = { held = null; guide.value = null; end() },
+                ) { ch, dx ->
+                    ch.consume()
+                    acc += dx
+                    val now = ch.uptimeMillis
+                    val fast = lastT > 0 && kotlin.math.abs(dx) / (now - lastT).coerceAtLeast(1) > FAST_PX_PER_MS
+                    lastT = now
+                    val hit = drag((acc / per).toLong(), if (dx > 0) 1 else if (dx < 0) -1 else 0, fast)
+                    guide.value = hit?.let { map?.invoke(it) }
+                    if (hit != null && hit != lastHit) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    lastHit = hit
+                }
+            },
+    )
+}
+
+/** Reel time → x on the timeline, for the edges' guide line. */
+internal val LocalEdgeMap = androidx.compose.runtime.staticCompositionLocalOf<((Long) -> Float)?> { null }
 
 /** A small text button. */
 @Composable
@@ -415,7 +486,7 @@ internal fun TrimHandle(modifier: Modifier, pxPerMs: Float, onEnd: () -> Unit, l
     var acc by remember { mutableFloatStateOf(0f) }
     var lastT by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     Box(
-        modifier.width(14.dp).fillMaxHeight().background(Color.White)
+        modifier.width(14.dp).fillMaxHeight().background(RtColors.Primary)
             .pointerInput(pxPerMs) {
                 detectHorizontalDragGestures(
                     onDragStart = { acc = 0f },
@@ -440,7 +511,7 @@ internal fun TrimHandle(modifier: Modifier, pxPerMs: Float, onEnd: () -> Unit, l
  * striped, with how much there is ("← 4.2 s"). Drag the clip's white edge into it to bring it in.
  */
 @Composable
-internal fun Unused(thumb: java.io.File?, widthPx: Float, ms: Long, before: Boolean) {
+internal fun Unused(thumb: java.io.File?, widthPx: Float, ms: Long, before: Boolean, talk: List<ClosedFloatingPointRange<Float>> = emptyList()) {
     val density = LocalDensity.current
     Box(
         Modifier
@@ -458,6 +529,10 @@ internal fun Unused(thumb: java.io.File?, widthPx: Float, ms: Long, before: Bool
             while (x < size.width) {
                 drawLine(Color.White.copy(alpha = 0.10f), androidx.compose.ui.geometry.Offset(x, size.height), androidx.compose.ui.geometry.Offset(x + size.height, 0f), strokeWidth = 5.dp.toPx())
                 x += step
+            }
+            // Where the rider talks in the unused part (while the Pauses card is open).
+            talk.forEach { r ->
+                drawRect(Color.White.copy(alpha = 0.4f), androidx.compose.ui.geometry.Offset(r.start * size.width, 0f), androidx.compose.ui.geometry.Size(((r.endInclusive - r.start) * size.width).coerceAtLeast(3f), 8.dp.toPx()))
             }
         }
         if (widthPx > with(density) { 44.dp.toPx() }) {

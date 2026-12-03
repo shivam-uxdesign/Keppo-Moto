@@ -153,23 +153,26 @@ internal fun SpeedPanel(
     onPointsSet: (String, List<SpeedPoint>) -> Unit = { _, _ -> },
     /** How far through the clip's part the preview is (0..1), for the curve's playhead. */
     playFraction: Float? = null,
+    /** In the Speed card: its tab says Steady (false) or Curve (true); no head, no extra chips. */
+    curve: Boolean? = null,
 ) {
     val n = Speed.CHOICES.size
-    var ramp by remember { mutableStateOf(seg.speedPoints.size >= 2) }
+    var rampPick by remember { mutableStateOf(seg.speedPoints.size >= 2) }
+    val ramp = curve ?: rampPick
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PanelHead(
+        if (curve == null) PanelHead(
             "Speed",
             (if (seg.speedPoints.size >= 2) "Ramp" else speedLabel(seg.speed)) + (fromMs?.takeIf { kotlin.math.abs(it - seg.durMs) > 50 }?.let { " · ${com.ridetrack.app.ui.format.Format.clock(it)} → ${com.ridetrack.app.ui.format.Format.clock(seg.durMs)}" } ?: " · ${com.ridetrack.app.ui.format.Format.clock(seg.durMs)}"),
             onBack,
         )
         // Steady: one speed for the whole clip. Ramp: a curve, drawn or from the ride.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.Surface).padding(3.dp)) {
+        if (curve == null) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.Surface).padding(3.dp)) {
             listOf(false to "Steady", true to "Ramp").forEach { (r, label) ->
                 Text(
                     label, style = RtType.button, textAlign = TextAlign.Center,
                     color = if (ramp == r) RtColors.TextPrimary else RtColors.TextSecondary,
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (ramp == r) RtColors.SurfaceRaised else Color.Transparent)
-                        .clickable { ramp = r }.padding(vertical = 6.dp),
+                        .clickable { rampPick = r }.padding(vertical = 6.dp),
                 )
             }
         }
@@ -192,10 +195,12 @@ internal fun SpeedPanel(
                     Box(Modifier.size(48.dp).background(RtColors.SurfaceRaised)) { RampCurve(r, Modifier.padding(10.dp).size(28.dp)) }
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            PanelChip(if (seg.reverse != null) "Forwards" else "Reverse", seg.reverse != null, onReverse)
-            PanelChip("Freeze here", false, onFreeze)
-            PanelChip(if (seg.volume == 0f) "Unmute" else "Mute", seg.volume == 0f, onMute)
+            if (curve == null) {
+                Spacer(Modifier.width(8.dp))
+                PanelChip(if (seg.reverse != null) "Forwards" else "Reverse", seg.reverse != null, onReverse)
+                PanelChip("Freeze here", false, onFreeze)
+                PanelChip(if (seg.volume == 0f) "Unmute" else "Mute", seg.volume == 0f, onMute)
+            }
         }
     }
 }
@@ -336,76 +341,6 @@ private fun PanelChip(label: String, on: Boolean, onClick: () -> Unit) {
     )
 }
 
-// ---- look -----------------------------------------------------------------------------------------
-
-/** One-tap looks for a clip (on top of, or instead of, the style's own). */
-internal val LOOK_PRESETS: List<Pair<String, ClipColor>> = listOf(
-    "Style's" to ClipColor(),
-    "Punchy" to ClipColor(contrast = 0.3f, saturation = 0.3f),
-    "Warm" to ClipColor(exposure = 0.05f, warmth = 0.4f),
-    "Cool" to ClipColor(warmth = -0.4f, saturation = -0.1f),
-    "Mono" to ClipColor(contrast = 0.15f, saturation = -1f),
-    "Dusk" to ClipColor(exposure = -0.15f, contrast = 0.1f, saturation = -0.1f, warmth = 0.25f),
-)
-
-private val PRESET_TINT = listOf(Color(0xFF3A3A40), Color(0xFFE0533D), Color(0xFFE8A048), Color(0xFF4F8FD8), Color(0xFF9A9AA0), Color(0xFF8B5A7A))
-
-/** Which adjustment the dial is on. */
-internal enum class ColourDial(val label: String, val get: (ClipColor) -> Float, val set: (ClipColor, Float) -> ClipColor) {
-    LIGHT("Light", { it.exposure }, { c, v -> c.copy(exposure = v) }),
-    CONTRAST("Contrast", { it.contrast }, { c, v -> c.copy(contrast = v) }),
-    SATURATION("Saturation", { it.saturation }, { c, v -> c.copy(saturation = v) }),
-    WARMTH("Warmth", { it.warmth }, { c, v -> c.copy(warmth = v) }),
-}
-
-/**
- * The clip's look, like Photos: presets in a row, then one adjustment at a time on a dial (the
- * others as round buttons), the style's grade on or off, and Reset.
- */
-@Composable
-internal fun LookPanel(
-    c: ClipColor,
-    onColor: (ClipColor) -> Unit,
-    onColorEnd: (String) -> Unit,
-    onPreset: (String, ClipColor) -> Unit,
-    onBack: () -> Unit,
-) {
-    var adj by remember { mutableStateOf(ColourDial.SATURATION) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PanelHead("Look", "${adj.label.uppercase()} ${signed(adj.get(c))}", onBack)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            LOOK_PRESETS.forEachIndexed { k, (name, preset) ->
-                val on = c.copy(look = true) == preset.copy(look = true)
-                RoundChoice(name, on, { onPreset(name, preset.copy(look = c.look)) }) { Box(Modifier.size(48.dp).background(PRESET_TINT[k])) }
-            }
-            RoundChoice(if (c.look) "Style on" else "Style off", c.look, { onPreset(if (c.look) "Style look off" else "Style look on", c.copy(look = !c.look)) }) {
-                Box(Modifier.size(48.dp).background(if (c.look) RtColors.Primary.copy(alpha = 0.35f) else RtColors.SurfaceRaised), contentAlignment = Alignment.Center) {
-                    Text("✦", style = RtType.bodyStrong, color = Color.White)
-                }
-            }
-        }
-        Slider(
-            value = adj.get(c),
-            onValueChange = { v -> onColor(adj.set(c, (v * 20).roundToInt() / 20f)) },
-            onValueChangeFinished = { onColorEnd(adj.label) },
-            valueRange = -1f..1f,
-            colors = sliderColors(),
-            modifier = Modifier.padding(horizontal = 8.dp),
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            ColourDial.entries.forEach { a ->
-                RoundChoice(a.label, a == adj, { adj = a }) {
-                    Box(Modifier.size(48.dp).background(RtColors.SurfaceRaised), contentAlignment = Alignment.Center) {
-                        Text(signed(a.get(c)), style = RtType.caption, color = if (a.get(c) == 0f) RtColors.TextSecondary else Color.White)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun signed(v: Float): String = (v * 100).roundToInt().let { if (it > 0) "+$it" else "$it" }
-
 // ---- crop -----------------------------------------------------------------------------------------
 
 /** Cropping happens on the video (pinch, drag, twist); here: turn, mirror, slow push-in, words punch-in and Reset. */
@@ -420,8 +355,35 @@ internal fun CropPanel(
     onBack: () -> Unit,
     /** A frame shape: null for none (the whole picture), else a [FrameBox] of that shape (Free: as it is now). */
     onShape: (FrameBox?) -> Unit = {},
+    /** In the Crop card: Frame, Turn or Camera (Reset is the card's own); null = the old panel. */
+    tab: String? = null,
 ) {
     val zoom = seg.frame.maxOfOrNull { it.zoom } ?: 1f
+    if (tab != null) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            when (tab) {
+                "Frame" -> {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PanelChip("Full", seg.box == null) { onShape(null) }
+                        FrameBox.SHAPES.forEach { (label, a) ->
+                            PanelChip(label, seg.box != null && seg.box.aspect == a) { onShape(if (a == null) (seg.box ?: FrameBox(0.8f, 0.6f)).copy(aspect = null) else FrameBox.of(a)) }
+                        }
+                    }
+                    Text("Pinch the video to size it, drag to move it, twist to turn it. Drag a corner of the frame to size the frame.", style = RtType.caption, color = RtColors.TextTertiary)
+                }
+                "Turn" -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PanelChip("Rotate 90°", seg.rotation != 0, onRotate)
+                    PanelChip("Mirror", seg.flip, onMirror)
+                }
+                else -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PanelChip("Slow push-in", seg.frame.size > 1, onPushIn)
+                    if (seg.lines.isNotEmpty()) PanelChip("Punch in on words", false, onPunch)
+                }
+            }
+            if (kotlin.math.abs(zoom - 1f) > 0.001f) Text(String.format(java.util.Locale.US, "Zoom %.2f×", zoom), style = RtType.caption, color = RtColors.TextSecondary)
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         PanelHead("Crop", if (kotlin.math.abs(zoom - 1f) > 0.001f) String.format(java.util.Locale.US, "%.2f×", zoom) else null, onBack)
         // The frame's shape: the video shows inside it, dark around it.

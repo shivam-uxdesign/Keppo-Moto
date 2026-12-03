@@ -228,6 +228,12 @@ object ClipTools {
     }
 
     /** Clip [from]'s look on every clip. */
+    /** Clip [from]'s adjustments and its style-colour switch on every other clip (old colour looks stay). */
+    fun adjustAll(plan: StudioPlan, from: Int): StudioPlan {
+        val src = plan.segments.getOrNull(from) as? ClipSegment ?: return plan
+        return plan.copy(segments = plan.segments.mapIndexed { k, seg -> if (k != from && seg is ClipSegment && !seg.tail) seg.copy(adjust = src.adjust, color = seg.color.copy(look = src.color.look)) else seg })
+    }
+
     fun colorAll(plan: StudioPlan, from: Int): StudioPlan {
         val src = plan.segments.getOrNull(from) as? ClipSegment ?: return plan
         var p = plan

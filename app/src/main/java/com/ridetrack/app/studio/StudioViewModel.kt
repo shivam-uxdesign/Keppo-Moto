@@ -1725,6 +1725,20 @@ class StudioViewModel(
 
     fun duplicateAdjust(id: String) = change("Duplicate adjustment") { Adjusts.duplicate(it, id, newId("adj")) }
 
+    /** A copy of text [id] right after it, selected. */
+    fun duplicateText(id: String) {
+        val n = newTextId()
+        change("Duplicate text") { Edges.duplicateText(it, id, n) }
+        _state.update { it.copy(pick = TimelinePick.Text(n)) }
+    }
+
+    /** A copy of overlay [id] right after it, selected. */
+    fun duplicateSticker(id: String) {
+        val n = newId("s")
+        change("Duplicate overlay") { Edges.duplicateSticker(it, id, n) }
+        _state.update { it.copy(pick = TimelinePick.Sticker(n)) }
+    }
+
     /** The live design (null = none) on this Reel. */
     fun setLive(layout: com.ridetrack.app.share.MomentLayout?) = setOptions { Overlays.live(it, layout) }
 

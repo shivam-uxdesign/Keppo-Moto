@@ -87,6 +87,8 @@ sealed interface AdjustTarget {
     /** The block [id]; made over the whole Reel when there isn't one yet. */
     data class Item(val id: String) : AdjustTarget
     data class Clip(val index: Int) : AdjustTarget
+    /** A video on top, by its id. */
+    data class Layer(val id: String) : AdjustTarget
     /** A new block [id] from [fromMs] to the end of the Reel, made on the first change (the whole Reel from 0). */
     data class New(val id: String, val fromMs: Long) : AdjustTarget
 }
@@ -106,6 +108,7 @@ object Adjusts {
         is AdjustTarget.Item -> plan.adjusts.firstOrNull { it.id == t.id }?.adjust ?: Adjust()
         is AdjustTarget.New -> plan.adjusts.firstOrNull { it.id == t.id }?.adjust ?: Adjust()
         is AdjustTarget.Clip -> (plan.segments.getOrNull(t.index) as? ClipSegment)?.adjust ?: Adjust()
+        is AdjustTarget.Layer -> plan.layers.firstOrNull { it.id == t.id }?.adjust ?: Adjust()
     }
 
     /** [plan] with [t] changed by [f]; a block not made yet is made over the whole Reel. */
@@ -120,6 +123,7 @@ object Adjusts {
                 plan.copy(adjusts = plan.adjusts + AdjustItem(t.id, from, plan.totalMs, f(Adjust()), name = "Adjust ${plan.adjusts.size + 1}", whole = from == 0L))
             }
         is AdjustTarget.Clip -> plan.copy(segments = plan.segments.mapIndexed { i, s -> if (i == t.index && s is ClipSegment) s.copy(adjust = f(s.adjust ?: Adjust()).takeUnless { it.plain }) else s })
+        is AdjustTarget.Layer -> plan.copy(layers = plan.layers.map { l -> if (l.id == t.id) l.copy(adjust = f(l.adjust ?: Adjust()).takeUnless { it.plain }) else l })
     }
 
     /** Block [id] stretched over the whole Reel (made, plain, if it isn't yet). */
