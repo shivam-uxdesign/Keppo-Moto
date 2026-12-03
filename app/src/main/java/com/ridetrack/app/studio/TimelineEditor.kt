@@ -266,8 +266,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var safe by remember { mutableStateOf(false) }
     var full by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf<TextAsk?>(null) }
-    var adding by remember { mutableStateOf<AddWhat?>(null) }
-    var mixer by remember { mutableStateOf(false) }
+    // What's open: one card, sheet or panel at a time (EditorPanel). The names below are views onto it.
+    val open = remember { mutableStateOf<EditorPanel?>(null) }
+    var adding by open.slot({ (it as? EditorPanel.Adding)?.what }) { EditorPanel.Adding(it) }
+    var mixer by open.flag(EditorPanel.Mixer)
     /** A horn or bump tapped on the engine row: (sound item, where it starts in the source, horn?). */
     var noisePick by remember { mutableStateOf<Triple<String, Long, Boolean>?>(null) }
     var historyOpen by remember { mutableStateOf(false) }
@@ -280,30 +282,30 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     LaunchedEffect(qualityOpen) { if (qualityOpen) qualityChoices = vm.exportChoices() }
     /** Where the edit history stood when a clip panel opened (✕ goes back to it), and the clip's length then. */
     var panelFrom by remember { mutableStateOf<Pair<Int, Long>?>(null) }
-    var addSticker by remember { mutableStateOf(false) }
-    var captionsOpen by remember { mutableStateOf(false) }
+    var addSticker by open.flag(EditorPanel.Sticker)
+    var captionsOpen by open.flag(EditorPanel.Captions)
     var discard by remember { mutableStateOf(false) }
-    var styleOpen by remember { mutableStateOf(false) }
-    var filterOpen by remember { mutableStateOf(false) }
-    var addOpen by remember { mutableStateOf(false) }
-    var soundOpen by remember { mutableStateOf(false) }
+    var styleOpen by open.flag(EditorPanel.Style)
+    var filterOpen by open.flag(EditorPanel.Filters)
+    var addOpen by open.flag(EditorPanel.Add)
+    var soundOpen by open.flag(EditorPanel.Music)
     // "Ask Studio to change it": open while typing (the timeline hides, so the video fills what's left above the keyboard).
-    var asking by remember { mutableStateOf(false) }
+    var asking by open.flag(EditorPanel.Ask)
     // Tool search (🔍 in the top bar): every tool by name, straight to it.
-    var finding by remember { mutableStateOf(false) }
+    var finding by open.flag(EditorPanel.Search)
     // A tool's half card over the lower half (which card, which tab); "Apply to track" for text.
-    var card by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var card by open.slot({ (it as? EditorPanel.Card)?.let { c -> c.name to c.tab } }) { EditorPanel.Card(it.first, it.second) }
     var trackAll by remember { mutableStateOf(false) }
     LaunchedEffect(s.pick) { if (s.pick !is TimelinePick.Text) card = null }
     // The Overlays card (its tab), open over the lower half; null = closed.
-    var overlaysTab by remember { mutableStateOf<String?>(null) }
+    var overlaysTab by open.slot({ (it as? EditorPanel.Overlays)?.tab }) { EditorPanel.Overlays(it) }
     // The Adjust card: what it changes (the whole Reel, a block, a clip) and its tab; null = closed.
-    var adjustOpen by remember { mutableStateOf<AdjustTarget?>(null) }
+    var adjustOpen by open.slot({ (it as? EditorPanel.Adjust)?.target }) { EditorPanel.Adjust(it) }
     var adjustTab by remember { mutableStateOf("Adjust") }
     /** The Sound card's tab; null when it's closed. */
-    var soundCard by remember { mutableStateOf<String?>(null) }
+    var soundCard by open.slot({ (it as? EditorPanel.Sound)?.tab }) { EditorPanel.Sound(it) }
     /** The Cutout card's tab and the clip it's on; null when it's closed. */
-    var cutoutTab by remember { mutableStateOf<String?>(null) }
+    var cutoutTab by open.slot({ (it as? EditorPanel.Cutout)?.tab }) { EditorPanel.Cutout(it) }
     var cutIdx by remember { mutableIntStateOf(0) }
     /** Finding the rider, per clip (by its segment). */
     val cutWork = remember { androidx.compose.runtime.mutableStateMapOf<Int, CutoutWork>() }
@@ -315,11 +317,11 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var askIdeas by remember { mutableStateOf(false) }
     // Studio's suggestions (jump cuts it left in), and the ones the rider said to keep.
     var moreOpen by remember { mutableStateOf(false) }
-    var cutsOpen by remember { mutableStateOf(false) }
+    var cutsOpen by open.flag(EditorPanel.Suggests)
     var soundRowsOpen by remember { mutableStateOf(false) }
     var keptCuts by remember { mutableStateOf(setOf<String>()) }
     // The cut whose transition is being picked (the clip after it); the clips part around it.
-    var cutAt by remember { mutableStateOf<Int?>(null) }
+    var cutAt by open.slot({ (it as? EditorPanel.Transition)?.cut }) { EditorPanel.Transition(it) }
     // A word popping up on the video (the style's name after a swipe), and holding to see the made one.
     var flash by remember { mutableStateOf<String?>(null) }
     var holding by remember { mutableStateOf(false) }
@@ -333,7 +335,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var typingId by remember { mutableStateOf<String?>(null) }
     var captionTab by remember { mutableStateOf(CaptionTab.LOOK) }
     var captionLine by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var voiceOn by remember { mutableStateOf(false) }
+    var voiceOn by open.flag(EditorPanel.Voice)
     // Which parents are open in the tool bar (indices down the tree); back to the top on a new selection.
     var toolPath by remember { mutableStateOf(emptyList<Int>()) }
     LaunchedEffect(s.pick) { toolPath = emptyList() }
