@@ -54,7 +54,7 @@ class RollingBuffer(private val capacityMicros: Long = 45_000_000L) {
 
     /** The second sound track between [fromMicros] and [toMicros]. */
     @Synchronized
-    fun extraBetween(fromMicros: Long, toMicros: Long): List<EncodedSample> = extra.filter { it.wallMicros in fromMicros..toMicros }
+    fun extraBetween(fromMicros: Long, toMicros: Long): List<EncodedSample> = extra.filter { it.wallMicros > fromMicros - AAC_FRAME_MICROS && it.wallMicros <= toMicros }
 
     /**
      * Starts streaming: [seed] gets what's buffered from [fromMicros] on (as [extract]), then
@@ -74,7 +74,7 @@ class RollingBuffer(private val capacityMicros: Long = 45_000_000L) {
         seed(v, a)
         if (onExtra != null) {
             val first = v.first().wallMicros
-            extra.filter { it.wallMicros >= first }.forEach(onExtra)
+            extra.filter { it.wallMicros > first - AAC_FRAME_MICROS }.forEach(onExtra)
         }
         tap = onSample
         extraTap = onExtra
@@ -118,7 +118,8 @@ class RollingBuffer(private val capacityMicros: Long = 45_000_000L) {
         val v = video.drop(start).takeWhile { it.wallMicros <= toMicros }
         if (v.isEmpty()) return v to emptyList()
         val first = v.first().wallMicros
-        val a = audio.filter { it.wallMicros in first..toMicros }
+        // From the sound frame that holds the first picture's moment (see soundFrom).
+        val a = audio.filter { it.wallMicros > first - AAC_FRAME_MICROS && it.wallMicros <= toMicros }
         return v to a
     }
 

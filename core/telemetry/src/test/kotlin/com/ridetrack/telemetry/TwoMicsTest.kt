@@ -43,23 +43,56 @@ class TwoMicsTest {
     }
 
     @Test
-    fun `the same sound on both sides is mono only after 10 s, and two mics stay two`() {
+    fun `the same sound on both sides is one mic only after 5 s`() {
         val same = TwoMics()
-        feed(same, 5, { sin(2 * PI * 220 * it / rate) }, { sin(2 * PI * 220 * it / rate) })
+        feed(same, 4, { noise[it] }, { noise[it] })
         assertFalse(same.mono)
-        feed(same, 8, { sin(2 * PI * 220 * it / rate) }, { sin(2 * PI * 220 * it / rate) })
+        feed(same, 3, { noise[it] }, { noise[it] })
         assertTrue(same.mono)
-        val two = TwoMics()
-        feed(two, 3, { sin(2 * PI * 300 * it / rate) }, { 0.6 * sin(2 * PI * 80 * it / rate) })
-        // A long stretch where both hear the same (wind): still two mics, never mono.
-        feed(two, 15, { sin(2 * PI * 220 * it / rate) }, { sin(2 * PI * 220 * it / rate) })
-        assertTrue(two.differ)
-        assertFalse(two.mono)
+        assertTrue(same.copied)
+    }
+
+    @Test
+    fun `a receiver that starts copying mid-ride is caught, and cleared when two mics come back`() {
+        // 4 Dec: two mics at first, then the receiver sent the helmet mic on both sides.
+        val m = TwoMics()
+        feed(m, 5, { noise[it] }, { 0.5 * other[it] })
+        assertTrue(m.differ)
+        assertFalse(m.copied)
+        feed(m, 4, { noise[it] }, { noise[it] })
+        assertFalse(m.copied, "4 s of copy isn't enough")
+        feed(m, 3, { noise[it] }, { noise[it] })
+        assertTrue(m.copied)
+        assertTrue(m.mono)
+        feed(m, 2, { noise[it] }, { 0.5 * other[it] })
+        assertTrue(m.copied, "2 s of two mics isn't enough to clear")
+        feed(m, 3, { noise[it] }, { 0.5 * other[it] })
+        assertFalse(m.copied)
+    }
+
+    @Test
+    fun `quiet seconds keep the verdict as it was`() {
+        val m = TwoMics()
+        feed(m, 7, { noise[it] }, { noise[it] })
+        assertTrue(m.copied)
+        feed(m, 6, { 0.0 }, { 0.0 })
+        assertTrue(m.copied)
     }
 
     // Wind-like noise, the same every run.
     private val noise = java.util.Random(7).let { r -> DoubleArray(rate * 20) { r.nextGaussian() * 0.3 } }
     private val other = java.util.Random(11).let { r -> DoubleArray(rate * 20) { r.nextGaussian() * 0.3 } }
+
+    @Test
+    fun `one-mic times overlap a clip by the part that had one mic`() {
+        val t = com.ridetrack.telemetry.moments.OneMicTimes()
+        t.start(10_000)
+        t.end(20_000)
+        assertEquals(5_000, t.overlap(15_000, 30_000, 40_000))
+        assertEquals(0, t.overlap(20_000, 30_000, 40_000))
+        t.start(35_000)
+        assertEquals(5_000, t.overlap(30_000, 50_000, 40_000), "still going: counted to now")
+    }
 
     @Test
     fun `a receiver's backup copy of the same mic (Safety Track, -6 dB) is one mic, not two`() {

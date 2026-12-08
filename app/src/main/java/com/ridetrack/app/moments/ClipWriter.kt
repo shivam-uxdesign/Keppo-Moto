@@ -31,7 +31,7 @@ object ClipWriter {
     ): Long? {
         if (video.isEmpty()) return null
         val base = video.first().wallMicros
-        val audioInClip = if (audioFormat != null) audio.filter { it.wallMicros >= base } else emptyList()
+        val audioInClip = if (audioFormat != null) com.ridetrack.telemetry.moments.soundFrom(audio, base) else emptyList()
         val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         try {
             muxer.setOrientationHint(((rotationDegrees % 360) + 360) % 360)
@@ -63,7 +63,8 @@ object ClipWriter {
      * clip's first frame) so the two line up. False when there was nothing to write.
      */
     fun writeAudio(file: File, format: MediaFormat, samples: List<EncodedSample>, baseMicros: Long): Boolean {
-        val inClip = samples.filter { it.wallMicros >= baseMicros }
+        // The same first sample as the clip's own sound (soundFrom), so the two line up exactly.
+        val inClip = com.ridetrack.telemetry.moments.soundFrom(samples, baseMicros)
         if (inClip.isEmpty()) return false
         val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         try {

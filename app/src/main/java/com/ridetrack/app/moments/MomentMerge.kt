@@ -104,15 +104,16 @@ class MomentMerger(private val context: Context, private val moments: MomentRepo
             if (!outVideo.renameTo(first.file)) { outVideo.copyTo(first.file, overwrite = true); outVideo.delete() }
             if (engineOk) { outEngine.renameTo(first.engineFile) } else { outEngine.delete(); first.engineFile.delete() }
             sidecars(first.file).forEach { it.delete() }
-            moments.add(
-                first.copy(
-                    types = ms.flatMap { it.types }.toSet(),
-                    peakValue = ms.mapNotNull { it.peakValue }.maxByOrNull { kotlin.math.abs(it) },
-                    starred = ms.any { it.starred },
-                    durationMillis = length,
-                    clipStartMillis = first.videoStartMillis,
-                ),
+            val joined = first.copy(
+                types = ms.flatMap { it.types }.toSet(),
+                peakValue = ms.mapNotNull { it.peakValue }.maxByOrNull { kotlin.math.abs(it) },
+                starred = ms.any { it.starred },
+                durationMillis = length,
+                clipStartMillis = first.videoStartMillis,
+                // A piece with one mic gives the joined video its note (and its engine silence).
+                why = (first.why ?: MomentWhy.of(first)).copy(oneMic = ms.firstNotNullOfOrNull { it.why?.oneMic }),
             )
+            moments.add(joined)
             ms.drop(1).forEach { m -> moments.remove(m) }
             // Where each piece landed in the joined video, so its sound can be matched to the ride's clock.
             var at = 0L
@@ -123,7 +124,7 @@ class MomentMerger(private val context: Context, private val moments: MomentRepo
                 line
             }
             MomentLog(File(dir, MomentLog.FILE_NAME)).apply {
-                log("joined ${pieces.size} into ${first.file.name} (${length / 1000}s): $map")
+                log("joined ${pieces.size} into ${first.file.name} (${joined.exportName()}) (${length / 1000}s): $map")
                 flush()
             }
         }

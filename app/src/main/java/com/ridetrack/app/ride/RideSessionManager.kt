@@ -510,8 +510,10 @@ class RideSessionManager(
         val wasSpeaking = rec.speech.speaking
         // In wind the margin and the voice bar come down (VoiceInWind); with two mics the helmet
         // mic standing out from the engine mic counts as loud too.
+        // Speed says "wind" at once; the background takes 8 s to learn it.
+        val kmh = momentsHub.speedKmh
         levels.forEach { c ->
-            val wind = com.ridetrack.telemetry.moments.VoiceInWind.wind(c.backgroundDb)
+            val wind = com.ridetrack.telemetry.moments.VoiceInWind.wind(c.backgroundDb, kmh)
             val speaking = rec.speech.onLevel(
                 c.timeMillis, c.aboveDb, c.chunkMillis,
                 com.ridetrack.telemetry.moments.VoiceInWind.margin(margin, wind), c.voice,
@@ -519,6 +521,7 @@ class RideSessionManager(
                 c.highLiftDb,
                 liftMinDb = sensitivity.liftDb,
                 highMinDb = sensitivity.highDb,
+                speedKmh = kmh,
             )
             // The crisp-band lift is a voice in its own right (the detector reads 0 at speed): the
             // guard against "talking" with no voice in it mustn't count it as silence.
@@ -566,6 +569,8 @@ class RideSessionManager(
                 types = (pending?.types ?: emptySet()) + RideEventType.VOICE,
                 peakValue = pending?.peakValue,
                 anchorMillis = pending?.anchorMillis ?: last,
+                // Talking started it, even with an event waiting to be filmed.
+                why = voiceWhy(rec, frame),
             ),
         )
         if (!ok) {
@@ -575,6 +580,13 @@ class RideSessionManager(
         rec.chainWindow = pending
         rec.chainHasVoice = true
         chain.start(now, holdUntil = maxOf(until, pending?.endMillis ?: 0L))
+    }
+
+    /** Why talking started a video: what the gate heard, with the speed and wind then. */
+    private fun voiceWhy(rec: Recorder, frame: TelemetryFrame): com.ridetrack.app.moments.MomentWhy? {
+        val h = rec.speech.startHeard ?: return null
+        val kmh = frame.speedMps?.let { (it * 3.6).toFloat() }
+        return com.ridetrack.app.moments.MomentWhy.voice(h, kmh, momentsHub.wind.value)
     }
 
     /** A video's look-back, cut so it never reaches back into the previous video or saved clip. */
@@ -593,6 +605,7 @@ class RideSessionManager(
             momentsHub.log(
                 "voice start: level ${db(latest.levelDb)} · background ${db(latest.backgroundDb)} (+${db(latest.aboveDb, false)}) · " +
                     "${"%.1f".format(Locale.US, rec.speech.sustainedMillis / 1000.0)} s sustained · voice ${"%.2f".format(Locale.US, latest.voice)} · " +
+                    (rec.speech.startHeard?.let { "rules ${it.rules.joinToString("+") { r -> r.key }} · " } ?: "") +
                     (levels.mapNotNull { it.highLiftDb }.maxOrNull()?.let { "high lift +${it.roundToInt()} dB · " } ?: "") +
                     "margin +${margin.roundToInt()} dB · $speed",
             )
@@ -605,7 +618,7 @@ class RideSessionManager(
             momentsHub.log(
                 "mic: level ${db(latest.levelDb)} · background ${db(latest.backgroundDb)} (+${db(latest.aboveDb, false)}, peak +${db(peak, false)}) · " +
                     "voice ${"%.2f".format(Locale.US, levels.maxOf { it.voice })} · margin +${margin.roundToInt()} dB · " +
-                    "wind ${"%.2f".format(Locale.US, com.ridetrack.telemetry.moments.VoiceInWind.wind(latest.backgroundDb))}" +
+                    "wind ${"%.2f".format(Locale.US, com.ridetrack.telemetry.moments.VoiceInWind.wind(latest.backgroundDb, momentsHub.speedKmh))}" +
                     (levels.mapNotNull { it.liftDb }.maxOrNull()?.let { " · lift +${it.roundToInt()} dB" } ?: "") +
                     momentsHub.highSummary() +
                     " · ${if (speaking) "speaking" else "quiet"} · $speed",

@@ -16,7 +16,10 @@ class SpeechGate(
     private val maxGapMillis: Long = 250L,
     private val keepFraction: Double = 0.15,
 ) {
-    private val recent = ArrayDeque<Triple<Long, Long, Boolean>>() // (end time, length, loud)
+    private class Chunk(val end: Long, val len: Long, val rules: Set<Rule>, val aboveDb: Float, val voice: Float, val liftDb: Float?, val highLiftDb: Float?) {
+        val loud: Boolean get() = rules.isNotEmpty()
+    }
+    private val recent = ArrayDeque<Chunk>()
     private var runStart: Long? = null
     private var lastLoud: Long? = null
 
@@ -35,6 +38,13 @@ class SpeechGate(
     var sustainedMillis: Long = 0
         private set
 
+    /** What was heard when speaking last started: over its last [startMillis], the loud chunks' rules and peaks. */
+    var startHeard: Heard? = null
+        private set
+
+    /** The rules that counted while talking started, and the highest readings then. */
+    data class Heard(val rules: Set<Rule>, val aboveDb: Float, val voice: Float, val liftDb: Float?, val highLiftDb: Float?)
+
     /**
      * [voice]: how voice-like the chunk is (0..1, from Silero); 1 when there's no detector.
      * [voiceMin]: how voice-like it must be (lower in wind, see [VoiceInWind]).
@@ -43,6 +53,7 @@ class SpeechGate(
      * [highLiftDb]: the same in the voice's crisp band over the last minute ([HighBandLift]): what
      * still hears the rider at speed, where the voice detector reads 0.
      * [liftMinDb], [highMinDb]: how much they must be (the rider's sensitivity).
+     * [speedKmh]: the bike's speed; fast, two more rules apply ([rules]).
      */
     fun onLevel(
         timeMillis: Long,
@@ -55,11 +66,12 @@ class SpeechGate(
         highLiftDb: Float? = null,
         liftMinDb: Float = VoiceInWind.LIFT_DB,
         highMinDb: Float = HighBandLift.SPEECH_DB,
+        speedKmh: Float? = null,
     ): Boolean {
-        lastRules = rules(aboveDb, marginDb, voice, voiceMin, liftDb, highLiftDb, liftMinDb, highMinDb)
+        lastRules = rules(aboveDb, marginDb, voice, voiceMin, liftDb, highLiftDb, liftMinDb, highMinDb, speedKmh)
         val loud = lastRules.isNotEmpty()
-        recent.addLast(Triple(timeMillis, chunkMillis, loud))
-        while (recent.isNotEmpty() && timeMillis - recent.first().first >= startMillis) recent.removeFirst()
+        recent.addLast(Chunk(timeMillis, chunkMillis, lastRules, aboveDb, voice, liftDb, highLiftDb))
+        while (recent.isNotEmpty() && timeMillis - recent.first().end >= startMillis) recent.removeFirst()
         val last = lastLoud
         if (loud) {
             if (runStart == null || (last != null && timeMillis - chunkMillis - last > maxGapMillis)) runStart = timeMillis - chunkMillis
@@ -67,7 +79,7 @@ class SpeechGate(
         } else if (last != null && timeMillis - last > maxGapMillis) {
             runStart = null
         }
-        val loudMillis = recent.filter { it.third }.sumOf { it.second }
+        val loudMillis = recent.filter { it.loud }.sumOf { it.len }
         val wasSpeaking = speaking
         val start = runStart
         speaking = if (wasSpeaking) {
@@ -76,7 +88,17 @@ class SpeechGate(
             // Measured to the last loud chunk: the short pause after a sound doesn't make it longer.
             start != null && (lastLoud ?: timeMillis) - start >= startMillis && loudMillis >= startFraction * startMillis
         }
-        if (speaking && !wasSpeaking && start != null) sustainedMillis = timeMillis - start
+        if (speaking && !wasSpeaking && start != null) {
+            sustainedMillis = timeMillis - start
+            val l = recent.filter { it.loud }
+            if (l.isNotEmpty()) startHeard = Heard(
+                rules = l.flatMap { it.rules }.toSet(),
+                aboveDb = l.maxOf { it.aboveDb },
+                voice = l.maxOf { it.voice },
+                liftDb = l.mapNotNull { it.liftDb }.maxOrNull(),
+                highLiftDb = l.mapNotNull { it.highLiftDb }.maxOrNull(),
+            )
+        }
         // The silence timer runs from the last loud chunk, not from when the window empties.
         if (speaking && loud) lastSpeechMillis = timeMillis
         return speaking
@@ -100,6 +122,11 @@ class SpeechGate(
          * Which rules count a chunk as talking: loud enough and voice-like; or, with two mics, the
          * helmet mic standing out from the engine mic on its own (wind and traffic reach both mics;
          * the voice detector gives up in wind), whole-band or in the crisp band. See [onLevel].
+         *
+         * At [VoiceInWind.FAST_KMH] and above: the voice detector at [VoiceInWind.FAST_VOICE] or
+         * more needs only [VoiceInWind.FAST_VOICE_DB] over the wind (a voice it is sure of, nearly
+         * drowned); and a chunk the voice detector doesn't pass counts only if it is also
+         * [VoiceInWind.FAST_TWO_MIC_DB] over the wind (gusts lift the helmet mic alone too).
          */
         fun rules(
             aboveDb: Float,
@@ -110,10 +137,17 @@ class SpeechGate(
             highLiftDb: Float?,
             liftMinDb: Float,
             highMinDb: Float,
-        ): Set<Rule> = buildSet {
-            if (aboveDb >= marginDb && voice >= voiceMin) add(Rule.VOICE)
-            if (liftDb != null && liftDb >= liftMinDb) add(Rule.LIFT)
-            if (highLiftDb != null && highLiftDb >= highMinDb) add(Rule.HIGH)
+            speedKmh: Float? = null,
+        ): Set<Rule> {
+            val fast = speedKmh != null && speedKmh >= VoiceInWind.FAST_KMH
+            val out = buildSet {
+                if (aboveDb >= marginDb && voice >= voiceMin) add(Rule.VOICE)
+                if (fast && aboveDb >= VoiceInWind.FAST_VOICE_DB && voice >= VoiceInWind.FAST_VOICE) add(Rule.VOICE)
+                if (liftDb != null && liftDb >= liftMinDb) add(Rule.LIFT)
+                if (highLiftDb != null && highLiftDb >= highMinDb) add(Rule.HIGH)
+            }
+            if (fast && Rule.VOICE !in out && aboveDb < VoiceInWind.FAST_TWO_MIC_DB) return emptySet()
+            return out
         }
     }
 
@@ -124,5 +158,6 @@ class SpeechGate(
         speaking = false
         lastSpeechMillis = null
         lastRules = emptySet()
+        startHeard = null
     }
 }

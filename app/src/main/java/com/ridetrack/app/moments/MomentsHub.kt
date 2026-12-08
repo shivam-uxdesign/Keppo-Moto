@@ -36,6 +36,8 @@ sealed interface MomentRequest {
         val types: Set<RideEventType> = emptySet(),
         val peakValue: Double? = null,
         val anchorMillis: Long? = null,
+        /** Why it started, when talking did (the rest is told by [source] and [types]). */
+        val why: MomentWhy? = null,
     ) : MomentRequest
 
     /** More events joined the chain being filmed. */
@@ -318,7 +320,8 @@ class MomentsHub {
     fun reportLevel(timeMillis: Long, levelDb: Float, chunkMillis: Long, voice: Float) {
         val chunk = synchronized(levels) {
             val bg = if (_speaking.value) background.current else background.onLevel(timeMillis, levelDb)
-            VoiceChunk(timeMillis, levelDb, bg, chunkMillis, voice, lift, latestHighLift.takeIf { !_voiceOnEngineSide.value }).also {
+            val two = _twoMics.value?.kind != TwoMicKind.MONO && !_voiceOnEngineSide.value
+            VoiceChunk(timeMillis, levelDb, bg, chunkMillis, voice, lift.takeIf { two }, latestHighLift.takeIf { two }).also {
                 levels += it
                 if (levels.size > MAX_LEVELS) levels.subList(0, levels.size - MAX_LEVELS).clear()
             }
@@ -331,7 +334,7 @@ class MomentsHub {
                 log("two mics: the voice is heard on Mic 2 (set as Engine), not on Mic 1: the mics look swapped. Helmet-vs-engine check off for this ride; swap them in Settings › Moments › Two mics")
             }
         }
-        _wind.value = com.ridetrack.telemetry.moments.VoiceInWind.wind(chunk.backgroundDb)
+        _wind.value = com.ridetrack.telemetry.moments.VoiceInWind.wind(chunk.backgroundDb, speedKmh)
         _voiceLike.value = voice >= com.ridetrack.telemetry.moments.VoiceInWind.voiceMin(_wind.value) ||
             (chunk.highLiftDb ?: -99f) >= highMinDb
         _micHighLift.value = chunk.highLiftDb
@@ -355,10 +358,10 @@ class MomentsHub {
         val chunk = synchronized(levels) { levels.lastOrNull() } ?: lastTraced
         lastTraced = chunk
         val rules = chunk?.let { c ->
-            val wind = com.ridetrack.telemetry.moments.VoiceInWind.wind(c.backgroundDb)
+            val wind = com.ridetrack.telemetry.moments.VoiceInWind.wind(c.backgroundDb, speedKmh)
             com.ridetrack.telemetry.moments.SpeechGate.rules(
                 c.aboveDb, com.ridetrack.telemetry.moments.VoiceInWind.margin(marginDb, wind), c.voice,
-                com.ridetrack.telemetry.moments.VoiceInWind.voiceMin(wind), c.liftDb?.takeIf { liftAllowed }, c.highLiftDb, liftMinDb, highMinDb,
+                com.ridetrack.telemetry.moments.VoiceInWind.voiceMin(wind), c.liftDb?.takeIf { liftAllowed }, c.highLiftDb, liftMinDb, highMinDb, speedKmh,
             ).joinToString("+") { it.key }
         }.orEmpty()
         t.row(a, chunk, speedKmh, _wind.value, engineVoice, _twoMics.value?.kind, _speaking.value, rules)

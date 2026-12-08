@@ -44,6 +44,8 @@ data class Moment(
     val camera: String? = null,
     /** Keywords to find it by; null = not worked out yet. */
     val keywords: List<MomentKeyword>? = null,
+    /** Why it started (voice, engine rev, you…), what was heard, and whether it had one mic; null = not recorded. */
+    val why: MomentWhy? = null,
 ) {
     /** The engine mic's sound for this clip (two-mic recording), next to it; may not exist. */
     val engineFile: File get() = File(file.parentFile, file.nameWithoutExtension + ".engine.m4a")
@@ -104,10 +106,14 @@ class MomentRepository(private val context: Context, private val dao: MomentDao)
             clipStartMillis = m.clipStartMillis,
             source = m.source.takeIf { it != MomentSource.EVENT }?.name,
             camera = m.camera,
+            why = m.why?.let(MomentWhy::encode),
         ),
     )
 
     suspend fun setStarred(id: String, starred: Boolean) = dao.setStarred(id, starred)
+
+    /** Replaces a moment's "why it started" record. */
+    suspend fun setWhy(id: String, why: MomentWhy?) = dao.setWhy(id, why?.let(MomentWhy::encode))
 
     /** Removes [m] for good, with its files (a clip joined into another). */
     suspend fun remove(m: Moment) {
@@ -212,6 +218,7 @@ class MomentRepository(private val context: Context, private val dao: MomentDao)
             transcript = transcript,
             camera = camera,
             keywords = keywords?.let(MomentKeywords::decode),
+            why = why?.let(MomentWhy::decode),
         )
     }
 }

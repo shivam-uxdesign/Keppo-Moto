@@ -520,6 +520,7 @@ class MomentRecorder(
                 dewindVad = dewindVad,
                 onTrace = if (trace != null) hub::reportTrace else null,
                 onSoundLost = { us -> log.log("mic sound lost: ${"%.1f".format(java.util.Locale.US, us / 1_000_000.0)} s in the last 10 s (the app fell behind; recordings have a hole there)") },
+                onChecksBehind = { n -> log.log("voice checks behind: skipped $n chunks (about ${"%.1f".format(java.util.Locale.US, n * 2048 / 44_100.0)} s) to keep up; the recording kept all its sound · thermal ${thermal()}") },
                 // The engine mic's level, for revs and exhaust pops (only when the two mics really differ).
                 onChannels = { l, r ->
                     val enc = audio
@@ -534,8 +535,16 @@ class MomentRecorder(
                     }
                     hub.reportTwo(voiceDb, engineDb, kind)
                     if (kind != twoMicLogged && kind != TwoMicKind.LISTENING) {
+                        val was = twoMicLogged
                         twoMicLogged = kind
-                        log.log(if (kind == TwoMicKind.TWO) "two mics: voice and engine differ, engine sound kept with each clip" else "two mics: both sides carry the same mic for 10 s (receiver on Mono or Safety Track): set it to Stereo for a separate engine sound and voice at speed; mic 2 is still kept")
+                        val ind = enc?.twoIndependence?.let { " (independence ${"%.2f".format(java.util.Locale.US, it)})" } ?: ""
+                        if (kind == TwoMicKind.MONO) {
+                            oneMic.start(System.currentTimeMillis() - com.ridetrack.telemetry.moments.TwoMics.COPIED_MS)
+                            log.log("two mics: one mic on both sides for 5 s$ind: the receiver is sending the helmet mic twice (Mono or Safety Track). Engine sound not kept and the two-mic voice checks are off until it stops; set the receiver to Stereo")
+                        } else {
+                            if (was == TwoMicKind.MONO) oneMic.end(System.currentTimeMillis() - com.ridetrack.telemetry.moments.TwoMics.CLEAR_MS)
+                            log.log(if (was == TwoMicKind.MONO) "two mics: two different mics again for 3 s$ind: engine sound kept again" else "two mics: voice and engine differ$ind, engine sound kept with each clip")
+                        }
                     }
                     if (kind == TwoMicKind.TWO) hub.reportEngine(System.currentTimeMillis(), engineDb, ENGINE_CHUNK_MS)
                 },
@@ -569,15 +578,24 @@ class MomentRecorder(
         }
     }
 
-    /** With two channels, the engine mic's sound goes next to the clip as its own file (always: the roles are fixed). */
     /** What the log last said about the two mics (said again only when it changes). */
     @Volatile private var twoMicLogged: TwoMicKind? = null
+
+    /** When the receiver sent one mic on both sides this ride (no real engine sound then). */
+    private val oneMic = com.ridetrack.telemetry.moments.OneMicTimes()
+
+    /** The note for a clip filmed [from]..[to] (wall ms) while the receiver sent one mic on both sides; null if it didn't. */
+    private fun oneMicNote(from: Long, to: Long): String? {
+        val ms = oneMic.overlap(from, to, System.currentTimeMillis())
+        if (ms <= 0) return null
+        return "one mic: the receiver sent the helmet mic on both sides for ${(ms + 500) / 1000} s of this clip (Mono or Safety Track), so there's no separate engine sound"
+    }
 
     /** Why a clip has (or hasn't) the engine mic's sound, for the log. */
     private fun engineNote(kept: Boolean): String {
         val enc = audio
         return when {
-            kept -> "engine sound kept" + if (enc?.twoMono == true) " (same mic as the voice: receiver on Mono or Safety Track)" else ""
+            kept -> "engine sound kept"
             !settings.twoMics -> "no engine sound: Two mics is off"
             enc == null -> "no engine sound: no mic open"
             audioMic?.type != MicType.USB -> "no engine sound: recording with ${audioMic?.type?.label ?: "the phone mic"}, not the receiver"
@@ -591,10 +609,18 @@ class MomentRecorder(
         val enc = audio ?: return log.log(engineNote(false))
         if (!enc.recordingTwo) return log.log(engineNote(false))
         val format = enc.engineFormat ?: return log.log(engineNote(false))
+        // A copy of the helmet mic isn't an engine sound: the editor would offer the same sound twice.
+        oneMicNote(fromMicros / 1000, toMicros / 1000)?.let { return log.log("no engine sound for ${clip.name}: $it") }
         runCatching {
             val out = File(clip.parentFile, clip.nameWithoutExtension + ".engine.m4a")
-            if (ClipWriter.writeAudio(out, format, buffer.extraBetween(fromMicros, toMicros), fromMicros)) log.log("engine mic kept: ${out.name}" + if (enc.twoMono) " (same mic as the voice: receiver on Mono or Safety Track)" else "")
+            if (ClipWriter.writeAudio(out, format, buffer.extraBetween(fromMicros, toMicros), fromMicros)) log.log("engine mic kept: ${out.name}")
         }.onFailure { log.error("engine mic sound couldn't be written", it) }
+    }
+
+    /** "why: Your voice · clearly heard (voice 0.82 · +7 dB over background …)", for each saved clip's log line. */
+    private fun whyNote(m: Moment): String {
+        val w = MomentWhy.of(m)
+        return "why: ${MomentWhy.line(m, null) ?: MomentWhy.key(m)}" + w.numbers().takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
     }
 
     /** The mic really recording, for each saved clip's log line. */
@@ -605,6 +631,9 @@ class MomentRecorder(
     }
 
     private fun stopAudio() {
+        // A new mic starts its own check: a copy in progress ends here.
+        if (twoMicLogged == TwoMicKind.MONO) oneMic.end(System.currentTimeMillis())
+        twoMicLogged = null
         audio?.release()
         audio = null
         audioMic = null
@@ -830,7 +859,7 @@ class MomentRecorder(
         writeLevels(file, video.first().wallMicros / 1000, w.endMillis)
         val thumb = File(dir, file.nameWithoutExtension + ".jpg")
         val hasThumb = ClipWriter.videoThumbnail(file, (w.anchorMillis - clipStartMillis).coerceAtLeast(0), thumb)
-        repo.add(
+        val saved = (
             Moment(
                 id = id,
                 rideId = r.rideId,
@@ -846,14 +875,15 @@ class MomentRecorder(
                 durationMillis = length,
                 starred = false,
                 clipStartMillis = clipStartMillis,
-            ),
-        )
+            ).withWhy(null, w.speedMps, oneMicNote(clipStartMillis, clipStartMillis + length))
+            )
+        repo.add(saved)
         val coverage = com.ridetrack.telemetry.moments.SoundCoverage().apply {
             val first = video.first().wallMicros
             video.forEach { onVideo(it.wallMicros - first) }
             audioSamples.forEach { onSound(it.wallMicros - first) }
         }
-        log.log("clip saved: ${file.name} ${length / 1000}s ${file.length() / 1024}KB, ${video.size} frames, ${audioSamples.size} audio · mic: ${micNow()} · ${coverage.summary()}")
+        log.log("clip saved: ${file.name} (${saved.exportName()}) · ${whyNote(saved)} · ${length / 1000}s ${file.length() / 1024}KB, ${video.size} frames, ${audioSamples.size} audio · mic: ${micNow()} · ${coverage.summary()}")
         hub.onSaved()
         continueLast(r.rideId, clipStartMillis, clipStartMillis + length)
     }
@@ -1081,7 +1111,7 @@ class MomentRecorder(
         val anchor = req.anchorMillis?.takeIf { it in start..start + length }
         val thumb = File(file.parentFile, file.nameWithoutExtension + ".jpg")
         val hasThumb = ClipWriter.videoThumbnail(file, anchor?.let { it - start } ?: minOf(1_000L, length / 2), thumb)
-        repo.add(
+        val saved = (
             Moment(
                 id = UUID.randomUUID().toString(),
                 rideId = req.rideId,
@@ -1099,9 +1129,16 @@ class MomentRecorder(
                 clipStartMillis = start,
                 source = req.source,
                 camera = camera,
-            ),
-        )
-        log.log("video saved ($reason): ${file.name} ${length / 1000}s ${file.length() / 1024}KB · mic: ${micNow()} · " + engineNote(l.rec.engineFile.isFile) + " · " + l.rec.soundSummary())
+            ).withWhy(req.why, req.speedMps, oneMicNote(start, start + length))
+            )
+        repo.add(saved)
+        // The receiver copied the helmet mic while it filmed: that "engine" sound is the voice again.
+        val oneMicNow = oneMicNote(start, start + length)
+        if (oneMicNow != null && l.rec.engineFile.isFile) {
+            l.rec.engineFile.delete()
+            log.log("no engine sound for ${file.name}: $oneMicNow")
+        }
+        log.log("video saved ($reason): ${file.name} (${saved.exportName()}) · ${whyNote(saved)} · ${length / 1000}s ${file.length() / 1024}KB · mic: ${micNow()} · " + engineNote(l.rec.engineFile.isFile) + " · " + l.rec.soundSummary())
         writeLevels(file, start, start + length)
         hub.onSaved()
         // Your own videos stay separate; event and voice videos continue the last clip.

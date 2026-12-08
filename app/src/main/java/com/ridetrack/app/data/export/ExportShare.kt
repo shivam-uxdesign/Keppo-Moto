@@ -6,6 +6,7 @@ import androidx.core.content.FileProvider
 import com.ridetrack.app.AppContainer
 import com.ridetrack.app.BuildConfig
 import com.ridetrack.app.moments.Moment
+import com.ridetrack.app.moments.exportName
 import com.ridetrack.app.moments.MomentLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -67,16 +68,20 @@ object ExportShare {
                     if (moments.isNotEmpty() || log.exists()) put("${folder}moments.json", momentsJson(moments))
                     // Tester builds: each video's sound on its own (voice mic, and the engine mic when kept),
                     // named by the time it started, so it can be heard without the videos.
-                    if (BuildConfig.TEST_BUILD) moments.filter { it.file.extension == "mp4" && it.file.isFile }.forEach { m ->
-                        val at = java.time.Instant.ofEpochMilli(m.timeMillis).atZone(java.time.ZoneId.systemDefault())
-                        val base = "${folder}audio/${AUDIO_TIME.format(at)} ${m.types.joinToString("+").ifEmpty { "MANUAL" }}"
-                        var stem = base
-                        var n = 2
-                        while (!audioNames.add(stem)) stem = "$base (${n++})"
-                        val voice = File(dir, "voice.m4a")
-                        if (runCatching { com.ridetrack.app.transcribe.ClipAudio.extract(m.file, voice) }.getOrDefault(false)) putFile("$stem voice.m4a", voice)
-                        voice.delete()
-                        if (m.engineFile.isFile) putFile("$stem engine.m4a", m.engineFile)
+                    if (BuildConfig.TEST_BUILD) {
+                        val index = StringBuilder(INDEX_HEADER)
+                        moments.filter { it.file.extension == "mp4" && it.file.isFile }.forEach { m ->
+                            val base = "${folder}audio/${m.exportName()}"
+                            var stem = base
+                            var n = 2
+                            while (!audioNames.add(stem)) stem = "$base (${n++})"
+                            val voice = File(dir, "voice.m4a")
+                            if (runCatching { com.ridetrack.app.transcribe.ClipAudio.extract(m.file, voice) }.getOrDefault(false)) putFile("$stem voice.m4a", voice)
+                            voice.delete()
+                            if (m.engineFile.isFile) putFile("$stem engine.m4a", m.engineFile)
+                            index.append(indexRow(stem.substringAfterLast('/'), m))
+                        }
+                        if (index.length > INDEX_HEADER.length) put("${folder}audio/index.csv", index.toString())
                     }
                 }
                 put("rides_summary.csv", RideExporter.summaryCsv(rides.map { it to bikes[it.bikeId]?.displayName }))
@@ -94,13 +99,42 @@ object ExportShare {
         return zip.second
     }
 
-    private val AUDIO_TIME = java.time.format.DateTimeFormatter.ofPattern("HH-mm-ss")
+    private const val INDEX_HEADER = "name,file,start,length_s,speed_kmh,trigger,why,numbers,engine_track,one_mic\n"
+
+    /** One clip in audio/index.csv: its audio files' name, why it started, and whether it has its own engine sound. */
+    internal fun indexRow(name: String, m: Moment, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+        val w = com.ridetrack.app.moments.MomentWhy.of(m)
+        val start = m.clipStartMillis ?: m.timeMillis
+        val kmh = (w.speedKmh ?: m.speedMps?.let { (it * 3.6).toFloat() })?.let { "%.0f".format(java.util.Locale.US, it) } ?: ""
+        val cells = listOf(
+            name,
+            m.file.name,
+            java.time.Instant.ofEpochMilli(start).atZone(zone).toLocalTime().toString(),
+            m.durationMillis?.let { "%.1f".format(java.util.Locale.US, it / 1000.0) } ?: "",
+            kmh,
+            com.ridetrack.app.moments.MomentWhy.key(m),
+            com.ridetrack.app.moments.MomentWhy.line(m, null) ?: "",
+            w.numbers(),
+            if (m.engineFile.isFile) "yes" else "no",
+            w.oneMic ?: "",
+        )
+        return cells.joinToString(",") { csv(it) } + "\n"
+    }
+
+    private fun csv(v: String) = if (v.any { it == ',' || it == '"' || it == '\n' }) "\"" + v.replace("\"", "\"\"") + "\"" else v
+
+    private fun json(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
 
     private fun momentsJson(list: List<Moment>): String = list.joinToString(",\n", "[\n", "\n]\n") { m ->
         "  {\"kind\": \"${m.kind}\", \"types\": \"${m.types.joinToString("+")}\", \"time\": \"${java.time.Instant.ofEpochMilli(m.timeMillis)}\", " +
             // When the video's first frame was filmed (the audio files start there too); null for photos and older clips.
             "\"clipStart\": ${m.clipStartMillis?.let { "\"${java.time.Instant.ofEpochMilli(it)}\"" } ?: "null"}, " +
             "\"file\": \"${m.file.name}\", \"bytes\": ${m.file.length()}, \"durationMs\": ${m.durationMillis ?: "null"}, " +
-            "\"thumb\": ${m.thumb?.exists() == true}}"
+            "\"thumb\": ${m.thumb?.exists() == true}, " +
+            // The same name as its audio files and audio/index.csv; why it started; its own engine sound or not.
+            "\"name\": \"${json(m.exportName())}\", \"trigger\": \"${json(com.ridetrack.app.moments.MomentWhy.key(m))}\", " +
+            "\"why\": ${com.ridetrack.app.moments.MomentWhy.line(m, null)?.let { "\"${json(it)}\"" } ?: "null"}, " +
+            "\"numbers\": \"${json(com.ridetrack.app.moments.MomentWhy.of(m).numbers())}\", " +
+            "\"engineTrack\": ${m.engineFile.isFile}, \"oneMic\": ${m.why?.oneMic?.let { "\"${json(it)}\"" } ?: "null"}}"
     }
 }

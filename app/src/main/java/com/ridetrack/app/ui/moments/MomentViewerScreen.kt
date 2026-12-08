@@ -364,6 +364,15 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                     Tile("Elev.", elevation?.let { "${it.roundToInt()}" } ?: Format.DASH, if (elevation != null) "m" else null, Modifier.weight(1f))
                 }
 
+                // Why it started, in plain words: "Your voice · clearly heard · 96 km/h".
+                if (clip) {
+                    val speedMps = current.why?.speedKmh?.let { it / 3.6 } ?: current.speedMps
+                    com.ridetrack.app.moments.MomentWhy.line(current, speedMps?.let { Format.speedWithUnit(it) })?.let { why ->
+                        Text("WHY IT STARTED", style = RtType.label, color = RtColors.TextTertiary)
+                        Text(why, style = RtType.body, color = RtColors.TextPrimary)
+                    }
+                }
+
                 // What you said: cleaned to read, or word for word; tap to write or fix it.
                 if (clip) {
                     var writing by remember(current.id) { mutableStateOf(false) }

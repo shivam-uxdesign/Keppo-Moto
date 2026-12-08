@@ -60,6 +60,8 @@ class AudioEncoder(
     private val onTrace: ((TraceAudio) -> Unit)? = null,
     /** µs of sound the mic dropped in the last 10 s, when the app fell behind (Android throws away what doesn't fit). */
     private val onSoundLost: ((Long) -> Unit)? = null,
+    /** Chunks the voice checks skipped in the last 10 s because they fell behind (the recording kept them). */
+    private val onChecksBehind: ((Long) -> Unit)? = null,
 ) {
     private val dewindWindows = VoiceWindows(SAMPLE_RATE)
     // Wind roar sits mostly below 250 Hz; a voice hardly does.
@@ -99,7 +101,8 @@ class AudioEncoder(
         SAMPLE_RATE,
         channels,
         AudioFormat.ENCODING_PCM_16BIT,
-        maxOf(AudioRecord.getMinBufferSize(SAMPLE_RATE, channels, AudioFormat.ENCODING_PCM_16BIT), 8192) * 2,
+        // About a second of sound: a short stall (a hot phone, a busy moment) is caught up, not lost.
+        maxOf(AudioRecord.getMinBufferSize(SAMPLE_RATE, channels, AudioFormat.ENCODING_PCM_16BIT) * 2, SAMPLE_RATE * 2 * (if (channels == AudioFormat.CHANNEL_IN_STEREO) 2 else 1)),
     )
 
     /** Stereo when two mics are wanted and the input allows it; mono otherwise. */
@@ -121,44 +124,53 @@ class AudioEncoder(
     /** Enough sound heard to tell one mic from two. */
     val twoKnown: Boolean get() = stereo && twoMicCheck.known
 
-    /** The two channels are really two different mics (so the engine track is worth keeping). */
-    val twoDifferent: Boolean get() = stereo && twoMicCheck.differ
+    /** The two channels are really two different mics now (so the engine track is worth keeping). */
+    val twoDifferent: Boolean get() = stereo && twoMicCheck.differ && !twoMicCheck.copied
 
-    /** The receiver sends the same mix on both sides (its Mono setting): no separate engine sound. */
-    val twoMono: Boolean get() = stereo && twoMicCheck.mono
+    /** One mic on both sides now (the receiver's Mono or Safety Track): no separate engine sound. */
+    val twoMono: Boolean get() = stereo && twoMicCheck.copied
+
+    /** The last two seconds' independence (0 = a copy .. 1 = two mics), for the log. */
+    val twoIndependence: Double? get() = if (stereo) twoMicCheck.lastIndependence else null
 
     @Volatile
     var engineFormat: MediaFormat? = null
         private set
 
-    init {
-        fun aac() = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
-        }
-        codec.configure(aac(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        codec.start()
-        engineCodec?.configure(aac(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        engineCodec?.start()
-        if (bluetooth) openBluetoothRoute()
-        if (device != null) record.setPreferredDevice(device)
-        if (bluetooth) {
-            record.addOnRoutingChangedListener({ r ->
-                val d = r.routedDevice
-                // The headset left call mode: let it go at once. Holding the request keeps it
-                // bouncing in and out of call mode, so its music stays silent.
-                if (scoStarted && System.nanoTime() - startNanos > SETTLE_NANOS && (d == null || Microphones.typeOf(d) != MicType.BLUETOOTH)) {
-                    closeBluetoothRoute()
-                    onHeadsetLost()
-                }
-            }, null)
-        }
-        record.startRecording()
-        thread.start()
-    }
+
+    /**
+     * One chunk handed from the capture thread to the listening thread: the voice side's samples,
+     * the engine side's (two mics), and what the capture thread already knew about it.
+     */
+    private class Heard(
+        val at: Long,
+        val startMillis: Long,
+        val voice: ShortArray,
+        val engine: ShortArray?,
+        val n: Int,
+        val leftDb: Float?,
+        val rightDb: Float?,
+    )
+
+    /**
+     * Chunks waiting for the voice checks (about 3 s). The capture thread never waits for them:
+     * when the checks fall behind (a hot phone), the oldest chunk is skipped for listening only;
+     * the recording itself keeps every sample. (4 Dec: three voice detectors on the capture
+     * thread made it miss reads, and Android threw that sound away: holes in the clips.)
+     */
+    private val heard = java.util.concurrent.ArrayBlockingQueue<Heard>(64)
+    private val listener = Thread(::listen, "moments-listen")
+
+    /** Chunks the voice checks skipped because they fell behind (the recording kept them). */
+    @Volatile
+    var skippedChecks: Long = 0
+        private set
+
+    private var skippedReported = 0L
+    private var skippedReportedAt = 0L
 
     private fun loop() {
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val info = MediaCodec.BufferInfo()
         // Wall clock = monotonic + a fixed offset measured once.
         val offsetMicros = System.currentTimeMillis() * 1000 - System.nanoTime() / 1000
@@ -174,30 +186,25 @@ class AudioEncoder(
                     if (read > 0) {
                         val samples = read / 2
                         val b = inBuf.duplicate().order(java.nio.ByteOrder.nativeOrder())
-                        voiceLevels.feed(nowMicros / 1000 + wallOffsetMillis - samples * 1000L / SAMPLE_RATE, SAMPLE_RATE, samples) { i -> b.getShort(i * 2) }
-                    }
-                    if (read > 0) onLevel?.let { report ->
-                        val samples = read / 2
-                        val at = (nowMicros + offsetMicros) / 1000
-                        report(at, levelDb(inBuf, samples), samples * 1000L / SAMPLE_RATE, voice(inBuf, samples))
-                        var highDb = Float.NaN
-                        onHigh?.let { high ->
-                            val b = inBuf.duplicate().order(java.nio.ByteOrder.nativeOrder())
-                            highDb = voiceHigh.levelDb(samples) { i -> b.getShort(i * 2) / 32768.0 }
-                            high(at, highDb, if (twoDifferent) lastEngineHigh else null)
+                        val voice = ShortArray(samples) { i -> b.getShort(i * 2) }
+                        val chunk = Heard(
+                            at = (nowMicros + offsetMicros) / 1000,
+                            startMillis = nowMicros / 1000 + wallOffsetMillis - samples * 1000L / SAMPLE_RATE,
+                            voice = voice,
+                            engine = if (stereo) (if (swap) left else right).copyOf(samples) else null,
+                            n = samples,
+                            leftDb = lastLeftDb,
+                            rightDb = lastRightDb,
+                        )
+                        if (!heard.offer(chunk)) {
+                            heard.poll()
+                            skippedChecks++
+                            heard.offer(chunk)
                         }
-                        var clipped = 0
-                        onClipping?.let { clip ->
-                            val b = inBuf.duplicate().order(java.nio.ByteOrder.nativeOrder())
-                            clipped = clipWatch.count({ i -> b.getShort(i * 2) }, samples)
-                            clip(at, clipped, samples)
-                        }
-                        onTrace?.let { trace ->
-                            trace(TraceAudio(
-                                at, highDb, if (stereo) lastEngineHigh else null, dewind(inBuf, samples),
-                                if (stereo) twoMicCheck.independenceNow else null, clipped.toFloat() / samples,
-                                lastLeftDb, lastRightDb,
-                            ))
+                        if (skippedChecks > skippedReported && nowMicros - skippedReportedAt >= 10_000_000L) {
+                            onChecksBehind?.invoke(skippedChecks - skippedReported)
+                            skippedReported = skippedChecks
+                            skippedReportedAt = nowMicros
                         }
                     }
                     // pts = when the first sample of this chunk was captured.
@@ -226,6 +233,56 @@ class AudioEncoder(
             }
         } catch (e: Exception) {
             Log.e(TAG, "Audio capture stopped", e)
+        }
+    }
+
+    /** The listening thread: levels, voice detectors and the trace, a chunk at a time. */
+    private fun listen() {
+        try {
+            while (running) {
+                val c = heard.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                check(c)
+            }
+        } catch (_: InterruptedException) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Voice checks stopped", e)
+        }
+    }
+
+    private fun check(c: Heard) {
+        val samples = c.n
+        val v = c.voice
+        voiceLevels.feed(c.startMillis, SAMPLE_RATE, samples) { i -> v[i] }
+        c.engine?.let { e ->
+            lastEngineHigh = engineHigh.levelDb(samples) { i -> e[i] / 32768.0 }
+            engineLevels.feed(c.startMillis, SAMPLE_RATE, samples) { i -> e[i] }
+            engineVad?.let { vd ->
+                var best = -1f
+                engineWindows.feed(samples, { i -> e[i] / 32768.0 }) { w -> best = maxOf(best, vd.probability(w)) }
+                if (best >= 0f) lastEngineVoice = best
+                onEngineVoice?.invoke(lastEngineVoice)
+            }
+        }
+        onLevel?.let { report ->
+            val at = c.at
+            report(at, voiceBand.levelDb(samples) { i -> v[i] / 32768.0 }, samples * 1000L / SAMPLE_RATE, voice(v, samples))
+            var highDb = Float.NaN
+            onHigh?.let { high ->
+                highDb = voiceHigh.levelDb(samples) { i -> v[i] / 32768.0 }
+                high(at, highDb, if (twoDifferent) lastEngineHigh else null)
+            }
+            var clipped = 0
+            onClipping?.let { clip ->
+                clipped = clipWatch.count({ i -> v[i] }, samples)
+                clip(at, clipped, samples)
+            }
+            onTrace?.let { trace ->
+                trace(TraceAudio(
+                    at, highDb, if (stereo) lastEngineHigh else null, dewind(v, samples),
+                    if (stereo) twoMicCheck.independenceNow else null, clipped.toFloat() / samples,
+                    c.leftDb, c.rightDb,
+                ))
+            }
         }
     }
 
@@ -258,14 +315,6 @@ class AudioEncoder(
         val vb = voiceBuf.order(java.nio.ByteOrder.nativeOrder())
         for (i in 0 until n) vb.putShort(voice[i])
         vb.flip()
-        lastEngineHigh = engineHigh.levelDb(n) { i -> engine[i] / 32768.0 }
-        engineLevels.feed(System.currentTimeMillis() - n * 1000L / SAMPLE_RATE, SAMPLE_RATE, n) { i -> engine[i] }
-        engineVad?.let { v ->
-            var best = -1f
-            engineWindows.feed(n, { i -> engine[i] / 32768.0 }) { w -> best = maxOf(best, v.probability(w)) }
-            if (best >= 0f) lastEngineVoice = best
-            onEngineVoice?.invoke(lastEngineVoice)
-        }
         val pts = System.nanoTime() / 1000 - n * 1_000_000L / SAMPLE_RATE
         engineCodec?.let { ec ->
             val idx = ec.dequeueInputBuffer(5_000)
@@ -300,30 +349,22 @@ class AudioEncoder(
     }
 
     /** The highest voice probability among the 32 ms windows this chunk completed. */
-    private fun voice(buf: java.nio.ByteBuffer, samples: Int): Float {
-        val v = vad ?: return 1f
-        val b = buf.duplicate().order(java.nio.ByteOrder.nativeOrder())
+    private fun voice(v: ShortArray, samples: Int): Float {
+        val d = vad ?: return 1f
         var best = -1f
-        windows.feed(samples, { i -> b.getShort(i * 2) / 32768.0 }) { w -> best = maxOf(best, v.probability(w)) }
+        windows.feed(samples, { i -> v[i] / 32768.0 }) { w -> best = maxOf(best, d.probability(w)) }
         // A chunk too short to finish a window keeps the last reading.
         if (best >= 0f) lastVoice = best
         return lastVoice
     }
 
     /** The voice detector on the voice mic minus the wind rumble (trace only); null when it isn't run. */
-    private fun dewind(buf: java.nio.ByteBuffer, samples: Int): Float? {
-        val v = dewindVad ?: return null
-        val b = buf.duplicate().order(java.nio.ByteOrder.nativeOrder())
+    private fun dewind(v: ShortArray, samples: Int): Float? {
+        val d = dewindVad ?: return null
         var best = -1f
-        dewindWindows.feed(samples, { i -> dewindBand.filter(b.getShort(i * 2) / 32768.0) }) { w -> best = maxOf(best, v.probability(w)) }
+        dewindWindows.feed(samples, { i -> dewindBand.filter(v[i] / 32768.0) }) { w -> best = maxOf(best, d.probability(w)) }
         if (best >= 0f) lastDewind = best
         return lastDewind
-    }
-
-    /** Loudness of [samples] 16-bit samples at the start of [buf], in the voice range (dBFS). */
-    private fun levelDb(buf: java.nio.ByteBuffer, samples: Int): Float {
-        val b = buf.duplicate().order(java.nio.ByteOrder.nativeOrder())
-        return voiceBand.levelDb(samples) { i -> b.getShort(i * 2) / 32768.0 }
     }
 
     /** The input actually in use (may differ from the preferred one if it disconnected). */
@@ -369,6 +410,7 @@ class AudioEncoder(
     fun release() {
         running = false
         runCatching { thread.join(500) }
+        runCatching { listener.interrupt(); listener.join(500) }
         runCatching { record.stop() }
         record.release()
         runCatching { codec.stop() }
@@ -376,6 +418,35 @@ class AudioEncoder(
         runCatching { engineCodec?.stop() }
         runCatching { engineCodec?.release() }
         closeBluetoothRoute()
+    }
+
+    // Last, so every field above is set before the threads start.
+    init {
+        fun aac() = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
+            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
+        }
+        codec.configure(aac(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        codec.start()
+        engineCodec?.configure(aac(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        engineCodec?.start()
+        if (bluetooth) openBluetoothRoute()
+        if (device != null) record.setPreferredDevice(device)
+        if (bluetooth) {
+            record.addOnRoutingChangedListener({ r ->
+                val d = r.routedDevice
+                // The headset left call mode: let it go at once. Holding the request keeps it
+                // bouncing in and out of call mode, so its music stays silent.
+                if (scoStarted && System.nanoTime() - startNanos > SETTLE_NANOS && (d == null || Microphones.typeOf(d) != MicType.BLUETOOTH)) {
+                    closeBluetoothRoute()
+                    onHeadsetLost()
+                }
+            }, null)
+        }
+        record.startRecording()
+        thread.start()
+        listener.start()
     }
 
     companion object {
