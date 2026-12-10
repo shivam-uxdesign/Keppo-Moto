@@ -256,7 +256,7 @@ object ReelJson {
         .put("speedBadge", o.speedBadge).put("brand", o.brand).put("jumpCuts", o.jumpCuts).put("english", o.english).put("grain", o.grain ?: JSONObject.NULL).put("accent", o.accent ?: JSONObject.NULL).put("redlineStroke", o.redlineStroke).put("filter", o.filter.name).put("filterAmount", o.filterAmount.toDouble())
         .put("speedDash", o.speedDash).put("redlineLight", o.redlineLight).put("cards", o.cards.name)
         .put("styleId", o.styleId ?: JSONObject.NULL).put("styleVersion", o.styleVersion ?: JSONObject.NULL)
-        .put("live", o.live?.name ?: JSONObject.NULL).put("liveFields", JSONArray().apply { o.liveFields.forEach { put(it.name) } })
+        .put("live", o.live?.name ?: JSONObject.NULL).put("liveFields", JSONArray().apply { o.liveFields.forEach { put(it.name) } }).put("liveHidden", o.liveHidden)
         .put("cardSet", Cards.write(o.cardSet))
 
     private fun readOptions(o: JSONObject): StudioOptions {
@@ -294,6 +294,7 @@ object ReelJson {
         live = o.optStringOrNull("live")?.let { n -> com.ridetrack.app.share.MomentLayout.entries.firstOrNull { it.name == n } },
         liveFields = o.optJSONArray("liveFields")?.let { a -> (0 until a.length()).mapNotNull { i -> com.ridetrack.app.share.MomentField.entries.firstOrNull { it.name == a.optString(i) } }.toSet() }
             ?: com.ridetrack.app.share.MomentField.DEFAULT,
+        liveHidden = o.optBoolean("liveHidden", false),
         cardSet = Cards.read(o.optJSONObject("cardSet")),
     )
 

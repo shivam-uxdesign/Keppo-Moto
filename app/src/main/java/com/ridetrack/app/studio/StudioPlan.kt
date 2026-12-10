@@ -288,6 +288,8 @@ data class StudioOptions(
     /** The Share page's live design on every clip (null = none: Reels made before overlays), and what it shows. */
     val live: com.ridetrack.app.share.MomentLayout? = null,
     val liveFields: Set<com.ridetrack.app.share.MomentField> = com.ridetrack.app.share.MomentField.DEFAULT,
+    /** The Live row's eye: the live design and the speed badge kept but not shown. */
+    val liveHidden: Boolean = false,
     /** What the title and end cards say and how they sit (the Title & end card sheet). */
     val cardSet: CardSet = CardSet(),
 ) {

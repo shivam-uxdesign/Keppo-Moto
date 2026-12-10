@@ -88,16 +88,21 @@ internal fun OverlaysCardBody(
     act: OverlayActions,
     /** How long the title shows now; null = no title. */
     titleMs: Long? = null,
+    /** Draws the pictures; [frame] is a still of the rider's clip to draw them on. */
+    pics: OverlayPics? = null,
+    frame: Bitmap? = null,
+    card: RideCard? = null,
+    vibe: Vibe = Vibe.VLOG,
 ) {
     when (tab) {
         "Live" -> {
             Text("Numbers that follow the ride on every clip, as on the Share page.", style = RtType.caption, color = RtColors.TextSecondary)
             Spacer(Modifier.height(10.dp))
-            val thumbs by produceState<Map<MomentLayout, Bitmap>>(emptyMap(), sample, o.liveFields) {
+            val thumbs by produceState<Map<MomentLayout, Bitmap>>(emptyMap(), sample, o.liveFields, frame) {
                 val s = sample ?: return@produceState
                 value = withContext(Dispatchers.Default) {
                     MomentLayout.entries.associateWith { l ->
-                        Bitmap.createBitmap(THUMB_W, THUMB_H, Bitmap.Config.ARGB_8888).also { b ->
+                        pics?.live(frame, s, o.liveFields, l) ?: Bitmap.createBitmap(THUMB_W, THUMB_H, Bitmap.Config.ARGB_8888).also { b ->
                             val c = Canvas(b)
                             c.drawColor(THUMB_BG)
                             runCatching { share.live(c, THUMB_W, THUMB_H, s, o.liveFields, l) }
@@ -145,37 +150,77 @@ internal fun OverlaysCardBody(
             UseForNew(act)
         }
         "Callouts" -> {
-            Text("Point at something, or show one number on its own.", style = RtType.caption, color = RtColors.TextSecondary)
-            Spacer(Modifier.height(10.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CardOption("Arrow", false) { act.addCallout(StickerKind.ARROW) }
-                CardOption("Circle", false) { act.addCallout(StickerKind.CIRCLE) }
-                CardOption("Speed gauge", set.speed == SpeedShow.GAUGE) { act.setSet(if (set.speed == SpeedShow.GAUGE) "No speed gauge" else "Speed gauge") { it.copy(speed = if (it.speed == SpeedShow.GAUGE) SpeedShow.OFF else SpeedShow.GAUGE) } }
-                CardOption("Speed badge", set.speed == SpeedShow.BADGE) { act.setSet(if (set.speed == SpeedShow.BADGE) "No speed badge" else "Speed badge") { it.copy(speed = if (it.speed == SpeedShow.BADGE) SpeedShow.OFF else SpeedShow.BADGE) } }
-                CardOption("Dash", set.speed == SpeedShow.DASH) { act.setSet(if (set.speed == SpeedShow.DASH) "No dash" else "Dash speed") { it.copy(speed = if (it.speed == SpeedShow.DASH) SpeedShow.OFF else SpeedShow.DASH) } }
-                CardOption("Lean", set.lean) { act.setSet(if (set.lean) "No lean" else "Lean") { it.copy(lean = !it.lean) } }
-                // Older Reels may have it on: it can still be turned off here.
-                if (set.redline) CardOption("Redline light", true) { act.setSet("No redline light") { it.copy(redline = false) } }
+            val calls by produceState<Map<String, Bitmap>>(emptyMap(), frame, vibe, pics) {
+                val p = pics ?: return@produceState
+                val out = mutableMapOf<String, Bitmap>()
+                withContext(Dispatchers.Default) {
+                    listOf("arrow", "circle", "gauge", "badge", "dash", "lean").forEach { k ->
+                        out[k] = when (k) {
+                            "arrow" -> p.callout(frame, StickerKind.ARROW, vibe)
+                            "circle" -> p.callout(frame, StickerKind.CIRCLE, vibe)
+                            "gauge" -> p.callout(frame, StickerKind.SPEED, vibe)
+                            "lean" -> p.callout(frame, StickerKind.LEAN, vibe)
+                            else -> p.speed(frame, k == "dash", vibe)
+                        }
+                        value = out.toMap()
+                    }
+                }
             }
+            fun pic(k: String) = calls[k]?.asImageBitmap()
+            Text("Add at the playhead", style = RtType.label, color = RtColors.TextPrimary)
+            Text("Point at something. Drag or stretch it on the timeline after.", style = RtType.caption, color = RtColors.TextSecondary)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PictureTile("Arrow", pic("arrow"), false) { act.addCallout(StickerKind.ARROW) }
+                PictureTile("Circle", pic("circle"), false) { act.addCallout(StickerKind.CIRCLE) }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("Speed and lean, all the way through", style = RtType.label, color = RtColors.TextPrimary)
+            Text("Tap again to take it away. The speed shows one way at a time.", style = RtType.caption, color = RtColors.TextSecondary)
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PictureTile("Gauge", pic("gauge"), set.speed == SpeedShow.GAUGE) { act.setSet(if (set.speed == SpeedShow.GAUGE) "No speed gauge" else "Speed gauge") { it.copy(speed = if (it.speed == SpeedShow.GAUGE) SpeedShow.OFF else SpeedShow.GAUGE) } }
+                PictureTile("Badge", pic("badge"), set.speed == SpeedShow.BADGE) { act.setSet(if (set.speed == SpeedShow.BADGE) "No speed badge" else "Speed badge") { it.copy(speed = if (it.speed == SpeedShow.BADGE) SpeedShow.OFF else SpeedShow.BADGE) } }
+                PictureTile("Dash", pic("dash"), set.speed == SpeedShow.DASH) { act.setSet(if (set.speed == SpeedShow.DASH) "No dash" else "Dash speed") { it.copy(speed = if (it.speed == SpeedShow.DASH) SpeedShow.OFF else SpeedShow.DASH) } }
+                PictureTile("Lean", pic("lean"), set.lean) { act.setSet(if (set.lean) "No lean" else "Lean") { it.copy(lean = !it.lean) } }
+            }
+            // Older Reels may have it on: it can still be turned off here.
+            if (set.redline) { Spacer(Modifier.height(8.dp)); CardOption("Redline light", true) { act.setSet("No redline light") { it.copy(redline = false) } } }
             if (o.live != null && set.speed != SpeedShow.OFF) {
                 Spacer(Modifier.height(8.dp))
                 Text("The live design shows the speed too: turn one off so it shows once.", style = RtType.caption, color = RtColors.TextTertiary)
             }
         }
         else -> {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CardOption("Title at the start", set.title) { act.setSet(if (set.title) "No title card" else "Title card") { it.copy(title = !it.title) } }
-                CardOption("Stats at the end", set.stats) { act.setSet(if (set.stats) "No stats card" else "Stats card") { it.copy(stats = !it.stats) } }
-                CardOption("Map on them", set.map) { act.setSet(if (set.map) "No map" else "Map") { it.copy(map = !it.map) } }
+            val endOn = set.stats
+            val back = o.cardSet.back ?: if (o.map) TitleBack.MAP else TitleBack.RIDE
+            // The two cards as they'll look, then each look and background as a picture.
+            val cardPics by produceState<Map<String, Bitmap>>(emptyMap(), frame, card, o.cardSet, o.cards, o.map, o.watermark, endOn, pics) {
+                val p = pics ?: return@produceState
+                val c = card ?: return@produceState
+                val out = mutableMapOf<String, Bitmap>(); out.putAll(value)
+                kotlinx.coroutines.delay(250)
+                withContext(Dispatchers.Default) {
+                    out["title"] = p.title(frame, c, o.cardSet, back, o.cards, endOn); value = out.toMap()
+                    out["end"] = p.end(c, o.cardSet, o.map, o.watermark, o.cards); value = out.toMap()
+                    CardLook.entries.forEach { l -> kotlinx.coroutines.yield(); out["look:${l.name}"] = p.title(frame, c, o.cardSet, back, l, endOn); value = out.toMap() }
+                    TitleBack.entries.forEach { b -> kotlinx.coroutines.yield(); out["back:${b.name}"] = p.title(frame, c, o.cardSet, b, o.cards, endOn); value = out.toMap() }
+                }
             }
-            Spacer(Modifier.height(12.dp))
-            Text("Their look", style = RtType.caption, color = RtColors.TextSecondary)
-            Spacer(Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CardLook.entries.forEach { look -> CardOption(look.label, set.cards == look) { act.setSet("Cards: ${look.label}") { it.copy(cards = look) } } }
+            fun pic(k: String) = cardPics[k]?.asImageBitmap()
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PictureTile(if (set.title) "Title · on" else "Title · off", pic("title"), set.title, width = 96, height = 170) { act.setSet(if (set.title) "No title card" else "Title card") { it.copy(title = !it.title) } }
+                PictureTile(if (set.stats) "End card · on" else "End card · off", pic("end"), set.stats, width = 96, height = 170) { act.setSet(if (set.stats) "No end card" else "End card") { it.copy(stats = !it.stats) } }
             }
-            if (set.title) TitleCardOptions(o.cardSet, o.map, titleMs, act)
-            if (set.stats) EndCardOptions(o.cardSet, act)
+            Text("Tap a card to add it or take it away.", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(top = 6.dp))
+            if (set.title || set.stats) {
+                Section("Look")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CardLook.entries.forEach { look -> PictureTile(look.label, pic("look:${look.name}"), set.cards == look) { act.setSet("Cards: ${look.label}") { it.copy(cards = look) } } }
+                }
+            }
+            if (set.title) TitleCardOptions(o.cardSet, back, titleMs, act) { b -> pic("back:${b.name}") }
+            if (set.stats) EndCardOptions(o.cardSet, set.map, act)
             UseForNew(act)
         }
     }
@@ -216,7 +261,7 @@ private const val THUMB_BG = 0xFF2A2F36.toInt()
 /** The title card: its words, the small line under it, what's behind it, where, how long, how it comes in. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TitleCardOptions(cs: CardSet, mapOn: Boolean, titleMs: Long?, act: OverlayActions) {
+private fun TitleCardOptions(cs: CardSet, back: TitleBack, titleMs: Long?, act: OverlayActions, backPic: (TitleBack) -> androidx.compose.ui.graphics.ImageBitmap?) {
     Section("Title")
     CardText(cs.titleText, "The ride's name") { t -> act.setCards("Title words") { it.copy(titleText = t) } }
     Spacer(Modifier.height(8.dp))
@@ -234,9 +279,8 @@ private fun TitleCardOptions(cs: CardSet, mapOn: Boolean, titleMs: Long?, act: O
     Spacer(Modifier.height(8.dp))
     Text("Behind it", style = RtType.caption, color = RtColors.TextTertiary)
     Spacer(Modifier.height(4.dp))
-    val back = cs.back ?: if (mapOn) TitleBack.MAP else TitleBack.RIDE
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TitleBack.entries.forEach { b -> CardOption(b.label, back == b) { act.setCards("Title over: ${b.label.lowercase()}") { it.copy(back = b) } } }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        TitleBack.entries.forEach { b -> PictureTile(b.label, backPic(b), back == b) { act.setCards("Title over: ${b.label.lowercase()}") { it.copy(back = b) } } }
     }
     Spacer(Modifier.height(8.dp))
     Text("Where", style = RtType.caption, color = RtColors.TextTertiary)
@@ -244,6 +288,11 @@ private fun TitleCardOptions(cs: CardSet, mapOn: Boolean, titleMs: Long?, act: O
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CardOption("Auto", cs.pos == null) { act.setCards("Title: auto place") { it.copy(pos = null) } }
         CardPos.entries.forEach { p -> CardOption(p.label, cs.pos == p) { act.setCards("Title: ${p.label.lowercase()}") { it.copy(pos = p) } } }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("Comes in", style = RtType.caption, color = RtColors.TextTertiary)
+    Spacer(Modifier.height(4.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CardIn.entries.forEach { e -> CardOption(e.label, cs.entrance == e) { act.setCards("Title: ${e.label.lowercase()}") { it.copy(entrance = e) } } }
     }
     if (titleMs != null) {
@@ -261,7 +310,7 @@ private fun TitleCardOptions(cs: CardSet, mapOn: Boolean, titleMs: Long?, act: O
 /** The end card: which numbers, in what order, a last line, the handle and the mark. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EndCardOptions(cs: CardSet, act: OverlayActions) {
+private fun EndCardOptions(cs: CardSet, mapOn: Boolean, act: OverlayActions) {
     Section("End card")
     Text("Tap to add or take away; they show in the order you turn them on.", style = RtType.caption, color = RtColors.TextTertiary)
     Spacer(Modifier.height(4.dp))
@@ -278,7 +327,8 @@ private fun EndCardOptions(cs: CardSet, act: OverlayActions) {
     Spacer(Modifier.height(8.dp))
     CardText(cs.handle, "@handle (your brand kit's when empty)") { t -> act.setCards("Handle") { it.copy(handle = t) } }
     Spacer(Modifier.height(8.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CardOption("Route map behind the numbers", mapOn) { act.setSet(if (mapOn) "No map" else "Map") { it.copy(map = !it.map) } }
         CardOption("Keppo mark big enough to read", cs.bigMark) { act.setCards(if (cs.bigMark) "Small mark" else "Readable mark") { it.copy(bigMark = !it.bigMark) } }
     }
 }

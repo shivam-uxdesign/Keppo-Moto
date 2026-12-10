@@ -74,6 +74,7 @@ object ReelOverlay {
     /** The Share page's live design on clip [seg], with the ride's numbers at this frame. */
     private fun liveDesign(c: Canvas, art: StudioArt, plan: StudioPlan, seg: ClipSegment, localMs: Long, durMs: Long, input: RenderInput) {
         val layout = input.options.live ?: return
+        if (input.options.liveHidden) return
         if (seg.tail) return
         val wall = seg.bit.atMillis - seg.bit.inMs + seg.inMs + if (seg.still != null) 0 else localMs * seg.sourceMs / durMs.coerceAtLeast(1)
         // A clip from another ride has none of this ride's numbers.
@@ -114,9 +115,10 @@ object ReelOverlay {
                 // The speed shows once: not in the corner while a speed sticker shows it.
                 val sticker = plan.stickers.any { it.kind == StickerKind.SPEED && global in it.startMs until it.endMs }
                 val opener = input.opener.takeIf { seg.hook && !seg.tail }
+                val badge = o.speedBadge && !o.liveHidden
                 val red = if (o.redlineLight) redline(input, plan, i, seg, localMs, durMs) else 0f
-                val rev = if (o.speedBadge && o.speedDash) revLevel(input, plan, i, seg, localMs, durMs) else null
-                art.drawClip(c, f, lines, if (o.speedBadge && !sticker) live.kmh else -1, live.clock, o.captions, opener, plan.captionLook, red, rev, o.speedDash)
+                val rev = if (badge && o.speedDash) revLevel(input, plan, i, seg, localMs, durMs) else null
+                art.drawClip(c, f, lines, if (badge && !sticker) live.kmh else -1, live.clock, o.captions, opener, plan.captionLook, red, rev, o.speedDash)
                 seg.text?.let { t -> art.drawSectionText(c, plan.vibe, t, localMs) }
                 // The Share page's live design, with the ride's numbers at this frame.
                 if (!(skipBehind && Cutouts.behind(plan, CutRow.OVERLAYS))) liveDesign(c, art, plan, seg, localMs, durMs, input)

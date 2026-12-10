@@ -298,6 +298,8 @@ internal fun TrackBlock(
     envelope: ((Float) -> Float)? = null,
     /** What this block is, so its edges can be trimmed while it's selected. */
     trim: TimelinePick? = null,
+    /** A small picture of what the block is (a ride card, the cut-out rider), before its name. */
+    thumb: androidx.compose.ui.graphics.ImageBitmap? = null,
     onDrop: ((deltaMs: Long, rows: Int) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
@@ -386,6 +388,10 @@ internal fun TrackBlock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (thumb != null) androidx.compose.foundation.Image(
+                thumb, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.padding(vertical = 3.dp).size(ROW - 10.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.25f)),
+            )
             if (hidden) Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hidden", tint = RtColors.TextPrimary, modifier = Modifier.size(12.dp))
             Text(label, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

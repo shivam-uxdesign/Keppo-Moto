@@ -181,6 +181,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
@@ -500,6 +501,41 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             }
             t?.let(then)
         }
+    }
+
+    // Pictures on the timeline's blocks: the cut-out rider, ride cards, callouts, the live design.
+    // Drawn on their own StudioArt, one after another, away from the main thread.
+    val thumbArt = remember(s.options.accent) { StudioArt(context, w = 540, h = 960, accentOverride = s.options.accent) }
+    val cutStillKeys = (s.timeline?.segments ?: emptyList()).mapIndexedNotNull { k, sg ->
+        (sg as? ClipSegment)?.takeIf { it.cutout != null && CutoutMasks.fits(it) }?.let { cs -> Triple(k, cs.bit.momentId, (Cutouts.span(cs)?.first ?: cs.inMs)) }
+    }
+    val cutStills by produceState(emptyMap<Int, EditorThumbs.CutStill>(), cutStillKeys, maskVersion) {
+        val out = mutableMapOf<Int, EditorThumbs.CutStill>()
+        cutStillKeys.forEach { (k, _, ms) ->
+            val src = cutSource(k) ?: return@forEach
+            val st = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { EditorThumbs.cutStill(context, src.first, ms, cutMasks(k)) }
+            if (st != null) { out[k] = st; value = out.toMap() }
+        }
+        value = out.toMap()
+    }
+    val riderThumbs = remember(cutStills) { cutStills.mapValues { (_, st) -> EditorThumbs.rider(st).asImageBitmap() } }
+    val thumbPlan = s.timeline
+    val overlayThumbs by produceState(emptyMap<String, androidx.compose.ui.graphics.ImageBitmap>(), thumbPlan?.stickers, s.options.live, s.options.liveFields, thumbArt) {
+        val tp = thumbPlan ?: return@produceState
+        val inp = vm.overlayInput(tp)
+        val out = mutableMapOf<String, androidx.compose.ui.graphics.ImageBitmap>()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            s.options.live?.let { l ->
+                val cs = tp.segments.filterIsInstance<ClipSegment>().firstOrNull { !it.tail }
+                val mo = cs?.let { c -> inp?.momentAt?.invoke(c.bit.momentId, c.bit.atMillis - c.bit.inMs + c.inMs + c.sourceMs / 2) }
+                mo?.let { EditorThumbs.live(thumbArt, it, s.options.liveFields, l) }?.let { out["live"] = it.asImageBitmap() }
+            }
+            tp.stickers.forEach { st ->
+                val b = if (st.kind == StickerKind.CARD) inp?.shareCard?.let { EditorThumbs.card(thumbArt, st, it) } else if (st.kind == StickerKind.EMOJI) null else EditorThumbs.sticker(thumbArt, st, tp.vibe)
+                b?.let { out[st.id] = it.asImageBitmap() }
+            }
+        }
+        value = out
     }
 
     DisposableEffect(Unit) {
@@ -1514,6 +1550,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                                 TrackBlock(
                                                     if (CutoutMasks.fits(cs)) "Cutout · " + cs.cutout!!.bg.label else "Cutout · off (plays backwards)", cutStarts[k] + a, (b - a).coerceAtLeast(1), 0, map, Color(0x552DD4BF), selected, cs.cutout!!.hidden || !CutoutMasks.fits(cs),
                                                     onClick = { vm.pick(if (selected) null else TimelinePick.Cutout(k)) },
+                                                    thumb = riderThumbs[k],
                                                     trim = TimelinePick.Cutout(k).takeIf { sp != null },
                                                     snap = { r, d, dir -> blockSnap(r, d, dir) },
                                                     // Sideways: when it plays (inside its clip). Up or down: which rows go behind you.
@@ -1575,6 +1612,27 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             }
                                     }
                                     CutRow.OVERLAYS -> {
+                            // Live: the live design and the speed badge, on every clip (title and end cards aside).
+                            run {
+                                val o = s.options
+                                val badge = if (o.speedBadge) (if (o.speedDash) "Dash speed" else "Speed badge") else null
+                                if (o.live != null || badge != null) {
+                                    val st0 = TimelineEdits.starts(plan)
+                                    val clips = plan.segments.withIndex().filter { (_, sg) -> sg is ClipSegment && !sg.tail }
+                                    val a = clips.minOfOrNull { st0[it.index] } ?: 0L
+                                    val b = clips.maxOfOrNull { st0[it.index] + it.value.durMs } ?: plan.totalMs
+                                    val items = listOfNotNull(o.live?.let { "Live · ${it.label}" to "Live" }, badge?.let { it to "Callouts" })
+                                    Rows(items.size, "Live", Icons.Rounded.Speed, eye(o.liveHidden) { h -> vm.setOptions { it.copy(liveHidden = h) }; flash = if (h) "Live numbers hidden" else "Live numbers shown" }) {
+                                        items.forEachIndexed { n, (label, tab) ->
+                                            TrackBlock(
+                                                label, a, (b - a).coerceAtLeast(1), n, map, Color(0x55F59E0B), overlaysTab == tab, o.liveHidden,
+                                                onClick = { vm.pick(null); overlaysTab = tab },
+                                                thumb = if (tab == "Live") overlayThumbs["live"] else null,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             // Overlays: ride cards and callouts (and stickers from before)
                             if (plan.stickers.isNotEmpty()) {
                                 val top = plan.stickers.asReversed()
@@ -1586,6 +1644,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                             TrackBlock(
                                                 when (st.kind) { StickerKind.EMOJI -> st.text; StickerKind.CARD -> ShareOnReel.styleOf(st).label; else -> st.kind.label }, st.startMs, st.endMs - st.startMs, rows[n], map, Color(0x55F472B6), selected, st.hidden,
                                                 onClick = { vm.pick(if (selected) null else TimelinePick.Sticker(st.id)) },
+                                                thumb = overlayThumbs[st.id],
                                                 trim = TimelinePick.Sticker(st.id),
                                             snap = { r, d, dir -> blockSnap(r, d, dir) },
                                         ) { ms, r -> vm.change("Move overlay") { p -> TrackEdits.stackSticker(TextTools.shiftSticker(p, st.id, ms), st.id, r) } }
@@ -2033,6 +2092,11 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 find = { findRider(ci) },
                                 row = { to -> tick(); vm.change("Cutout row") { p -> Cutouts.moveRow(p, to) }; flash = Cutouts.rowNote(plan.copy(cutoutRow = to)) },
                             ),
+                            still = cutStills[ci],
+                            count = CutoutCount(
+                                plan.segments.count { it is ClipSegment && CutoutMasks.fits(it) },
+                                plan.segments.count { it is ClipSegment && it.cutout != null && CutoutMasks.fits(it) },
+                            ),
                         )
                     }
                 } else if (soundCard != null) {
@@ -2119,6 +2183,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             cs?.let { c -> inp.momentAt(c.bit.momentId, c.bit.atMillis - c.bit.inMs + c.inMs + if (c === plan.segments.getOrNull(k)) l else 0) }
                         }
                     }
+                    // A still of the clip at the playhead (or the first), for the pictures to sit on.
+                    val stillId = ((plan.segments.getOrNull(TimelineEdits.at(plan, pos).first) as? ClipSegment) ?: plan.segments.filterIsInstance<ClipSegment>().firstOrNull())?.bit?.momentId
+                    val ovFrame by produceState<android.graphics.Bitmap?>(null, stillId, s.thumbs[stillId]) {
+                        val f = s.thumbs[stillId] ?: return@produceState
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { android.graphics.BitmapFactory.decodeFile(f.path) }.getOrNull() }
+                    }
+                    val ovPics = remember(s.options.accent) { OverlayPics(context, s.options.accent) }
                     HalfCard(title = "Overlays", tabs = OVERLAY_TABS, tab = ovTab, onTab = { overlaysTab = it }, onDone = { overlaysTab = null }, scrub = cardScrub) {
                         OverlaysCardBody(
                             ovTab, s.options, Overlays.of(plan, s.options), selCard?.let { ShareOnReel.styleOf(it) }, art.share, sample, ovIn?.shareCard,
@@ -2137,6 +2208,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 titleLength = { ms -> tick(); vm.titleLength(ms) },
                             ),
                             titleMs = plan.titleOverMs.takeIf { it > 0 } ?: plan.segments.firstOrNull { it is TitleSegment }?.durMs,
+                            pics = ovPics, frame = ovFrame, card = ovIn?.card, vibe = plan.vibe,
                         )
                     }
                 } else if (cut != null) {

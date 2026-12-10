@@ -74,4 +74,11 @@ class ShareOverlaysTest {
         assertNull(ReelJson.readOptionsJson("""{"vibe":"HYPE"}""").live)
         assertEquals(MomentField.DEFAULT, ReelJson.readOptionsJson("""{"vibe":"HYPE"}""").liveFields)
     }
+
+    @Test
+    fun `the Live row's eye is kept with the Reel, and older Reels show it`() {
+        val r = ReelProject("r", null, 0, 0, "t", "", 1, "", "", null, StudioOptions(live = MomentLayout.BAR, liveHidden = true), null, null, plan, emptyList(), emptyList(), 1_000)
+        assertEquals(true, ReelJson.read(ReelJson.write(r))!!.options.liveHidden)
+        assertEquals(false, ReelJson.readOptionsJson("""{"vibe":"HYPE"}""").liveHidden)
+    }
 }
