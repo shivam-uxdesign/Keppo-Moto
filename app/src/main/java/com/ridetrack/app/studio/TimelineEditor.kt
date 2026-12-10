@@ -345,9 +345,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var cutoutTab by open.slot({ (it as? EditorPanel.Cutout)?.tab }) { EditorPanel.Cutout(it) }
     var cutIdx by remember { mutableIntStateOf(0) }
     /** Custom: the clip's picture at the playhead (drawn on in the video's place), when, and the box drawn. */
-    var cutStill by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var cutStillAt by remember { mutableLongStateOf(0L) }
-    var cutDrawn by remember { mutableStateOf<CutBox?>(null) }
     /** Finding the rider, per clip (by its segment). */
     val cutWork = remember { androidx.compose.runtime.mutableStateMapOf<Int, CutoutWork>() }
     /** Bumped when a clip's masks are made, so the preview picks them up. */
@@ -498,27 +495,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             maskVersion++
             cutWork[i] = when {
                 t == null -> CutoutWork(false, note = "Couldn't read this clip. Try again.")
-                t.cover() < 0.02f -> CutoutWork(false, note = "Couldn't find anyone here: try Custom.")
-                else -> CutoutWork(false, note = "Found the rider.")
+                t.cover() < 0.02f -> CutoutWork(false, note = "Nothing found in front on this clip.")
+                else -> CutoutWork(false, note = "Found it.")
             }
             t?.let(then)
-        }
-    }
-
-    /** Cutout: follow [box] through clip [i] (Custom). */
-    fun followBox(i: Int, box: CutBox) {
-        findRider(i) { _ ->
-            val (u, a, b) = cutSource(i) ?: return@findRider
-            cutWork[i] = CutoutWork(true, 0f)
-            scope.launch {
-                val track = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    CutoutMasks.follow(context, u, a, b, box) { p -> scope.launch { cutWork[i] = CutoutWork(true, p) } }
-                }
-                cutWork[i] = if (track.isEmpty()) CutoutWork(false, note = "Couldn't follow it. Try a bigger box.") else CutoutWork(false, note = "Following it through the clip.")
-                if (track.isNotEmpty()) vm.change("Follow the box") { p ->
-                    p.copy(segments = p.segments.mapIndexed { k, sg -> if (k == i && sg is ClipSegment) sg.copy(cutout = sg.cutout?.copy(track = track)) else sg })
-                }
-            }
         }
     }
 
@@ -792,6 +772,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     }
                 }
                 val cutBitmap = remember(cutNow?.second) { cutNow?.let { (_, b, wh) -> CutoutPreview.bitmap(wh.first, wh.second, b) } }
+                /** Where the mask goes on the preview: filled in, then moved as the camera moves the clip. */
+                fun cutMaskMatrix(mb: android.graphics.Bitmap, w: Float, h: Float): android.graphics.Matrix {
+                    val x = camXf(w, h)
+                    return CutoutPreview.fill(mb.width, mb.height, w, h).apply {
+                        postTranslate(-w / 2, -h / 2); postScale(x[0], x[1]); postRotate(x[4]); postTranslate(w / 2 + x[2], h / 2 + x[3])
+                    }
+                }
                 val cutoutShader = remember { CutoutPreview.shader() }
                 // Split, Blur and Luma fade change the picture: on a layer of their own, round the camera.
                 Box(
@@ -879,21 +866,16 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             nc.scale(size.width / art.w, size.height / art.h)
                             ReelOverlay.draw(nc, art, shown, oi, ol, seg.durMs, overlayIn, live, ReelOverlay.voiceLines(overlayIn, shown, oi, seg.durMs), skipBehind = cutBitmap != null)
                             nc.restore()
-                            // Text behind the rider: drawn, then the rider (the mask, where the camera puts it) cut out of it.
+                            // What goes behind the rider: drawn, then the rider (the mask, where the camera puts it) cut out of it.
                             val mb = cutBitmap
-                            if (mb != null && shown.texts.any { it.behind }) {
+                            val g0 = shown.startOf(oi) + ol
+                            if (mb != null && Cutouts.anyBehind(shown, s.options, g0, g0 + 1)) {
                                 val g = nc.saveLayer(null, null)
                                 nc.save()
                                 nc.scale(size.width / art.w, size.height / art.h)
-                                ReelOverlay.drawBehind(nc, art, shown, shown.startOf(oi) + ol)
+                                ReelOverlay.drawBehind(nc, art, shown, g0, overlayIn, live)
                                 nc.restore()
-                                val x = camXf(size.width, size.height)
-                                val m = CutoutPreview.fill(mb.width, mb.height, size.width, size.height)
-                                m.postTranslate(-size.width / 2, -size.height / 2)
-                                m.postScale(x[0], x[1])
-                                m.postRotate(x[4])
-                                m.postTranslate(size.width / 2 + x[2], size.height / 2 + x[3])
-                                nc.drawBitmap(mb, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT) })
+                                nc.drawBitmap(mb, cutMaskMatrix(mb, size.width, size.height), CutoutPreview.punch(cutNow?.first?.soft ?: 0f))
                                 nc.restoreToCount(g)
                             }
                         }
@@ -902,6 +884,17 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 // Layers where they'll be, the newest on top. The top few play their video; more
                 // than that show a still, so the preview stays smooth.
                 val showing by remember(plan) { derivedStateOf(structuralEqualityPolicy()) { plan.layers.filter { !it.hidden && pos in it.startMs until it.endMs } } }
+                // Videos on top behind the rider: the rider cut out of them, so you show through.
+                val layersUnder = cutBitmap != null && Cutouts.behind(plan, CutRow.LAYERS)
+                Box(
+                    Modifier.fillMaxSize()
+                        .graphicsLayer { compositingStrategy = if (layersUnder) androidx.compose.ui.graphics.CompositingStrategy.Offscreen else androidx.compose.ui.graphics.CompositingStrategy.Auto }
+                        .drawWithContent {
+                            drawContent()
+                            val mb = cutBitmap
+                            if (layersUnder && mb != null) drawIntoCanvas { c -> c.nativeCanvas.drawBitmap(mb, cutMaskMatrix(mb, size.width, size.height), CutoutPreview.punch(cutNow?.first?.soft ?: 0f)) }
+                        },
+                ) {
                 showing.forEachIndexed { n, l ->
                     androidx.compose.runtime.key(l.id) {
                         LayerPreview(
@@ -910,6 +903,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             play = n >= showing.size - MAX_LAYER_VIDEOS,
                         )
                     }
+                }
                 }
                 val fontPx = maxWidth.value * 0.075f
                 val font = VibeFonts[plan.vibe]
@@ -1129,8 +1123,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     Text(said, style = RtType.bodyStrong, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 14.dp, vertical = 8.dp))
                 }
                 // Custom cutout: the video becomes the canvas for the box.
-                val cs0 = cutStill
-                if (cutoutTab == "Custom" && cs0 != null) CustomCanvas(cs0, cutStillAt, cutDrawn, { cutDrawn = it }, Modifier.matchParentSize())
                 s.recordingAt?.let { RecordingPill({ pos }, it, Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) }
                 if (cutAt != null && loopAt != null) {
                     val kind = (plan.segments.getOrNull(cutAt ?: 0) as? ClipSegment)?.transition?.kind ?: TransitionKind.STYLE
@@ -1480,25 +1472,6 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 contentAlignment = Alignment.Center,
                             ) { Icon(Icons.Rounded.Add, contentDescription = null, tint = RtColors.Background, modifier = Modifier.size(22.dp)) }
                             }
-                            // Layers: things that overlap go on rows of their own, the top row drawn over
-                            // the ones below. Hold one and drag: sideways in time, up or down a row.
-                            if (plan.layers.isNotEmpty()) {
-                                val top = plan.layers.asReversed()
-                                val rows = Lanes.pack(top.map { Lanes.Span(it.startMs, it.endMs) })
-                                Rows(Lanes.count(rows), "Video on top", Icons.Rounded.Layers, eye(plan.layers.isNotEmpty() && plan.layers.all { it.hidden }) { h -> vm.change(if (h) "Hide videos on top" else "Show videos on top") { TrackEdits.hideAllLayers(it, h) } }) {
-                                    top.forEachIndexed { n, l ->
-                                        val selected = (s.pick as? TimelinePick.Layer)?.id == l.id
-                                        androidx.compose.runtime.key(l.id) {
-                                            TrackBlock(
-                                                "▣ Layer" + if (l.keys.isNotEmpty()) " · moves" else "", l.startMs, l.durMs, rows[n], map, Color(0x5594E2B8), selected, l.hidden,
-                                                onClick = { vm.pick(if (selected) null else TimelinePick.Layer(l.id)) },
-                                                trim = TimelinePick.Layer(l.id),
-                                            snap = { r, d, dir -> blockSnap(r, d, dir) },
-                                        ) { ms, r -> vm.change("Move layer") { p -> TrackEdits.stackLayer(TrackEdits.shiftLayer(p, l.id, ms), l.id, r) } }
-                                        }
-                                    }
-                                }
-                            }
                             // Captions: ones said at the same time go on rows of their own. Hold one and drag to move it in time.
                             val caps = remember(plan.segments) {
                                 plan.segments.flatMapIndexed { i, seg ->
@@ -1519,59 +1492,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 ) { ms, _ -> vm.change("Caption time") { TimelineEdits.nudgeCaption(it, i, j, ms) }; vm.pick(null) }
                                 }
                             }
-                            // Text
-                            run {
-                                val top = plan.texts.asReversed()
-                                val rows = Lanes.pack(top.map { Lanes.Span(it.startMs, it.endMs) })
-                                Rows(Lanes.count(rows), "Text", Icons.Rounded.TextFields, eye(plan.texts.isNotEmpty() && plan.texts.all { it.hidden }) { h -> vm.change(if (h) "Hide text" else "Show text") { TrackEdits.hideAllTexts(it, h) } }) {
-                                    top.forEachIndexed { n, t ->
-                                        val selected = (s.pick as? TimelinePick.Text)?.id == t.id
-                                        androidx.compose.runtime.key(t.id) {
-                                            TrackBlock(
-                                                "T  ${t.text}", t.startMs, t.endMs - t.startMs, rows[n], map, Color(0x55FFC83D), selected, t.hidden,
-                                                onClick = { vm.pick(if (selected) null else TimelinePick.Text(t.id)) },
-                                                trim = TimelinePick.Text(t.id),
-                                            snap = { r, d, dir -> blockSnap(r, d, dir) },
-                                        ) { ms, r -> vm.change("Move text") { p -> TrackEdits.stackText(TimelineEdits.moveText(p, t.id, ms), t.id, r) } }
-                                        }
-                                    }
-                                }
-                            }
-                            // Overlays: ride cards and callouts (and stickers from before)
-                            if (plan.stickers.isNotEmpty()) {
-                                val top = plan.stickers.asReversed()
-                                val rows = Lanes.pack(top.map { Lanes.Span(it.startMs, it.endMs) })
-                                Rows(Lanes.count(rows), "Overlays", Icons.Rounded.Layers, eye(plan.stickers.isNotEmpty() && plan.stickers.all { it.hidden }) { h -> vm.change(if (h) "Hide overlays" else "Show overlays") { TrackEdits.hideAllStickers(it, h) } }) {
-                                    top.forEachIndexed { n, st ->
-                                        val selected = (s.pick as? TimelinePick.Sticker)?.id == st.id
-                                        androidx.compose.runtime.key(st.id) {
-                                            TrackBlock(
-                                                when (st.kind) { StickerKind.EMOJI -> st.text; StickerKind.CARD -> ShareOnReel.styleOf(st).label; else -> st.kind.label }, st.startMs, st.endMs - st.startMs, rows[n], map, Color(0x55F472B6), selected, st.hidden,
-                                                onClick = { vm.pick(if (selected) null else TimelinePick.Sticker(st.id)) },
-                                                trim = TimelinePick.Sticker(st.id),
-                                            snap = { r, d, dir -> blockSnap(r, d, dir) },
-                                        ) { ms, r -> vm.change("Move overlay") { p -> TrackEdits.stackSticker(TextTools.shiftSticker(p, st.id, ms), st.id, r) } }
-                                        }
-                                    }
-                                }
-                            }
-                            // Adjustment blocks
-                            if (plan.adjusts.isNotEmpty()) {
-                                val rows = Lanes.pack(plan.adjusts.map { Lanes.Span(it.startMs, it.endMs) })
-                                Rows(Lanes.count(rows), "Adjust", Icons.Rounded.Tune, eye(plan.adjusts.all { it.hidden }) { h -> vm.change(if (h) "Hide adjustments" else "Show adjustments") { Adjusts.hideAll(it, h) } }) {
-                                    plan.adjusts.forEachIndexed { n, ad ->
-                                        val selected = (s.pick as? TimelinePick.Adjust)?.id == ad.id
-                                        androidx.compose.runtime.key(ad.id) {
-                                            TrackBlock(
-                                                if (ad.whole) "Whole Reel" else ad.name.ifBlank { "Adjust" }, ad.startMs, ad.endMs - ad.startMs, rows[n], map, Color(0x5564B5F6), selected, ad.hidden,
-                                                onClick = { vm.pick(if (selected) null else TimelinePick.Adjust(ad.id)) },
-                                                trim = TimelinePick.Adjust(ad.id),
-                                                snap = { r, d, dir -> blockSnap(r, d, dir) },
-                                            ) { ms, _ -> vm.change("Move adjustment") { p -> Adjusts.shift(p, ad.id, ms) } }
-                                        }
-                                    }
-                                }
-                            }
+                            // The stack: videos on top, text, overlays, with the cutout's row among them. Rows below
+                            // the cutout's go behind you where a cutout plays.
+                            for (slot in 0..CutRow.entries.size) {
+                                if (slot == plan.cutoutRow) {
                             // Cutouts: one block per clip that has one
                             run {
                                 val cutStarts = TimelineEdits.starts(plan)
@@ -1591,9 +1515,101 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                                     if (CutoutMasks.fits(cs)) "Cutout · " + cs.cutout!!.bg.label else "Cutout · off (plays backwards)", cutStarts[k] + a, (b - a).coerceAtLeast(1), 0, map, Color(0x552DD4BF), selected, cs.cutout!!.hidden || !CutoutMasks.fits(cs),
                                                     onClick = { vm.pick(if (selected) null else TimelinePick.Cutout(k)) },
                                                     trim = TimelinePick.Cutout(k).takeIf { sp != null },
-                                                    onDrop = { _, _ -> flash = "A cutout stays with its clip · trim it by its edges" },
+                                                    snap = { r, d, dir -> blockSnap(r, d, dir) },
+                                                    // Sideways: when it plays (inside its clip). Up or down: which rows go behind you.
+                                                    onDrop = { ms, rows ->
+                                                        if (ms != 0L) vm.change("Move cutout") { p -> Cutouts.shift(p, k, ms) }
+                                                        if (rows != 0) {
+                                                            val to = (plan.cutoutRow + rows).coerceIn(0, CutRow.entries.size)
+                                                            vm.change("Cutout row") { p -> Cutouts.moveRow(p, to) }
+                                                            flash = Cutouts.rowNote(plan.copy(cutoutRow = to))
+                                                        }
+                                                    },
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+                            }
+                                }
+                                when (CutRow.entries.getOrNull(slot)) {
+                                    CutRow.LAYERS -> {
+                            // Layers: things that overlap go on rows of their own, the top row drawn over
+                            // the ones below. Hold one and drag: sideways in time, up or down a row.
+                            if (plan.layers.isNotEmpty()) {
+                                val top = plan.layers.asReversed()
+                                val rows = Lanes.pack(top.map { Lanes.Span(it.startMs, it.endMs) })
+                                Rows(Lanes.count(rows), "Video on top", Icons.Rounded.Layers, eye(plan.layers.isNotEmpty() && plan.layers.all { it.hidden }) { h -> vm.change(if (h) "Hide videos on top" else "Show videos on top") { TrackEdits.hideAllLayers(it, h) } }) {
+                                    top.forEachIndexed { n, l ->
+                                        val selected = (s.pick as? TimelinePick.Layer)?.id == l.id
+                                        androidx.compose.runtime.key(l.id) {
+                                            TrackBlock(
+                                                "▣ Layer" + if (l.keys.isNotEmpty()) " · moves" else "", l.startMs, l.durMs, rows[n], map, Color(0x5594E2B8), selected, l.hidden,
+                                                onClick = { vm.pick(if (selected) null else TimelinePick.Layer(l.id)) },
+                                                trim = TimelinePick.Layer(l.id),
+                                            snap = { r, d, dir -> blockSnap(r, d, dir) },
+                                        ) { ms, r -> vm.change("Move layer") { p -> TrackEdits.stackLayer(TrackEdits.shiftLayer(p, l.id, ms), l.id, r) } }
+                                        }
+                                    }
+                                }
+                            }
+                                    }
+                                    CutRow.TEXT -> {
+                            // Text
+                            run {
+                                val top = plan.texts.asReversed()
+                                val rows = Lanes.pack(top.map { Lanes.Span(it.startMs, it.endMs) })
+                                Rows(Lanes.count(rows), "Text", Icons.Rounded.TextFields, eye(plan.texts.isNotEmpty() && plan.texts.all { it.hidden }) { h -> vm.change(if (h) "Hide text" else "Show text") { TrackEdits.hideAllTexts(it, h) } }) {
+                                    top.forEachIndexed { n, t ->
+                                        val selected = (s.pick as? TimelinePick.Text)?.id == t.id
+                                        androidx.compose.runtime.key(t.id) {
+                                            TrackBlock(
+                                                "T  ${t.text}", t.startMs, t.endMs - t.startMs, rows[n], map, Color(0x55FFC83D), selected, t.hidden,
+                                                onClick = { vm.pick(if (selected) null else TimelinePick.Text(t.id)) },
+                                                trim = TimelinePick.Text(t.id),
+                                            snap = { r, d, dir -> blockSnap(r, d, dir) },
+                                        ) { ms, r -> vm.change("Move text") { p -> TrackEdits.stackText(TimelineEdits.moveText(p, t.id, ms), t.id, r) } }
+                                        }
+                                    }
+                                }
+                            }
+                                    }
+                                    CutRow.OVERLAYS -> {
+                            // Overlays: ride cards and callouts (and stickers from before)
+                            if (plan.stickers.isNotEmpty()) {
+                                val top = plan.stickers.asReversed()
+                                val rows = Lanes.pack(top.map { Lanes.Span(it.startMs, it.endMs) })
+                                Rows(Lanes.count(rows), "Overlays", Icons.Rounded.Layers, eye(plan.stickers.isNotEmpty() && plan.stickers.all { it.hidden }) { h -> vm.change(if (h) "Hide overlays" else "Show overlays") { TrackEdits.hideAllStickers(it, h) } }) {
+                                    top.forEachIndexed { n, st ->
+                                        val selected = (s.pick as? TimelinePick.Sticker)?.id == st.id
+                                        androidx.compose.runtime.key(st.id) {
+                                            TrackBlock(
+                                                when (st.kind) { StickerKind.EMOJI -> st.text; StickerKind.CARD -> ShareOnReel.styleOf(st).label; else -> st.kind.label }, st.startMs, st.endMs - st.startMs, rows[n], map, Color(0x55F472B6), selected, st.hidden,
+                                                onClick = { vm.pick(if (selected) null else TimelinePick.Sticker(st.id)) },
+                                                trim = TimelinePick.Sticker(st.id),
+                                            snap = { r, d, dir -> blockSnap(r, d, dir) },
+                                        ) { ms, r -> vm.change("Move overlay") { p -> TrackEdits.stackSticker(TextTools.shiftSticker(p, st.id, ms), st.id, r) } }
+                                        }
+                                    }
+                                }
+                            }
+                                    }
+                                    null -> {}
+                                }
+                            }
+                            // Adjustment blocks
+                            if (plan.adjusts.isNotEmpty()) {
+                                val rows = Lanes.pack(plan.adjusts.map { Lanes.Span(it.startMs, it.endMs) })
+                                Rows(Lanes.count(rows), "Adjust", Icons.Rounded.Tune, eye(plan.adjusts.all { it.hidden }) { h -> vm.change(if (h) "Hide adjustments" else "Show adjustments") { Adjusts.hideAll(it, h) } }) {
+                                    plan.adjusts.forEachIndexed { n, ad ->
+                                        val selected = (s.pick as? TimelinePick.Adjust)?.id == ad.id
+                                        androidx.compose.runtime.key(ad.id) {
+                                            TrackBlock(
+                                                if (ad.whole) "Whole Reel" else ad.name.ifBlank { "Adjust" }, ad.startMs, ad.endMs - ad.startMs, rows[n], map, Color(0x5564B5F6), selected, ad.hidden,
+                                                onClick = { vm.pick(if (selected) null else TimelinePick.Adjust(ad.id)) },
+                                                trim = TimelinePick.Adjust(ad.id),
+                                                snap = { r, d, dir -> blockSnap(r, d, dir) },
+                                            ) { ms, _ -> vm.change("Move adjustment") { p -> Adjusts.shift(p, ad.id, ms) } }
                                         }
                                     }
                                 }
@@ -1783,7 +1799,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     ToolTab.VOICE -> voiceOn = true
                     ToolTab.FILTERS -> filterOpen = true
                     ToolTab.ADJUST -> { adjustTab = "Adjust"; adjustOpen = vm.adjustTarget() }
-                    ToolTab.CUTOUT -> { val k = TimelineEdits.at(plan, pos).first; if ((plan.segments.getOrNull(k) as? ClipSegment)?.let { CutoutMasks.fits(it) } != true) flash = "Cutouts work on clips that play forwards" else { cutIdx = k; cutoutTab = "Auto" } }
+                    ToolTab.CUTOUT -> { val k = TimelineEdits.at(plan, pos).first; if ((plan.segments.getOrNull(k) as? ClipSegment)?.let { CutoutMasks.fits(it) } != true) flash = "Cutouts work on clips that play forwards" else { cutIdx = k; cutoutTab = "Cutout" } }
                     ToolTab.ADD -> { addTabNow = "Clips"; adding = AddWhat.CLIP }
                 }
             }
@@ -1797,7 +1813,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         if (moving) leaf(Icons.Rounded.Speed, "Speed", on = seg?.speed != 1f || seg.speedPoints.size >= 2) { active.pause(); speedTab = if ((seg?.speedPoints?.size ?: 0) >= 2) "Curve" else "Steady"; clipTab = ClipTab.SPEED } else null,
                         leaf(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, "Volume", on = muted) { clipTab = ClipTab.VOLUME },
                         leaf(Icons.Rounded.Tune, "Adjust", on = seg?.adjust != null || seg?.color?.let { it.copy(look = true) != ClipColor() } == true) { adjustTab = "Adjust"; adjustOpen = AdjustTarget.Clip(i) },
-                        leaf(Icons.Rounded.Person, "Cutout", on = seg?.cutout != null, enabled = seg != null && CutoutMasks.fits(seg)) { cutIdx = i; cutoutTab = "Auto" },
+                        leaf(Icons.Rounded.Person, "Cutout", on = seg?.cutout != null, enabled = seg != null && CutoutMasks.fits(seg)) { cutIdx = i; cutoutTab = "Cutout" },
                         leaf(Icons.Rounded.Crop, "Crop", on = seg?.box != null || seg?.rotation != 0 || seg.flip) { cropTab = "Frame"; clipTab = ClipTab.FRAME },
                         if (moving && seg?.lines?.isNotEmpty() == true) leaf(Icons.Rounded.Compress, "Pauses") { pausesAll = false; cutsOpen = true } else null,
                         leaf(Icons.Rounded.AcUnit, "Freeze") { vm.freeze() },
@@ -1880,9 +1896,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     val hid = cut?.hidden == true
                     fun setCut(label: String, f: (Cutout) -> Cutout?) = vm.change(label) { pl -> pl.copy(segments = pl.segments.mapIndexed { j, sg -> if (j == k && sg is ClipSegment && sg.cutout != null) sg.copy(cutout = f(sg.cutout)) else sg }) }
                     listOf(
-                        leaf(Icons.Rounded.Person, "Edit") { cutIdx = k; cutoutTab = if (cut?.mode == CutoutMode.CUSTOM) "Custom" else "Auto" },
+                        leaf(Icons.Rounded.Person, "Edit") { cutIdx = k; cutoutTab = "Cutout" },
                         leaf(Icons.Rounded.Palette, "Background") { cutIdx = k; cutoutTab = "Background" },
-                        leaf(Icons.Rounded.TextFields, "Text behind") { cutIdx = k; cutoutTab = "Text behind" },
+                        leaf(Icons.Rounded.Layers, "Behind you") { cutIdx = k; cutoutTab = "Behind you" },
                         leaf(if (hid) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (hid) "Show" else "Hide", on = hid) { setCut(if (hid) "Show cutout" else "Hide cutout") { it.copy(hidden = !hid) } },
                         leaf(Icons.Rounded.Delete, "Delete", danger = true) { setCut("Delete cutout") { null }; vm.pick(null) },
                     )
@@ -1999,21 +2015,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 } else if (cutoutTab != null) {
                     val ci = cutIdx
                     val ccs = plan.segments.getOrNull(ci) as? ClipSegment
-                    val tabNow = cutoutTab ?: "Auto"
+                    val tabNow = cutoutTab ?: "Cutout"
                     val clipMs = ccs?.let { c -> val st = TimelineEdits.starts(plan).getOrElse(ci) { 0L }; c.inMs + ((pos - st).coerceIn(0, c.durMs) * c.sourceMs / c.durMs.coerceAtLeast(1)) } ?: 0L
-                    LaunchedEffect(ci) { cutStill = null; cutDrawn = ccs?.cutout?.box }
-                    LaunchedEffect(ci, tabNow, clipMs / 500) {
-                        if (tabNow == "Custom") cutSource(ci)?.let { (u, _, _) ->
-                            val b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CutoutMasks.still(context, u, clipMs) }
-                            cutStillAt = clipMs
-                            cutStill = b
-                        }
-                    }
                     val clipTexts = plan.texts.filter { t -> val st = TimelineEdits.starts(plan).getOrElse(ci) { 0L }; t.endMs > st && t.startMs < st + (ccs?.durMs ?: 0L) }
                     fun setCut(label: String, f: (Cutout?) -> Cutout?) = vm.change(label) { p -> p.copy(segments = p.segments.mapIndexed { k, sg -> if (k == ci && sg is ClipSegment) sg.copy(cutout = f(sg.cutout)) else sg }) }
                     HalfCard(title = "Cutout · clip ${plan.segments.take(ci + 1).count { it is ClipSegment && !it.tail }}", tabs = CUTOUT_TABS, tab = tabNow, onTab = { cutoutTab = it }, onDone = { cutoutTab = null }, size = CardSize.S) {
                         CutoutCardBody(
-                            tabNow, ccs?.cutout, cutWork[ci], cutDrawn, cutStill != null, clipTexts,
+                            tabNow, ccs?.cutout, cutWork[ci], plan.cutoutRow, clipTexts,
                             CutoutActions(
                                 set = { label, f -> tick(); setCut(label, f) },
                                 setAll = { label, f ->
@@ -2023,7 +2031,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 },
                                 behind = { id, on -> tick(); vm.change(if (on) "Text behind the rider" else "Text in front") { p -> p.copy(texts = p.texts.map { if (it.id == id) it.copy(behind = on) else it }) } },
                                 find = { findRider(ci) },
-                                follow = { b -> followBox(ci, b) },
+                                row = { to -> tick(); vm.change("Cutout row") { p -> Cutouts.moveRow(p, to) }; flash = Cutouts.rowNote(plan.copy(cutoutRow = to)) },
                             ),
                         )
                     }

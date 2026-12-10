@@ -238,8 +238,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     // On-phone picture labels (Sky, Road, Mountain…) for moment keywords; bundled, works offline.
     implementation(libs.mlkit.image.labeling)
-    // Cutout: finding the rider on a clip (on the phone).
-    implementation(libs.mlkit.segmentation.selfie)
+    // Cutout: finding what's in the foreground of a clip (on the phone; Play services fetches the finder once).
+    implementation(libs.mlkit.subject.segmentation)
     implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)

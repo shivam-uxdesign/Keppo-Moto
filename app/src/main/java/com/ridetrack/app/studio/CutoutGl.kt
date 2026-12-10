@@ -17,9 +17,10 @@ import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
 
 /** One frame's mask and where it sits on the made frame ([Cutouts.sourceMap]). */
-internal class MaskFrame(val w: Int, val h: Int, val bytes: ByteArray, val map: FloatArray)
+internal class MaskFrame(val w: Int, val h: Int, val bytes: ByteArray, val map: FloatArray, val soft: Float = 0f)
 
 /**
  * The cutout on the made video, in two steps. [CutoutMaskEffect] (after the picture is fitted to
@@ -68,12 +69,18 @@ private class CutMaskProgram(private val at: (Long) -> MaskFrame?) : BaseGlShade
                 program.setFloatsUniform("uMapU", floatArrayOf(m.map[0], m.map[1], m.map[2]))
                 program.setFloatsUniform("uMapV", floatArrayOf(m.map[3], m.map[4], m.map[5]))
                 program.setFloatUniform("uOn", 1f)
+                // One mask pixel, in the frame's own coordinates (the edge is refined at that reach).
+                val mp = m.map
+                program.setFloatsUniform("uStep", floatArrayOf(1f / maxOf(abs(mp[0]) * m.w, abs(mp[3]) * m.h, 1f), 1f / maxOf(abs(mp[1]) * m.w, abs(mp[4]) * m.h, 1f)))
+                program.setFloatUniform("uSoft", m.soft)
             } else {
                 // No mask for this frame: everything counts as the rider (nothing changes).
                 program.setSamplerTexIdUniform("uMask", inputTexId, 1)
                 program.setFloatsUniform("uMapU", floatArrayOf(1f, 0f, 0f))
                 program.setFloatsUniform("uMapV", floatArrayOf(0f, 1f, 0f))
                 program.setFloatUniform("uOn", 0f)
+                program.setFloatsUniform("uStep", floatArrayOf(0f, 0f))
+                program.setFloatUniform("uSoft", 0f)
             }
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -95,13 +102,40 @@ uniform sampler2D uMask;
 uniform vec3 uMapU;
 uniform vec3 uMapV;
 uniform float uOn;
+uniform vec2 uStep;
+uniform float uSoft;
 varying vec2 vTexSamplingCoord;
-void main() {
-  vec4 c = texture2D(uTexSampler, vTexSamplingCoord);
-  vec2 d = vec2(vTexSamplingCoord.x, 1.0 - vTexSamplingCoord.y);
+float maskAt(vec2 uv) {
+  vec2 d = vec2(uv.x, 1.0 - uv.y);
   vec2 s = vec2(dot(uMapU, vec3(d, 1.0)), dot(uMapV, vec3(d, 1.0)));
   float inside = step(0.0, s.x) * step(s.x, 1.0) * step(0.0, s.y) * step(s.y, 1.0);
-  float m = mix(1.0, texture2D(uMask, s).r * inside, uOn);
+  return texture2D(uMask, s).r * inside;
+}
+void main() {
+  vec2 uv = vTexSamplingCoord;
+  vec4 c = texture2D(uTexSampler, uv);
+  if (uOn < 0.5) { gl_FragColor = vec4(c.rgb, 1.0); return; }
+  float m = maskAt(uv);
+  // Near the outline: the mask's neighbours, each counted by how alike its colour is to this
+  // pixel's, so the edge lands on the picture's own edge (helmet, shoulder, bars).
+  if (m > 0.02 && m < 0.98) {
+    float sum = 0.0;
+    float wsum = 0.0;
+    for (int j = -2; j <= 2; j++) {
+      for (int i = -2; i <= 2; i++) {
+        vec2 o = vec2(float(i), float(j));
+        vec2 p = uv + o * uStep * 0.75;
+        vec3 dc = texture2D(uTexSampler, p).rgb - c.rgb;
+        float w = exp(-dot(dc, dc) * 40.0 - dot(o, o) / 4.5);
+        sum += w * maskAt(p);
+        wsum += w;
+      }
+    }
+    m = sum / max(wsum, 0.0001);
+  }
+  // Sharp by default; the Edge slider widens it.
+  float e = mix(0.06, 0.45, uSoft);
+  m = smoothstep(0.5 - e, 0.5 + e, m);
   gl_FragColor = vec4(c.rgb, m);
 }
 """
@@ -236,9 +270,29 @@ uniform shader content;
 uniform shader mask;
 uniform float uBg;
 uniform float3 uInk;
+uniform float uStep;
+uniform float uSoft;
 half4 main(float2 xy) {
   half4 c = content.eval(xy);
   float m = mask.eval(xy).a;
+  // The same edge as the made video: pulled onto the picture's own edges, then sharp.
+  if (m > 0.02 && m < 0.98) {
+    float sum = 0.0;
+    float wsum = 0.0;
+    for (int j = -2; j <= 2; j++) {
+      for (int i = -2; i <= 2; i++) {
+        float2 o = float2(float(i), float(j));
+        float2 p = xy + o * uStep * 0.75;
+        float3 dc = float3(content.eval(p).rgb) - float3(c.rgb);
+        float w = exp(-dot(dc, dc) * 40.0 - dot(o, o) / 4.5);
+        sum += w * mask.eval(p).a;
+        wsum += w;
+      }
+    }
+    m = sum / max(wsum, 0.0001);
+  }
+  float e = mix(0.06, 0.45, uSoft);
+  m = smoothstep(0.5 - e, 0.5 + e, m);
   float3 bg = float3(c.rgb);
   if (uBg > 0.5 && uBg < 1.5) {
     float3 acc = float3(0.0);
@@ -268,6 +322,14 @@ half4 main(float2 xy) {
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
+    /** Cuts the rider out of what's drawn under it: the mask's edge made as sharp as the video's ([soft] 0 sharp … 1 soft). */
+    fun punch(soft: Float): android.graphics.Paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT)
+        // Alpha steepened round the middle: half-sure pixels become sure (wider when soft).
+        val k = 1f / (2f * (0.06f + (0.45f - 0.06f) * soft.coerceIn(0f, 1f)))
+        colorFilter = android.graphics.ColorMatrixColorFilter(floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, k, 127.5f * (1 - k)))
+    }
+
     /** Where the mask goes on a [vw]×[vh] view showing the clip filled in (cropped at the sides or ends). */
     fun fill(mw: Int, mh: Int, vw: Float, vh: Float): android.graphics.Matrix {
         val k = maxOf(vw / mw, vh / mh)
@@ -278,7 +340,11 @@ half4 main(float2 xy) {
     fun effect(cut: Cutout?, mask: Bitmap?, w: Float, h: Float, shader: Any?): android.graphics.RenderEffect? {
         if (cut == null || mask == null || cut.bg == CutoutBg.KEEP || android.os.Build.VERSION.SDK_INT < 33 || shader !is android.graphics.RuntimeShader) return null
         val s = android.graphics.BitmapShader(mask, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
+        // Smooth between mask pixels (the default picks the nearest: a stepped edge).
+        if (android.os.Build.VERSION.SDK_INT >= 33) s.filterMode = android.graphics.BitmapShader.FILTER_MODE_LINEAR
         s.setLocalMatrix(fill(mask.width, mask.height, w, h))
+        shader.setFloatUniform("uStep", maxOf(w / mask.width, h / mask.height))
+        shader.setFloatUniform("uSoft", cut.soft)
         shader.setInputShader("mask", s)
         shader.setFloatUniform("uBg", cut.bg.ordinal.toFloat())
         val k = cut.colour

@@ -25,8 +25,10 @@ data class Cutout(
     val colour: Int = 0xFF14161A.toInt(),
     val box: CutBox? = null,
     val track: List<CutBox> = emptyList(),
-    /** Custom: Auto's outline inside the box (else the box's soft oval). */
+    /** Custom (retired): Auto's outline inside the box (else the box's soft oval). */
     val edges: Boolean = true,
+    /** The outline's edge: 0 sharp … 1 soft. */
+    val soft: Float = 0f,
     /** Hidden from its row's eye: kept, but the clip plays as if it had none. */
     val hidden: Boolean = false,
     /** The part of the clip it covers, in the clip's own file time; null: from its in point / to its out point. */
@@ -39,17 +41,122 @@ data class Cutout(
  * [stepMs] from [fromMs] of the clip.
  */
 class MaskTrack(val w: Int, val h: Int, val fromMs: Long, val stepMs: Long, val frames: List<ByteArray>) {
-    /** The mask nearest [clipMs]; null when there are none. */
-    fun at(clipMs: Long): ByteArray? = if (frames.isEmpty()) null else frames[((clipMs - fromMs + stepMs / 2) / stepMs).toInt().coerceIn(0, frames.size - 1)]
+    private var lastKey = -1L
+    private var lastMask: ByteArray? = null
+
+    /**
+     * The mask at [clipMs]: the two nearest blended (in quarter steps), so the outline moves
+     * smoothly between them instead of jumping; null when there are none.
+     */
+    fun at(clipMs: Long): ByteArray? {
+        if (frames.isEmpty()) return null
+        val pos = ((clipMs - fromMs).toFloat() / stepMs).coerceIn(0f, (frames.size - 1).toFloat())
+        val i = pos.toInt()
+        val q = ((pos - i) * BLEND_STEPS + 0.5f).toInt()
+        if (q == 0 || i + 1 >= frames.size) return frames[i]
+        if (q == BLEND_STEPS) return frames[i + 1]
+        val key = i * 16L + q
+        synchronized(this) {
+            if (key == lastKey) lastMask?.let { return it }
+            return MaskClean.blend(frames[i], frames[i + 1], q.toFloat() / BLEND_STEPS).also { lastKey = key; lastMask = it }
+        }
+    }
+
+    /** How much memory the masks take. */
+    val bytes: Long get() = frames.size.toLong() * w * h
 
     /** How much of the picture is rider, on average (0..1): near 0 means Auto found no one. */
     fun cover(): Float = if (frames.isEmpty()) 0f else frames.sumOf { f -> f.sumOf { (it.toInt() and 0xFF).toLong() } }.toFloat() / (frames.size.toLong() * w * h * 255)
+
+    companion object {
+        const val BLEND_STEPS = 4
+    }
+}
+
+/** Tidying the finder's masks (0 background … 255 subject): pure, unit-tested. */
+object MaskClean {
+    /** [a] and [b] mixed: [t] 0 = [a] … 1 = [b]. */
+    fun blend(a: ByteArray, b: ByteArray, t: Float): ByteArray {
+        val k = (t * 256).toInt().coerceIn(0, 256)
+        return ByteArray(a.size) { i -> (((a[i].toInt() and 0xFF) * (256 - k) + (b[i].toInt() and 0xFF) * k) shr 8).toByte() }
+    }
+
+    /** Each pixel the middle of its value before, now and after: a flicker for one picture goes, real movement stays. */
+    fun median(prev: ByteArray, now: ByteArray, next: ByteArray): ByteArray = ByteArray(now.size) { i ->
+        val a = prev[i].toInt() and 0xFF
+        val b = now[i].toInt() and 0xFF
+        val c = next[i].toInt() and 0xFF
+        maxOf(minOf(a, b), minOf(maxOf(a, b), c)).toByte()
+    }
+
+    /** Every frame of [frames] steadied by [median] with its neighbours (the ends stay). */
+    fun steady(frames: List<ByteArray>): List<ByteArray> =
+        if (frames.size < 3) frames else frames.indices.map { k -> if (k == 0 || k == frames.size - 1) frames[k] else median(frames[k - 1], frames[k], frames[k + 1]) }
+
+    /**
+     * Specks and holes taken out: bits of subject smaller than [minShare] of the picture go, and
+     * bits of background that small inside the subject (not touching the picture's edge) are filled.
+     */
+    fun specks(m: ByteArray, w: Int, h: Int, minShare: Float = 0.0015f): ByteArray {
+        val min = (w * h * minShare).toInt().coerceAtLeast(1)
+        val out = m.copyOf()
+        val seen = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        val part = IntArray(w * h)
+        for (start in 0 until w * h) {
+            if (seen[start]) continue
+            val fg = (m[start].toInt() and 0xFF) >= 128
+            // One connected part of the same side (4 neighbours).
+            var top = 0
+            var n = 0
+            var edge = false
+            stack[top++] = start
+            seen[start] = true
+            while (top > 0) {
+                val p = stack[--top]
+                part[n++] = p
+                val x = p % w
+                val y = p / w
+                if (x == 0 || y == 0 || x == w - 1 || y == h - 1) edge = true
+                fun go(q: Int) {
+                    if (!seen[q] && ((m[q].toInt() and 0xFF) >= 128) == fg) { seen[q] = true; stack[top++] = q }
+                }
+                if (x > 0) go(p - 1)
+                if (x < w - 1) go(p + 1)
+                if (y > 0) go(p - w)
+                if (y < h - 1) go(p + w)
+            }
+            if (n >= min) continue
+            if (fg) for (k in 0 until n) out[part[k]] = 0
+            else if (!edge) for (k in 0 until n) out[part[k]] = 255.toByte()
+        }
+        return out
+    }
+
+    /** A [mw]×[mh] confidence picture (0..1) made [w]×[h] by averaging the pixels each covers. */
+    fun shrink(src: java.nio.FloatBuffer, mw: Int, mh: Int, w: Int, h: Int): ByteArray {
+        val out = ByteArray(w * h)
+        for (y in 0 until h) {
+            val y0 = y * mh / h
+            val y1 = maxOf(y0 + 1, (y + 1) * mh / h)
+            for (x in 0 until w) {
+                val x0 = x * mw / w
+                val x1 = maxOf(x0 + 1, (x + 1) * mw / w)
+                var sum = 0f
+                for (yy in y0 until y1) for (xx in x0 until x1) sum += src.get(yy * mw + xx)
+                val v = sum / ((y1 - y0) * (x1 - x0))
+                out[y * w + x] = (v.coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte()
+            }
+        }
+        return out
+    }
 }
 
 /** The cutout's pure parts: tracking a box, the oval mask, where a mask lands on the Reel's frame, saving. Unit-tested. */
 object Cutouts {
-    const val STEP_MS = 100L
-    const val MASK_W = 128
+    /** A mask every 66 ms (15 a second): the subject moves, the outline keeps up. */
+    const val STEP_MS = 66L
+    const val MASK_W = 360
 
     /** Track a box: a grey picture [w]×[h] (0..255). */
     class Grey(val w: Int, val h: Int, val px: IntArray)
@@ -174,6 +281,7 @@ object Cutouts {
 
     fun toJson(c: Cutout): JSONObject = JSONObject().put("mode", c.mode.name).put("bg", c.bg.name).put("colour", c.colour).put("edges", c.edges).apply {
         if (c.hidden) put("hidden", true)
+        if (c.soft > 0f) put("soft", c.soft.toDouble())
         c.fromMs?.let { put("from", it) }
         c.toMs?.let { put("to", it) }
         c.box?.let { put("box", boxJson(it)) }
@@ -181,7 +289,9 @@ object Cutouts {
     }
 
     fun fromJson(o: JSONObject): Cutout = Cutout(
-        mode = CutoutMode.entries.firstOrNull { it.name == o.optString("mode") } ?: CutoutMode.AUTO,
+        // Custom is retired: every cutout is the foreground finder's.
+        mode = CutoutMode.AUTO,
+        soft = o.optDouble("soft", 0.0).toFloat().coerceIn(0f, 1f),
         bg = CutoutBg.entries.firstOrNull { it.name == o.optString("bg") } ?: CutoutBg.KEEP,
         colour = o.optInt("colour", 0xFF14161A.toInt()),
         box = o.optJSONArray("box")?.let { runCatching { boxFrom(it) }.getOrNull() },
@@ -232,7 +342,44 @@ object Cutouts {
 
     /** How many clips have a cutout. */
     fun count(plan: StudioPlan): Int = plan.segments.count { it is ClipSegment && it.cutout != null }
+
+    /** [row]'s items go behind the rider (where a cutout plays): its row is below the cutout's. */
+    fun behind(plan: StudioPlan, row: CutRow): Boolean = row.ordinal >= plan.cutoutRow
+
+    /** What the cutout's row now puts behind the rider, in a few words. */
+    fun rowNote(plan: StudioPlan): String {
+        val under = CutRow.entries.filter { behind(plan, it) }
+        return if (under.isEmpty()) "Nothing behind you" else "Behind you: " + under.joinToString(", ") { it.label.lowercase() }
+    }
+
+    /** The cutout's row moved to [to] (0 = above every row … [CutRow.entries.size] = below them all). */
+    fun moveRow(plan: StudioPlan, to: Int): StudioPlan = plan.copy(cutoutRow = to.coerceIn(0, CutRow.entries.size))
+
+    /** Anything at all goes behind the rider at [global] (Reel time): text, overlays, live numbers or videos on top. */
+    fun anyBehind(plan: StudioPlan, o: StudioOptions, fromMs: Long, toMs: Long): Boolean =
+        plan.texts.any { (it.behind || behind(plan, CutRow.TEXT)) && it.endMs > fromMs && it.startMs < toMs } ||
+            (behind(plan, CutRow.OVERLAYS) && (o.live != null || plan.stickers.any { it.endMs > fromMs && it.startMs < toMs })) ||
+            (behind(plan, CutRow.LAYERS) && plan.layers.any { !it.hidden && it.endMs > fromMs && it.startMs < toMs })
+
+    /**
+     * Clip [k]'s cutout moved [ms] later in the Reel (earlier when negative), its length kept and
+     * kept inside the clip (file time; [ms] is Reel time, so speed is allowed for).
+     */
+    fun shift(plan: StudioPlan, k: Int, ms: Long): StudioPlan {
+        val cs = plan.segments.getOrNull(k) as? ClipSegment ?: return plan
+        val sp = span(cs) ?: return plan
+        val file = ms * cs.sourceMs / cs.durMs.coerceAtLeast(1)
+        val a = cs.inMs
+        val b = cs.inMs + cs.sourceMs
+        val len = sp.last - sp.first
+        val from = (sp.first + file).coerceIn(a, b - len)
+        val c = cs.cutout!!.copy(fromMs = from.takeIf { it > a }, toMs = (from + len).takeIf { it < b })
+        return plan.copy(segments = plan.segments.mapIndexed { i, sg -> if (i == k) cs.copy(cutout = c) else sg })
+    }
 }
+
+/** The timeline rows the cutout's row can go above (their items then go behind the rider), top first. */
+enum class CutRow(val label: String) { LAYERS("Video on top"), TEXT("Text"), OVERLAYS("Overlays and live numbers") }
 
 /**
  * A style's "title behind you": the first clip's cutout over the title's time, the title put behind

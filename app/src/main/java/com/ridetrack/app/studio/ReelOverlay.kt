@@ -57,9 +57,36 @@ object ReelOverlay {
      * Draws the frame on [c] (sized as [art]). [voLines] are the voice-over's captions timed from
      * the segment's start; [layers] draws layers (made frame by frame) under the text, by Reel time.
      */
-    /** The text that goes behind the rider, at [global] (Reel time). */
-    fun drawBehind(c: Canvas, art: StudioArt, plan: StudioPlan, global: Long) {
-        plan.texts.forEach { t -> if (t.behind && global in t.startMs until t.endMs) art.drawTextItem(c, plan.vibe, t, global - t.startMs, t.endMs - t.startMs) }
+    /**
+     * What goes behind the rider at [global] (Reel time), in the made video's order: videos on top,
+     * the live numbers, text, then overlays, as the cutout's row puts them ([Cutouts.behind]).
+     */
+    fun drawBehind(c: Canvas, art: StudioArt, plan: StudioPlan, global: Long, input: RenderInput? = null, live: Live? = null, layers: ((Canvas, Long) -> Unit)? = null) {
+        if (Cutouts.behind(plan, CutRow.LAYERS)) layers?.invoke(c, global)
+        val i = TimelineEdits.at(plan, global).first
+        val seg = plan.segments.getOrNull(i)
+        if (input != null && seg is ClipSegment && Cutouts.behind(plan, CutRow.OVERLAYS)) liveDesign(c, art, plan, seg, global - plan.startOf(i), seg.durMs, input)
+        val allText = Cutouts.behind(plan, CutRow.TEXT)
+        plan.texts.forEach { t -> if ((t.behind || allText) && global in t.startMs until t.endMs) art.drawTextItem(c, plan.vibe, t, global - t.startMs, t.endMs - t.startMs) }
+        if (input != null && live != null && Cutouts.behind(plan, CutRow.OVERLAYS)) stickers(c, art, plan, global, input, live)
+    }
+
+    /** The Share page's live design on clip [seg], with the ride's numbers at this frame. */
+    private fun liveDesign(c: Canvas, art: StudioArt, plan: StudioPlan, seg: ClipSegment, localMs: Long, durMs: Long, input: RenderInput) {
+        val layout = input.options.live ?: return
+        if (seg.tail) return
+        val wall = seg.bit.atMillis - seg.bit.inMs + seg.inMs + if (seg.still != null) 0 else localMs * seg.sourceMs / durMs.coerceAtLeast(1)
+        // A clip from another ride has none of this ride's numbers.
+        val ov = input.momentAt(seg.bit.momentId, wall)?.let { if (seg.bit.fromRide != null) it.copy(point = null, eventTypes = emptySet()) else it }
+        if (ov != null) art.share.live(c, art.w, art.h, ov, input.options.liveFields, layout)
+    }
+
+    private fun stickers(c: Canvas, art: StudioArt, plan: StudioPlan, global: Long, input: RenderInput, live: Live) {
+        plan.stickers.forEach { st ->
+            if (global !in st.startMs until st.endMs) return@forEach
+            if (st.kind == StickerKind.CARD) input.shareCard?.let { d -> art.share.drawCard(c, art.w, art.h, st, d, global - st.startMs) }
+            else art.drawSticker(c, st, global - st.startMs, live.kmh, live.lean, plan.vibe)
+        }
     }
 
     fun draw(
@@ -73,7 +100,7 @@ object ReelOverlay {
         live: Live,
         voLines: List<CaptionLine> = emptyList(),
         layers: ((Canvas, Long) -> Unit)? = null,
-        /** The clip's text that goes behind the rider is drawn elsewhere ([drawBehind]). */
+        /** A cutout plays here: what goes behind the rider is drawn elsewhere ([drawBehind]). */
         skipBehind: Boolean = false,
     ) {
         val seg = plan.segments.getOrNull(i) ?: return
@@ -92,13 +119,7 @@ object ReelOverlay {
                 art.drawClip(c, f, lines, if (o.speedBadge && !sticker) live.kmh else -1, live.clock, o.captions, opener, plan.captionLook, red, rev, o.speedDash)
                 seg.text?.let { t -> art.drawSectionText(c, plan.vibe, t, localMs) }
                 // The Share page's live design, with the ride's numbers at this frame.
-                val layout = o.live
-                if (layout != null && !seg.tail) {
-                    val wall = seg.bit.atMillis - seg.bit.inMs + seg.inMs + if (seg.still != null) 0 else localMs * seg.sourceMs / durMs.coerceAtLeast(1)
-                    // A clip from another ride has none of this ride's numbers.
-                    val ov = input.momentAt(seg.bit.momentId, wall)?.let { if (seg.bit.fromRide != null) it.copy(point = null, eventTypes = emptySet()) else it }
-                    if (ov != null) art.share.live(c, art.w, art.h, ov, o.liveFields, layout)
-                }
+                if (!(skipBehind && Cutouts.behind(plan, CutRow.OVERLAYS))) liveDesign(c, art, plan, seg, localMs, durMs, input)
             }
             is TitleSegment -> art.drawTitle(c, f, Cards.title(input.card, o.cardSet, plan.segments.any { it is StatsSegment }), Cards.back(o), o.cards.vibe, o.cardSet)
             is StatsSegment -> art.drawStats(c, f, Cards.end(input.card, o.cardSet), o.map, o.watermark, o.cards.vibe, o.cardSet)
@@ -107,13 +128,10 @@ object ReelOverlay {
         if (global < plan.titleOverMs && seg is ClipSegment) {
             art.drawTitle(c, f.copy(localMs = global, durMs = plan.titleOverMs, hasPrev = false, hasNext = false), Cards.title(input.card, o.cardSet, plan.segments.any { it is StatsSegment }), TitleBack.RIDE, o.cards.vibe, o.cardSet)
         }
-        layers?.invoke(c, global)
+        if (!(skipBehind && Cutouts.behind(plan, CutRow.LAYERS))) layers?.invoke(c, global)
         // Text and stickers the rider placed on the timeline, in Reel time.
-        plan.texts.forEach { t -> if (global in t.startMs until t.endMs && !(skipBehind && t.behind)) art.drawTextItem(c, plan.vibe, t, global - t.startMs, t.endMs - t.startMs) }
-        plan.stickers.forEach { st ->
-            if (global !in st.startMs until st.endMs) return@forEach
-            if (st.kind == StickerKind.CARD) input.shareCard?.let { d -> art.share.drawCard(c, art.w, art.h, st, d, global - st.startMs) }
-            else art.drawSticker(c, st, global - st.startMs, live.kmh, live.lean, plan.vibe)
-        }
+        val textBehind = skipBehind && Cutouts.behind(plan, CutRow.TEXT)
+        plan.texts.forEach { t -> if (global in t.startMs until t.endMs && !(skipBehind && t.behind) && !textBehind) art.drawTextItem(c, plan.vibe, t, global - t.startMs, t.endMs - t.startMs) }
+        if (!(skipBehind && Cutouts.behind(plan, CutRow.OVERLAYS))) stickers(c, art, plan, global, input, live)
     }
 }

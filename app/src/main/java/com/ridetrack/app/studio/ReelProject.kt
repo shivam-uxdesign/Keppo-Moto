@@ -134,6 +134,7 @@ object ReelJson {
         put("redlines", JSONArray().apply { p.plan.redlines.forEach { r -> put(JSONObject().put("id", r.id).put("from", r.startMs).put("to", r.endMs)) } })
         put("openerLifted", p.plan.openerLifted)
         if (p.plan.titleOverMs > 0) put("titleOverMs", p.plan.titleOverMs)
+        if (p.plan.cutoutRow != CutRow.entries.size) put("cutoutRow", p.plan.cutoutRow)
         if (p.plan.offerBehind) put("offerBehind", true)
         put("adjusts", JSONArray().apply { p.plan.adjusts.forEach { put(Adjusts.itemJson(it)) } })
         if (!p.plan.sound.empty) put("sound", SoundLines.toJson(p.plan.sound))
@@ -202,6 +203,7 @@ object ReelJson {
                 redlines = o.optJSONArray("redlines")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { r -> RedlineTag(r.getString("id"), r.getLong("from"), r.getLong("to")) } } }.orEmpty(),
                 openerLifted = o.optBoolean("openerLifted"),
                 titleOverMs = o.optLong("titleOverMs"),
+                cutoutRow = o.optInt("cutoutRow", CutRow.entries.size).coerceIn(0, CutRow.entries.size),
                 offerBehind = o.optBoolean("offerBehind"),
                 sound = SoundLines.fromJson(o.optJSONObject("sound")),
                 adjusts = o.optJSONArray("adjusts")?.let { a -> (0 until a.length()).mapNotNull { runCatching { Adjusts.itemFrom(a.getJSONObject(it)) }.getOrNull() } }.orEmpty(),

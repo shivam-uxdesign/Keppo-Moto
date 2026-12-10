@@ -81,6 +81,10 @@
         <meta-data
             android:name="com.google.android.geo.API_KEY"
             android:value="${googleMapsKey}" />
+        <!-- Cutout: Play services fetches the foreground finder when the app is installed, not on first use. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="subject_segment" />
         <!-- Crash reports start off; CrashReports turns them on once it's settled (consent where needed). -->
         <meta-data
             android:name="firebase_crashlytics_collection_enabled"

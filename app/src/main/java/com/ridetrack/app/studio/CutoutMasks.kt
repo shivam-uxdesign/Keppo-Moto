@@ -7,24 +7,33 @@ import android.net.Uri
 import android.util.Log
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.segmentation.Segmentation
-import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.util.concurrent.TimeUnit
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.InflaterInputStream
 import java.io.File
 import java.nio.ByteOrder
 import java.security.MessageDigest
 
 /**
- * Finding the rider on a clip (Auto): ML Kit's person finder (on the phone, no network) on a
- * picture every [Cutouts.STEP_MS], kept as a small mask file in the cache, and read back for the
- * preview and the made video. Custom boxes are followed here too ([follow]).
+ * Finding what's in the foreground of a clip: ML Kit's subject finder (on the phone; Play services
+ * fetches it once) on a picture every [Cutouts.STEP_MS], steadied and tidied ([MaskClean]), kept
+ * as a mask file in the cache and read back for the preview and the made video.
  */
 object CutoutMasks {
     private const val TAG = "Cutout"
-    private const val VERSION = 1
+    private const val VERSION = 2
+    /** The pictures the finder looks at are this wide. */
+    private const val LOOK_W = 512
+    /** At most this much mask kept in memory (the rest is read back from the cache). */
+    private const val MEMORY_BYTES = 96L * 1024 * 1024
     private val memory = object : LinkedHashMap<String, MaskTrack>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MaskTrack>?) = size > 6
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MaskTrack>?): Boolean = values.sumOf { it.bytes } > MEMORY_BYTES && size > 1
     }
 
     /** The stretch of the clip a segment plays (what its masks cover). */
@@ -38,16 +47,8 @@ object CutoutMasks {
 
     /** The mask at [clipMs] of [cut] (Auto's, or the followed box's), placed on an [artW]×[artH] frame. */
     internal fun frame(cut: Cutout, track: MaskTrack, clipMs: Long, artW: Int, artH: Int, rotation: Int, flip: Boolean): MaskFrame? {
-        val auto = track.at(clipMs) ?: return null
-        val bytes = when (cut.mode) {
-            CutoutMode.AUTO -> auto
-            CutoutMode.CUSTOM -> {
-                val b = Cutouts.boxAt(cut.track, clipMs) ?: cut.box ?: return MaskFrame(track.w, track.h, auto, Cutouts.sourceMap(track.w, track.h, artW, artH, rotation, flip))
-                val oval = Cutouts.oval(b, track.w, track.h)
-                if (cut.edges) Cutouts.times(auto, oval) else oval
-            }
-        }
-        return MaskFrame(track.w, track.h, bytes, Cutouts.sourceMap(track.w, track.h, artW, artH, rotation, flip))
+        val bytes = track.at(clipMs) ?: return null
+        return MaskFrame(track.w, track.h, bytes, Cutouts.sourceMap(track.w, track.h, artW, artH, rotation, flip), cut.soft)
     }
 
     private fun key(uri: Uri, fromMs: Long, toMs: Long): String =
@@ -70,34 +71,47 @@ object CutoutMasks {
      */
     fun make(context: Context, uri: Uri, fromMs: Long, toMs: Long, progress: (Float) -> Unit = {}): MaskTrack? {
         cached(context, uri, fromMs, toMs)?.let { return it }
-        val segmenter = Segmentation.getClient(SelfieSegmenterOptions.Builder().setDetectorMode(SelfieSegmenterOptions.STREAM_MODE).build())
-        val frames = ArrayList<ByteArray>()
+        // One clip at a time: the finder is heavy, and the next clip waits its turn.
+        synchronized(working) {
+            cached(context, uri, fromMs, toMs)?.let { return it }
+            return makeNow(context, uri, fromMs, toMs, progress)
+        }
+    }
+
+    private val working = Any()
+
+    private fun makeNow(context: Context, uri: Uri, fromMs: Long, toMs: Long, progress: (Float) -> Unit): MaskTrack? {
+        val segmenter = SubjectSegmentation.getClient(SubjectSegmenterOptions.Builder().enableForegroundConfidenceMask().build())
+        val raw = ArrayList<ByteArray>()
         var w = 0
         var h = 0
         val r = MediaMetadataRetriever()
         try {
+            // The finder comes from Play services: fetched at install, or now if it isn't there yet.
+            runCatching {
+                val mi = ModuleInstall.getClient(context)
+                if (!Tasks.await(mi.areModulesAvailable(segmenter), 20, TimeUnit.SECONDS).areModulesAvailable()) {
+                    Tasks.await(mi.installModules(ModuleInstallRequest.newBuilder().addApi(segmenter).build()), 120, TimeUnit.SECONDS)
+                }
+            }.onFailure { Log.w(TAG, "finder fetch", it) }
             r.setDataSource(context, uri)
-            val n = ((toMs - fromMs) / Cutouts.STEP_MS + 1).toInt().coerceIn(1, 1200)
+            val n = ((toMs - fromMs) / Cutouts.STEP_MS + 1).toInt().coerceIn(1, 1800)
             for (k in 0 until n) {
-                val bmp = grab(r, (fromMs + k * Cutouts.STEP_MS) * 1000)
+                val bmp = grab(r, (fromMs + k * Cutouts.STEP_MS) * 1000, LOOK_W)
                 if (bmp == null) {
                     // A frame that wouldn't come: the one before stands in.
-                    frames.lastOrNull()?.let { frames += it }
+                    raw.lastOrNull()?.let { raw += it }
                     continue
                 }
-                val mask = Tasks.await(segmenter.process(InputImage.fromBitmap(bmp, 0)))
-                val mw = mask.width
-                val mh = mask.height
-                val buf = mask.buffer.order(ByteOrder.nativeOrder()).asFloatBuffer()
-                if (w == 0) { w = Cutouts.MASK_W; h = (Cutouts.MASK_W * mh / mw.toFloat()).toInt().coerceAtLeast(1) }
-                val out = ByteArray(w * h)
-                for (y in 0 until h) for (x in 0 until w) {
-                    val v = buf.get((y * mh / h) * mw + (x * mw / w))
-                    out[y * w + x] = (v.coerceIn(0f, 1f) * 255f + 0.5f).toInt().toByte()
-                }
-                frames += out
+                val result = Tasks.await(segmenter.process(InputImage.fromBitmap(bmp, 0)))
+                val buf = result.foregroundConfidenceMask ?: error("no mask")
+                val mw = bmp.width
+                val mh = bmp.height
+                if (w == 0) { w = Cutouts.MASK_W.coerceAtMost(mw); h = (w * mh / mw.toFloat()).toInt().coerceAtLeast(1) }
+                buf.rewind()
+                raw += MaskClean.shrink(buf, mw, mh, w, h)
                 bmp.recycle()
-                progress((k + 1f) / n)
+                progress((k + 1f) / n * 0.95f)
             }
         } catch (e: Exception) {
             Log.w(TAG, "masks failed", e)
@@ -106,7 +120,10 @@ object CutoutMasks {
             runCatching { r.release() }
             segmenter.close()
         }
-        if (frames.isEmpty() || w == 0) return null
+        if (raw.isEmpty() || w == 0) return null
+        // Steady (no one-picture flickers), then tidy (no specks, no pinholes).
+        val frames = MaskClean.steady(raw).map { MaskClean.specks(it, w, h) }
+        progress(1f)
         val track = MaskTrack(w, h, fromMs, Cutouts.STEP_MS, frames)
         val k = key(uri, fromMs, toMs)
         runCatching { write(file(context, k), track) }
@@ -181,14 +198,14 @@ object CutoutMasks {
 
     private fun write(f: File, t: MaskTrack) {
         val tmp = File(f.path + ".part")
-        DataOutputStream(tmp.outputStream().buffered()).use { o ->
+        DataOutputStream(DeflaterOutputStream(tmp.outputStream().buffered())).use { o ->
             o.writeInt(VERSION); o.writeInt(t.w); o.writeInt(t.h); o.writeLong(t.fromMs); o.writeLong(t.stepMs); o.writeInt(t.frames.size)
             t.frames.forEach { o.write(it) }
         }
         tmp.renameTo(f)
     }
 
-    private fun read(f: File): MaskTrack = DataInputStream(f.inputStream().buffered()).use { i ->
+    private fun read(f: File): MaskTrack = DataInputStream(InflaterInputStream(f.inputStream().buffered()).buffered()).use { i ->
         check(i.readInt() == VERSION)
         val w = i.readInt(); val h = i.readInt(); val from = i.readLong(); val step = i.readLong(); val n = i.readInt()
         MaskTrack(w, h, from, step, List(n) { ByteArray(w * h).also { i.readFully(it) } })

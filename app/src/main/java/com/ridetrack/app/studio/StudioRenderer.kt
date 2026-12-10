@@ -117,7 +117,9 @@ class StudioRenderer(private val context: Context) {
         prepared = withContext(Dispatchers.Default) { preparedFor(input, make = true) }
         val extras = input.music != null || input.voice != null || plan.audio.isNotEmpty() || plan.layers.any { it.volume > 0f }
         val hasLayers = plan.layers.isNotEmpty()
-        val first = if (hasLayers) LayerMode.COMPOSITE else LayerMode.NONE
+        // Videos on top behind the rider: only the frame-by-frame way can put them under the cutout.
+        val layersUnder = hasLayers && Cutouts.count(plan) > 0 && Cutouts.behind(plan, CutRow.LAYERS)
+        val first = if (hasLayers && !layersUnder) LayerMode.COMPOSITE else if (hasLayers) LayerMode.DRAWN else LayerMode.NONE
         val simple = if (hasLayers) LayerMode.DRAWN else LayerMode.NONE
         val attempts = listOfNotNull(
             Attempt(inAppMuxer = true, extraTracks = true, sound = true, note = null, layers = first),
@@ -562,10 +564,13 @@ class StudioRenderer(private val context: Context) {
         val cutTrack = if (cut != null && CutoutMasks.shows(cs)) masks[i] else null
         // The cutout plays only over its part of the clip (file time), tested frame by frame.
         val cutOn = { localMs: Long -> cutTrack != null && Cutouts.activeAt(cs!!, from + localMs * srcLen / dur.coerceAtLeast(1)) }
-        val overlay = SegmentOverlay(overlayBitmap(art.w, art.h), clock) { c, localMs ->
-            // The clip's own time runs at its speed; a freeze holds its moment.
-            val live = (seg as? ClipSegment)?.let { cseg -> ReelOverlay.liveAt(input, cseg, clipStart + from + if (cs?.still != null) 0 else localMs * srcLen / dur.coerceAtLeast(1)) }
+        // The clip's own time runs at its speed; a freeze holds its moment.
+        val liveAt = { localMs: Long ->
+            (seg as? ClipSegment)?.let { cseg -> ReelOverlay.liveAt(input, cseg, clipStart + from + if (cs?.still != null) 0 else localMs * srcLen / dur.coerceAtLeast(1)) }
                 ?: ReelOverlay.Live(-1, "", null)
+        }
+        val overlay = SegmentOverlay(overlayBitmap(art.w, art.h), clock) { c, localMs ->
+            val live = liveAt(localMs)
             // Layers drawn frame by frame (the slower way) go under the text.
             ReelOverlay.draw(c, art, plan, i, localMs, dur, input, live, voLines, { lc, global -> drawer?.draw(lc, global) }, skipBehind = cutOn(localMs))
         }
@@ -603,8 +608,11 @@ class StudioRenderer(private val context: Context) {
         if (Adjusts.touches(plan, i, segStart, dur)) video += AdjustEffect { us -> Adjusts.at(plan, i, segStart + clock.localMs(us)) }
         // Cutout: the background changed, the "behind" text drawn there, the rider on top.
         if (cut != null && cutTrack != null) {
-            val behind = plan.texts.any { it.behind && it.endMs > segStart && it.startMs < segStart + dur }
-            video += CutoutLookEffect(cut, if (behind) { c: Canvas, us: Long -> val local = clock.localMs(us); if (cutOn(local)) ReelOverlay.drawBehind(c, art, plan, segStart + local) } else null)
+            val behind = Cutouts.anyBehind(plan, o, segStart, segStart + dur)
+            video += CutoutLookEffect(cut, if (behind) { c: Canvas, us: Long ->
+                val local = clock.localMs(us)
+                if (cutOn(local)) ReelOverlay.drawBehind(c, art, plan, segStart + local, input, liveAt(local)) { lc, global -> drawer?.draw(lc, global) }
+            } else null)
         }
         video += OverlayEffect(listOf(overlay))
 

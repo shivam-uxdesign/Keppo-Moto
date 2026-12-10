@@ -604,6 +604,8 @@ data class StudioPlan(
     val openerLifted: Boolean = false,
     /** The title shown over the first clip for this long (its back is the ride); 0 = none, or a title card of its own. */
     val titleOverMs: Long = 0L,
+    /** Where the cutout's row sits among [CutRow]s: the rows from here down go behind the rider ([CutRow.entries.size] = none). */
+    val cutoutRow: Int = 3,
     /** Adjustment blocks: picture adjustments over a stretch of the Reel (or all of it). */
     val adjusts: List<AdjustItem> = emptyList(),
     /** The Sound card: voice and engine lines, fades, what dips under the voice. */
