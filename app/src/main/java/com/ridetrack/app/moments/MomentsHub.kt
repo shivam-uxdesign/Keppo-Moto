@@ -138,7 +138,12 @@ class MomentsHub {
     /** Live-video controls go straight to the recorder; without one (no ride) they're dropped. */
     @Synchronized
     fun submitLive(r: MomentRequest): Boolean {
-        if (r is MomentRequest.LiveEvents) { liveTypes = liveTypes + r.types; publish() }
+        // What started a video counts too: a video your voice started lights VOICE on the HUD.
+        when (r) {
+            is MomentRequest.LiveEvents -> { liveTypes = liveTypes + r.types; publish() }
+            is MomentRequest.StartLive -> { liveTypes = r.types; publish() }
+            else -> Unit
+        }
         val s = sink ?: return false
         s(r)
         return true

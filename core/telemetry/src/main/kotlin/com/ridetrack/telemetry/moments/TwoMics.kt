@@ -70,7 +70,9 @@ class TwoMics {
         if (soundMs >= MIN_WINDOW_SOUND_MS) {
             val ind = independence(bucket[0] + lastBucket[0], bucket[1] + lastBucket[1], bucket[2] + lastBucket[2])
             lastIndependence = ind
-            if (ind > THRESHOLD) {
+            // Only a near-perfect copy counts as one mic: two mics both hearing a loud engine read
+            // 0.15-0.6 (9 Dec: 18 short false "one mic" stretches), a real copy 0.00.
+            if (ind >= COPY_MAX) {
                 differentMs += ms
                 copiedMs = 0
                 if (copied && differentMs >= CLEAR_MS) copied = false
@@ -124,6 +126,9 @@ class TwoMics {
          * mics 0.96–1.0; a -6 dB copy 0.00; a copy with one side saturating 0.01 (0.22 at worst).
          */
         const val THRESHOLD = 0.5
+
+        /** Below this a second is one mic copied: 9 Dec, real copies 0.00 (p25), false alarms 0.15 and up. */
+        const val COPY_MAX = 0.1
 
         /** 0 when one side is the other at any volume, about 1 for two independent mics. */
         fun independence(lr: Double, l2: Double, r2: Double): Double =

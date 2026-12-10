@@ -66,7 +66,7 @@ class MicRolesTest {
     @Test
     fun swappedMicsRevvingNoLongerFilmsForever() {
         // Swapped roles: the back-seat mic is read as the "voice" side. Each throttle opening
-        // makes it stand out from the helmet mic by 10 dB for 3 s of every 4 s.
+        // makes it stand out from the helmet mic by 16 dB for 3 s of every 4 s.
         val gate = SpeechGate()
         val lift = TwoMicLift()
         val guard = LiftGuard()
@@ -76,7 +76,7 @@ class MicRolesTest {
         var speakingAt10s = false
         while (t <= 60_000) {
             val revving = (t / 1_000) % 4 != 0L
-            val voiceDb = if (revving) -20f else -30f
+            val voiceDb = if (revving) -14f else -30f
             val l = lift.onLevels(t, voiceDb, -30f)
             val speaking = gate.onLevel(t, 0f, 50, 6f, voice = 0.05f, liftDb = if (guard.allowed(t)) l else null)
             guard.onChunk(t, 0.05f, speaking)

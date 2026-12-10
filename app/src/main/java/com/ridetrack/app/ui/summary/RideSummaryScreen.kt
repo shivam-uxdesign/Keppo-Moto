@@ -139,17 +139,17 @@ fun RideSummaryScreen(rideId: String, onDone: () -> Unit, onOpenDetail: () -> Un
             Spacer(Modifier.height(24.dp))
             StatRow(
                 listOf(
-                    Stat("Time", Format.duration(ride.durationMillis?.let { (it - ride.stats.breakMillis).coerceAtLeast(0) })),
+                    Stat("Time", Format.duration(ride.durationMillis)),
                     Stat("Avg", Format.speedValue(ride.stats.avgSpeedMps), Units.speedUnit),
                     Stat("Max", Format.speedValue(ride.stats.maxSpeedMps), Units.speedUnit),
                 ),
                 modifier = Modifier.riseIn(1),
             )
-            if (ride.stats.breakMillis >= 60_000) {
+            timeSplit(ride.stats, ride.durationMillis)?.let {
                 Text(
-                    "Plus ${Format.duration(ride.stats.breakMillis)} on breaks",
+                    it,
                     style = RtType.caption,
-                    color = RtColors.TextSecondary,
+                    color = RtColors.TextTertiary,
                     modifier = Modifier.padding(top = 8.dp).riseIn(1),
                 )
             }
@@ -264,4 +264,17 @@ private fun timeRange(ride: Ride): String {
     val end = ride.endTimeMillis
     val start = Format.rideDate(ride.startTimeMillis)
     return if (end != null) "$start – ${Format.timeOfDay(end)}" else start
+}
+
+/** Under the total time: how it split, quietly. Riding always; stopped, breaks and paused only from a minute. */
+internal fun timeSplit(stats: com.ridetrack.telemetry.model.RideStats, totalMillis: Long?): String? {
+    if (totalMillis == null || totalMillis <= 0) return null
+    val paused = (totalMillis - stats.movingMillis - stats.stoppedMillis - stats.breakMillis).coerceAtLeast(0)
+    val parts = listOfNotNull(
+        "Riding ${Format.duration(stats.movingMillis)}",
+        stats.stoppedMillis.takeIf { it >= 60_000 }?.let { "stopped ${Format.duration(it)}" },
+        stats.breakMillis.takeIf { it >= 60_000 }?.let { "breaks ${Format.duration(it)}" },
+        paused.takeIf { it >= 60_000 }?.let { "paused ${Format.duration(it)}" },
+    )
+    return if (parts.size < 2) null else parts.joinToString(" · ")
 }

@@ -34,6 +34,7 @@ import com.ridetrack.app.data.MomentSettings
 import com.ridetrack.telemetry.moments.RollingBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -160,6 +161,17 @@ class MomentRecorder(
     /** Bumped for every new encoder session, so a start can wait for a fresh stream. */
     @Volatile private var encoderSession = 0
     private val analysisExecutor = Executors.newSingleThreadExecutor()
+
+    /**
+     * Writing and joining clips, below the mic's thread: on 9 Dec every lost bit of mic sound
+     * came within 30 s of a save or a join.
+     */
+    private val saving = Executors.newSingleThreadExecutor { r ->
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            r.run()
+        }, "moments-save").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
     private var lastViewfinderMillis = 0L
 
     private val targetRotation get() = if (landscapeMount) Surface.ROTATION_90 else Surface.ROTATION_0
@@ -178,7 +190,7 @@ class MomentRecorder(
             hub.setStatus(MomentStatus.PAUSED, PauseReason.NO_PERMISSION)
             return
         }
-        worker = scope.launch(Dispatchers.IO) { for (r in requests) handle(r) }
+        worker = scope.launch(saving) { for (r in requests) handle(r) }
         watcher = scope.launch {
             var tick = 0
             while (isActive) {
@@ -278,6 +290,8 @@ class MomentRecorder(
         if (trace != null) dewindVad?.close()
         trace?.flush()
         analysisExecutor.shutdown()
+        // A join still running finishes; nothing new starts here.
+        saving.close()
         encoder?.release()
         encoder = null
         buffer.clear()
@@ -587,9 +601,15 @@ class MomentRecorder(
     /** The note for a clip filmed [from]..[to] (wall ms) while the receiver sent one mic on both sides; null if it didn't. */
     private fun oneMicNote(from: Long, to: Long): String? {
         val ms = oneMic.overlap(from, to, System.currentTimeMillis())
-        if (ms <= 0) return null
-        return "one mic: the receiver sent the helmet mic on both sides for ${(ms + 500) / 1000} s of this clip (Mono or Safety Track), so there's no separate engine sound"
+        // Under a second is the edge of a copy, not a copy in this clip.
+        if (ms < 1_000) return null
+        return "one mic: the receiver sent the helmet mic on both sides for ${(ms + 500) / 1000} s of this clip (Mono or Safety Track)" +
+            if (engineMostlyCopied(from, to)) ", so there's no separate engine sound" else "; the engine sound is kept for the rest"
     }
+
+    /** Most of [from]..[to] was one mic copied: its "engine" sound is mostly the voice again, so it isn't kept. */
+    private fun engineMostlyCopied(from: Long, to: Long): Boolean =
+        to > from && oneMic.overlap(from, to, System.currentTimeMillis()) * 2 >= to - from
 
     /** Why a clip has (or hasn't) the engine mic's sound, for the log. */
     private fun engineNote(kept: Boolean): String {
@@ -610,7 +630,9 @@ class MomentRecorder(
         if (!enc.recordingTwo) return log.log(engineNote(false))
         val format = enc.engineFormat ?: return log.log(engineNote(false))
         // A copy of the helmet mic isn't an engine sound: the editor would offer the same sound twice.
-        oneMicNote(fromMicros / 1000, toMicros / 1000)?.let { return log.log("no engine sound for ${clip.name}: $it") }
+        if (engineMostlyCopied(fromMicros / 1000, toMicros / 1000)) {
+            oneMicNote(fromMicros / 1000, toMicros / 1000)?.let { return log.log("no engine sound for ${clip.name}: $it") }
+        }
         runCatching {
             val out = File(clip.parentFile, clip.nameWithoutExtension + ".engine.m4a")
             if (ClipWriter.writeAudio(out, format, buffer.extraBetween(fromMicros, toMicros), fromMicros)) log.log("engine mic kept: ${out.name}")
@@ -897,7 +919,7 @@ class MomentRecorder(
         val prev = lastClip
         lastClip = if (prev != null && start - prev.second < MomentMerge.GAP_MILLIS) prev.first to maxOf(prev.second, end) else start to end
         if (prev == null || start - prev.second >= MomentMerge.GAP_MILLIS) return
-        scope.launch(Dispatchers.IO) {
+        scope.launch(saving) {
             mergeLock.withLock {
                 runCatching { merger.mergeRide(rideId) }
                     .onSuccess { n -> if (n > 0) log.log("continued the last clip: joined ${n + 1} into one video") }
@@ -1132,9 +1154,9 @@ class MomentRecorder(
             ).withWhy(req.why, req.speedMps, oneMicNote(start, start + length))
             )
         repo.add(saved)
-        // The receiver copied the helmet mic while it filmed: that "engine" sound is the voice again.
+        // The receiver copied the helmet mic for most of it: that "engine" sound is the voice again.
         val oneMicNow = oneMicNote(start, start + length)
-        if (oneMicNow != null && l.rec.engineFile.isFile) {
+        if (oneMicNow != null && engineMostlyCopied(start, start + length) && l.rec.engineFile.isFile) {
             l.rec.engineFile.delete()
             log.log("no engine sound for ${file.name}: $oneMicNow")
         }

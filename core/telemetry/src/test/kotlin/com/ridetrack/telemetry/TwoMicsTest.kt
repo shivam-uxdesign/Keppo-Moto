@@ -135,4 +135,14 @@ class TwoMicsTest {
         assertEquals(listOf<Short>(1, 3, 5), l.toList())
         assertEquals(listOf<Short>(2, 4, 6), r.toList())
     }
+
+    @Test
+    fun `two mics both hearing a loud engine are not one mic`() {
+        // 9 Dec: the engine reaching both mics read 0.15-0.6 and was taken for a copy 18 times.
+        val m = TwoMics()
+        feed(m, 12, { noise[it] }, { noise[it] * 0.9 + other[it] * 0.55 })
+        val ind = m.lastIndependence!!
+        assertTrue(ind in 0.15..0.5, "independence $ind")
+        assertFalse(m.copied)
+    }
 }

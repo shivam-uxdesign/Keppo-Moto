@@ -88,7 +88,7 @@ fun HudCard(data: HudData, settings: HudSettings, modifier: Modifier = Modifier)
     ) {
         StatusRow(data, c)
         if (data.voiceOn) VoiceMeter(data, c)
-        data.twoMics?.let { TwoMicMeter(it, c, data.triggers) }
+        data.twoMics?.let { TwoMicMeter(it, c, data.triggers, data.speaking) }
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 Format.speedValue(data.speedMps),
@@ -236,7 +236,7 @@ private fun VoiceMeter(data: HudData, c: HudColors) {
  * an amber line says how to fix it.
  */
 @Composable
-private fun TwoMicMeter(m: com.ridetrack.app.moments.TwoMicLevels, c: HudColors, triggers: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet()) {
+private fun TwoMicMeter(m: com.ridetrack.app.moments.TwoMicLevels, c: HudColors, triggers: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet(), speaking: Boolean = false) {
     val mono = m.kind == com.ridetrack.app.moments.TwoMicKind.MONO
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -244,8 +244,8 @@ private fun TwoMicMeter(m: com.ridetrack.app.moments.TwoMicLevels, c: HudColors,
             contentDescription = "Voice mic ${m.voiceDb.toInt()} dB, engine mic ${m.engineDb.toInt()} dB" + if (mono) ". One mic on both sides (receiver on Mono or Safety Track): set it to Stereo" else ""
         },
     ) {
-        // The mic that set off the recording lights up in its colour.
-        LevelRow("VOICE", m.voiceDb, DarkPalette.primary, c, lit = com.ridetrack.telemetry.model.RideEventType.VOICE in triggers)
+        // The mic that set off the recording lights up in its colour; VOICE also while you're heard talking.
+        LevelRow("VOICE", m.voiceDb, DarkPalette.primary, c, lit = speaking || com.ridetrack.telemetry.model.RideEventType.VOICE in triggers)
         LevelRow("ENGINE", m.engineDb, if (mono) c.muted.copy(alpha = 0.45f) else ENGINE_ORANGE, c, lit = com.ridetrack.telemetry.model.RideEventType.ENGINE_REV in triggers)
         if (mono) Text("One mic on both sides · set receiver to Stereo", style = hudLabel, color = DarkPalette.warning, maxLines = 2)
     }

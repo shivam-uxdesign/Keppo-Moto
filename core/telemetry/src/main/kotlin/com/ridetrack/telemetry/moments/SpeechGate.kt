@@ -86,7 +86,8 @@ class SpeechGate(
             loudMillis >= keepFraction * startMillis
         } else {
             // Measured to the last loud chunk: the short pause after a sound doesn't make it longer.
-            start != null && (lastLoud ?: timeMillis) - start >= startMillis && loudMillis >= startFraction * startMillis
+            start != null && (lastLoud ?: timeMillis) - start >= startMillis && loudMillis >= startFraction * startMillis &&
+                clearlyTalking(recent)
         }
         if (speaking && !wasSpeaking && start != null) {
             sustainedMillis = timeMillis - start
@@ -115,6 +116,24 @@ class SpeechGate(
     }
 
     companion object {
+        /** To start, the voice detector must have passed this much of the last second… */
+        const val START_VOICE_MS = 150L
+        /** …or, with two mics, the helmet mic must stand out this much from the engine mic, at its peak… */
+        const val START_LIFT_DB = 14f
+        /** …and, with two mics, its crisp band this much: the high band alone was wind (9 Dec: 57 starts, none talking). */
+        const val START_HIGH_DB = 22f
+
+        private fun clearlyTalking(recent: Collection<Chunk>): Boolean {
+            val loud = recent.filter { it.loud }
+            if (loud.filter { Rule.VOICE in it.rules }.sumOf { it.len } >= START_VOICE_MS) return true
+            // Two mics: the helmet mic standing out is what tells a voice from wind (9 Dec: talking
+            // peaked at +16…22 dB, wind at +6…12). One mic: the crisp band is all there is (20 Oct:
+            // talking peaked at +10…18 dB, no better than wind), so it stays as it was.
+            val lift = loud.mapNotNull { it.liftDb }.maxOrNull() ?: return true
+            val high = loud.mapNotNull { it.highLiftDb }.maxOrNull() ?: Float.MAX_VALUE
+            return lift >= START_LIFT_DB && high >= START_HIGH_DB
+        }
+
         /** Silero's own default: at or above this, the chunk counts as a voice. */
         const val VOICE_MIN = 0.5f
 
