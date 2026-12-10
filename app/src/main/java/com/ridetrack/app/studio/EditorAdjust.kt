@@ -49,7 +49,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** The Adjust card's tabs. */
-internal val ADJUST_TABS = listOf("Adjust", "WB", "HSL", "Style", "Wheels", "Curves")
+internal val ADJUST_TABS = listOf("Adjust", "Warmth", "Colours", "Look", "Tones", "Curves")
 
 /** One slider of the card: its name, how it reads and writes an [Adjust], and its range (−1..1 or 0..1). */
 private class Knob(val label: String, val get: (Adjust) -> Float, val set: (Adjust, Float) -> Adjust, val signed: Boolean = true)
@@ -107,9 +107,9 @@ internal fun AdjustCardBody(tab: String, a: Adjust, presets: List<AdjustPreset>,
             Spacer(Modifier.height(10.dp))
             Knobs(ADJUST_KNOBS, a, act)
         }
-        "WB" -> Knobs(WB_KNOBS, a, act)
-        "Style" -> Knobs(STYLE_KNOBS, a, act)
-        "HSL" -> {
+        "Warmth" -> Knobs(WB_KNOBS, a, act)
+        "Look" -> Knobs(STYLE_KNOBS, a, act)
+        "Colours" -> {
             var colour by remember { mutableIntStateOf(0) }
             var part by remember { mutableIntStateOf(1) }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -132,7 +132,7 @@ internal fun AdjustCardBody(tab: String, a: Adjust, presets: List<AdjustPreset>,
             val name = "${HslColour.entries[colour].label} ${parts[part].lowercase()}"
             PrecisionDial(v * 100f, -100f..100f, 0.25f, { "${it.roundToInt()}" }, snaps = listOf(0f), onChange = { nv -> act.drag { x -> with(x, nv / 100f) } }, onEnd = { act.end(name) })
         }
-        "Wheels" -> {
+        "Tones" -> {
             var which by remember { mutableIntStateOf(1) }
             val names = listOf("Shadows", "Mid-tones", "Highlights")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { names.forEachIndexed { k, n -> Chip(n, k == which) { which = k } } }

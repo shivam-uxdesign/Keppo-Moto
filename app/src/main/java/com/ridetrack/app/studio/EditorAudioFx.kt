@@ -461,7 +461,7 @@ private fun FxSlider(label: String, value: String, v: Float, range: ClosedFloati
             onValueChange = { onChange(((it / step).roundToInt() * step).coerceIn(range.start, range.endInclusive)) },
             onValueChangeFinished = onEnd,
             valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = RtColors.Primary, inactiveTrackColor = RtColors.SurfaceRaised),
+            colors = studioSlider(),
         )
     }
 }

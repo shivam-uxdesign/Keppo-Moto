@@ -281,6 +281,8 @@ internal class TNode(
     val on: Boolean = false,
     val enabled: Boolean = true,
     val action: (() -> Unit)? = null,
+    /** Shown faded but still tappable: it says why it can't be used. */
+    val dim: Boolean = false,
 )
 
 /**
@@ -322,8 +324,7 @@ internal fun ToolBar(items: List<TNode>, label: String, onClose: () -> Unit) {
 /** A tool's width in the tray and in a selected item's row. */
 internal val TOOL_W = 56.dp
 
-/** The five areas of the editor, always at the bottom while nothing is selected. */
-/** The editor's one row of tools (it scrolls); each opens its own tools above it, or straight away. */
+/** The editor's tools; each opens its card. */
 internal enum class ToolTab(val label: String, val icon: ImageVector) {
     ASK("Ask", Icons.Rounded.AutoAwesome),
     STYLE("Style", Icons.Rounded.Palette),
@@ -338,24 +339,35 @@ internal enum class ToolTab(val label: String, val icon: ImageVector) {
     ADD("Add", Icons.Rounded.Add),
 }
 
+/**
+ * The bar at the bottom while nothing is selected: five, never scrolling, Add first. A group
+ * opens its tools in the same place (‹ goes back); Add and Ask open straight away.
+ */
+internal enum class ToolGroup(val label: String, val icon: ImageVector, val tools: List<ToolTab>) {
+    ADD("Add", Icons.Rounded.Add, listOf(ToolTab.ADD)),
+    LOOK("Look", Icons.Rounded.Palette, listOf(ToolTab.STYLE, ToolTab.FILTERS, ToolTab.ADJUST)),
+    GRAPHICS("Graphics", Icons.Rounded.TextFields, listOf(ToolTab.TEXT, ToolTab.CAPTIONS, ToolTab.ONVIDEO, ToolTab.CUTOUT)),
+    SOUND("Sound", Icons.Rounded.GraphicEq, listOf(ToolTab.SOUND, ToolTab.VOICE)),
+    ASK("Ask", Icons.Rounded.AutoAwesome, listOf(ToolTab.ASK)),
+}
+
 @Composable
-internal fun ToolTabs(selected: ToolTab?, dim: Set<ToolTab> = emptySet(), onSelect: (ToolTab) -> Unit) {
+internal fun ToolTabs(onGroup: (ToolGroup) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 4.dp).border(width = 0.5.dp, color = RtColors.Hairline, shape = RoundedCornerShape(0.dp)).padding(vertical = 4.dp)
-            // fades at the right edge, so it reads as a row that scrolls
-            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-            .drawWithContent { drawContent(); drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(0.82f to Color.Black, 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn) }
-            .horizontalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().padding(top = 4.dp).border(width = 0.5.dp, color = RtColors.Hairline, shape = RoundedCornerShape(0.dp)).padding(vertical = 4.dp),
     ) {
-        ToolTab.entries.forEach { t ->
-            val on = t == selected
+        ToolGroup.entries.forEach { g ->
             Column(
-                Modifier.width(TOOL_W).alpha(if (t in dim) 0.35f else 1f).clickable(role = Role.Tab, onClickLabel = t.label) { onSelect(t) }.padding(vertical = 4.dp),
+                Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = g.label) { onGroup(g) }.padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Icon(t.icon, contentDescription = null, tint = if (on) RtColors.Primary else RtColors.TextTertiary, modifier = Modifier.size(22.dp))
-                Text(t.label, style = RtType.caption, color = if (on) RtColors.TextPrimary else RtColors.TextTertiary)
+                val first = g == ToolGroup.ADD
+                Box(
+                    Modifier.size(if (first) 36.dp else 28.dp).clip(CircleShape).background(if (first) RtColors.TextPrimary else Color.Transparent),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(g.icon, contentDescription = null, tint = if (first) RtColors.Background else RtColors.TextSecondary, modifier = Modifier.size(22.dp)) }
+                Text(g.label, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -364,7 +376,7 @@ internal fun ToolTabs(selected: ToolTab?, dim: Set<ToolTab> = emptySet(), onSele
 @Composable
 internal fun TreeTool(n: TNode, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        modifier.alpha(if (n.enabled) 1f else 0.35f).clickable(enabled = n.enabled, role = Role.Button, onClick = onClick).padding(vertical = 2.dp),
+        modifier.alpha(if (n.enabled && !n.dim) 1f else 0.35f).clickable(enabled = n.enabled, role = Role.Button, onClick = onClick).padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -375,7 +387,7 @@ internal fun TreeTool(n: TNode, modifier: Modifier, onClick: () -> Unit) {
         ) {
             Icon(n.icon, contentDescription = null, tint = if (n.danger) RtColors.Error else RtColors.TextPrimary, modifier = Modifier.size(20.dp))
         }
-        Text(n.label, style = RtType.caption, color = if (n.danger) RtColors.Error else RtColors.TextPrimary, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
+        Text(n.label, style = RtType.caption, color = if (n.danger) RtColors.Error else RtColors.TextPrimary, maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Visible)
     }
 }
 
@@ -410,7 +422,7 @@ internal fun EditorAsk(vm: StudioViewModel, s: StudioState, reply: String?, idea
             Text("✕", style = RtType.bodyStrong, color = RtColors.TextSecondary, modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Close", onClick = onClose).padding(10.dp))
             OutlinedTextField(
                 value = wish, onValueChange = { wish = it.take(300) }, maxLines = 3, enabled = s.planning == null,
-                placeholder = { Text("One clip, no cuts · make it Speedtrap", style = RtType.body, color = RtColors.TextTertiary) },
+                placeholder = { Text("e.g. One clip, no cuts", style = RtType.body, color = RtColors.TextTertiary) },
                 textStyle = RtType.body.copy(color = RtColors.TextPrimary),
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
                 modifier = Modifier.weight(1f).focusRequester(focus),

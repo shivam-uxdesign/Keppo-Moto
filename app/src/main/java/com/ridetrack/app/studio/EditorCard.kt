@@ -57,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -258,7 +260,24 @@ private fun CardTabs(tabs: List<String>, tab: String, onTab: (String) -> Unit, m
             else if (r > scroll.value + view) scroll.animateScrollTo(r - view)
         }
     }
-    Row(modifier.fillMaxWidth().height(44.dp).horizontalScroll(scroll).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.fillMaxWidth().height(44.dp)
+            // Fades at an edge with more tabs past it, so the row reads as one that scrolls.
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val more = scroll.value < scroll.maxValue
+                val less = scroll.value > 0
+                if (more || less) drawRect(
+                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        0f to (if (less) Color.Transparent else Color.Black), 0.1f to Color.Black, 0.86f to Color.Black, 1f to (if (more) Color.Transparent else Color.Black),
+                    ),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                )
+            }
+            .horizontalScroll(scroll).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         tabs.forEachIndexed { i, t ->
             val on = t == tab
             Column(

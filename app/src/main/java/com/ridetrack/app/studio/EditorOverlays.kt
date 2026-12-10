@@ -52,7 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** The Overlays card's tabs: the Share page's designs, then what was on the video before them. */
-internal val OVERLAY_TABS = listOf("Live", "Ride cards", "Details", "Callouts", "Title & stats")
+internal val OVERLAY_TABS = listOf("Live", "Ride cards", "Details", "Callouts", "Title & end card")
 
 /** What the Overlays card changes; the editor turns each into an undoable edit. */
 internal class OverlayActions(
@@ -302,7 +302,7 @@ private fun TitleCardOptions(cs: CardSet, back: TitleBack, titleMs: Long?, act: 
         Slider(
             ms, { ms = it }, valueRange = Cards.MIN_MS.toFloat()..Cards.MAX_MS.toFloat(), steps = 9,
             onValueChangeFinished = { act.titleLength(ms.toLong()) },
-            colors = SliderDefaults.colors(thumbColor = RtColors.Primary, activeTrackColor = RtColors.Primary),
+            colors = studioSlider(),
         )
     }
 }
@@ -323,9 +323,9 @@ private fun EndCardOptions(cs: CardSet, mapOn: Boolean, act: OverlayActions) {
         }
     }
     Spacer(Modifier.height(8.dp))
-    CardText(cs.signOff, "A last line, like \"See you on the next one\"") { t -> act.setCards("Last line") { it.copy(signOff = t) } }
+    CardText(cs.signOff, "Last line, e.g. See you soon") { t -> act.setCards("Last line") { it.copy(signOff = t) } }
     Spacer(Modifier.height(8.dp))
-    CardText(cs.handle, "@handle (your brand kit's when empty)") { t -> act.setCards("Handle") { it.copy(handle = t) } }
+    CardText(cs.handle, "@handle") { t -> act.setCards("Handle") { it.copy(handle = t) } }
     Spacer(Modifier.height(8.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CardOption("Route map behind the numbers", mapOn) { act.setSet(if (mapOn) "No map" else "Map") { it.copy(map = !it.map) } }

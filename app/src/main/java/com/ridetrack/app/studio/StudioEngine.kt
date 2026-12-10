@@ -552,7 +552,7 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
         val ride = samples.toList()
         return RenderInput(
             // Hidden layers, text and stickers stay out of the video.
-            plan = plan.shown(),
+            plan = Stack.normalize(plan).shown(),
             files = files(),
             card = baseCard.copy(title = s.title.ifBlank { baseCard.title }),
             options = s.options,

@@ -51,7 +51,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The Sound card's tabs. */
-internal val SOUND_TABS = listOf("Volume", "Ducking", "Fades", "Voice & engine")
+internal val SOUND_TABS = listOf("Volume", "Lower for voice", "Fades", "Voice & engine")
 
 /** How each ease reads in the card (Smooth first: the one new points get). */
 internal val EASE_ORDER = listOf(Ease.SMOOTH to "Smooth", Ease.LINEAR to "Linear", Ease.IN to "Ease in", Ease.OUT to "Ease out", Ease.HOLD to "Hold")
@@ -108,7 +108,7 @@ internal fun SoundCardBody(
             val v = sel.firstOrNull()?.let { mix.volume(it) } ?: 1f
             PrecisionDial(v * 100f, 0f..150f, 0.25f, { "${it.roundToInt()}%" }, snaps = listOf(100f, 0f), onChange = { nv -> act.dragMix { m -> SoundLines.volume(m, sel.toSet(), nv / 100f) } }, onEnd = { act.end("Volume") })
         }
-        "Ducking" -> {
+        "Lower for voice" -> {
             // The voice itself never dips under the voice.
             val duckable = kinds.filter { SoundLine.of(it) != SoundLine.VOICE }
             Row(verticalAlignment = Alignment.CenterVertically) {

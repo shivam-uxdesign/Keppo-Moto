@@ -39,6 +39,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -47,7 +49,7 @@ import com.ridetrack.app.ui.theme.RtType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal val CUTOUT_TABS = listOf("Cutout", "Background", "Behind you")
+internal val CUTOUT_TABS = listOf("Cutout", "Background")
 
 /** Finding the rider on a clip: working (with how far), or a note on how it went. */
 internal data class CutoutWork(val working: Boolean, val progress: Float = 0f, val note: String? = null)
@@ -57,11 +59,10 @@ internal class CutoutActions(
     val set: (label: String, f: (Cutout?) -> Cutout?) -> Unit,
     /** The same on every clip. */
     val setAll: (label: String, f: (Cutout?) -> Cutout?) -> Unit,
-    val behind: (textId: String, on: Boolean) -> Unit,
     /** Find what's in front on this clip. */
     val find: () -> Unit,
-    /** The cutout's row moved among the timeline's rows (what goes behind you). */
-    val row: (Int) -> Unit,
+    /** Close the card and carry on editing while the cutout is found. */
+    val keepEditing: () -> Unit,
 )
 
 /** How many clips can have a cutout, and how many have one. */
@@ -74,63 +75,85 @@ internal fun CutoutCardBody(
     tab: String,
     cut: Cutout?,
     work: CutoutWork?,
-    /** Where the cutout's row is ([StudioPlan.cutoutRow]). */
-    cutoutRow: Int,
-    texts: List<TextItem>,
+    /** The rider has been found on this clip (its masks are made). */
+    ready: Boolean,
     act: CutoutActions,
     /** The clip's picture and the rider's mask, for the pictures here (null while they load). */
     still: EditorThumbs.CutStill? = null,
     count: CutoutCount = CutoutCount(1, if (cut != null) 1 else 0),
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        when (tab) {
-            "Cutout" -> if (cut == null) Start(act) else {
-                Status(still, work)
+        when {
+            cut == null -> Start(act)
+            // Still finding the rider: only how it's going (the choices come once it's done).
+            !ready -> Finding(still, work, act)
+            tab == "Cutout" -> {
+                Status(still)
                 EdgeControl(cut, act)
-                // The other clips, and taking it off this one: quiet, as they're rarely needed.
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The other clips, and taking it off this one.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (count.withCut < count.clips) Quiet("Cut out every clip") { act.setAll("Cutout on every clip") { c -> c ?: cut.copy(hidden = false) } }
                     if (count.withCut > 1) Quiet("Remove from every clip", danger = true) { act.setAll("Cutouts off") { null } }
                     if (count.withCut <= 1) Quiet("Remove cutout", danger = true) { act.set("Cutout off") { null } }
                 }
-            }
-            "Background" -> {
-                if (cut == null) Start(act) else {
-                    val looks by produceState<Map<CutoutBg, ImageBitmap>>(emptyMap(), still, cut.colour) {
-                        val st = still ?: return@produceState
-                        value = withContext(Dispatchers.Default) { CutoutBg.entries.associateWith { b -> EditorThumbs.look(st, b, cut.colour).asImageBitmap() } }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CutoutBg.entries.forEach { b -> PictureTile(b.label, looks[b], cut.bg == b) { act.set("Background: ${b.label}") { c -> c?.copy(bg = b) } } }
-                    }
-                    if (cut.bg == CutoutBg.COLOUR) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CUT_COLOURS.forEach { k ->
-                            Box(
-                                Modifier.size(32.dp).clip(CircleShape).background(Color(k))
-                                    .border(if (cut.colour == k) 3.dp else 1.dp, if (cut.colour == k) RtColors.Primary else RtColors.Hairline, CircleShape)
-                                    .clickable(role = Role.RadioButton) { act.set("Background colour") { c -> c?.copy(colour = k) } },
-                            )
-                        }
-                    }
-                    if (count.withCut > 1) Quiet("Use this background on every clip") { act.setAll("Background on every clip") { c -> c?.copy(bg = cut.bg, colour = cut.colour) } }
-                }
+                Text("To put things behind you, drag their row below the Cutout row on the timeline.", style = RtType.caption, color = RtColors.TextTertiary)
             }
             else -> {
-                Text("What goes behind you where the cutout plays. On the timeline, drag the Cutout block up or down for the same.", style = RtType.caption, color = RtColors.TextSecondary)
-                val n = CutRow.entries.size
-                listOf(n to "Nothing", n - 1 to "Overlays and live numbers", n - 2 to "Text and overlays", 0 to "Everything, videos on top too").forEach { (row, label) ->
-                    CardOption(label, cutoutRow == row, Modifier.fillMaxWidth()) { act.row(row) }
+                val looks by produceState<Map<CutoutBg, ImageBitmap>>(emptyMap(), still, cut.colour) {
+                    val st = still ?: return@produceState
+                    value = withContext(Dispatchers.Default) { CutoutBg.entries.associateWith { b -> EditorThumbs.look(st, b, cut.colour).asImageBitmap() } }
                 }
-                if (cutoutRow > CutRow.TEXT.ordinal && texts.isNotEmpty()) {
-                    Text("Or just this text:", style = RtType.caption, color = RtColors.TextTertiary)
-                    texts.forEach { t ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("“${t.text}”", style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, modifier = Modifier.weight(1f))
-                            Switch(t.behind, onCheckedChange = { v -> act.behind(t.id, v) }, colors = SwitchDefaults.colors(checkedTrackColor = RtColors.Primary))
-                        }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CutoutBg.entries.forEach { b -> PictureTile(b.label, looks[b], cut.bg == b) { act.set("Background: ${b.label}") { c -> c?.copy(bg = b) } } }
+                }
+                if (cut.bg == CutoutBg.COLOUR) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CUT_COLOURS.forEach { k ->
+                        Box(
+                            Modifier.size(32.dp).clip(CircleShape).background(Color(k))
+                                .border(if (cut.colour == k) 3.dp else 1.dp, if (cut.colour == k) RtColors.Primary else RtColors.Hairline, CircleShape)
+                                .clickable(role = Role.RadioButton) { act.set("Background colour") { c -> c?.copy(colour = k) } },
+                        )
                     }
                 }
+                if (count.withCut > 1) Quiet("Use this background on every clip") { act.setAll("Background on every clip") { c -> c?.copy(bg = cut.bg, colour = cut.colour) } }
             }
+        }
+    }
+}
+
+/**
+ * Finding the rider: a picture of the clip with a sweep over it, how far, and a way back to
+ * editing (it carries on; the timeline's Cutout block shows how far).
+ */
+@Composable
+private fun Finding(still: EditorThumbs.CutStill?, work: CutoutWork?, act: CutoutActions) {
+    val frame = remember(still) { still?.frame?.asImageBitmap() }
+    val failed = work != null && !work.working && work.note != null && work.note != "Found it."
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(96.dp, 150.dp).clip(RoundedCornerShape(10.dp)).background(Checks), contentAlignment = Alignment.Center) {
+            if (frame != null) Image(frame, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(), alpha = 0.6f)
+            if (!failed) {
+                // A slow sweep down the picture while it works.
+                val sweep by androidx.compose.animation.core.rememberInfiniteTransition(label = "sweep").animateFloat(
+                    0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1400), androidx.compose.animation.core.RepeatMode.Reverse), label = "sweepY",
+                )
+                val glow = RtColors.Primary.copy(alpha = 0.45f)
+                Box(Modifier.matchParentSize().drawBehind {
+                    val y = sweep * size.height
+                    drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, glow, Color.Transparent), y - 40f, y + 40f))
+                })
+            }
+            Icon(Icons.Rounded.Person, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(36.dp))
+        }
+        if (failed) {
+            Text(work!!.note!!, style = RtType.body, color = RtColors.TextPrimary, textAlign = TextAlign.Center)
+            Quiet("Try again") { act.find() }
+        } else {
+            val p = work?.progress ?: 0f
+            Text(if (p <= 0f) "Getting ready…" else "Finding you · ${(p * 100).toInt()}%", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+            LinearProgressIndicator(progress = { p }, Modifier.fillMaxWidth(0.7f), color = RtColors.Primary, trackColor = RtColors.Hairline, drawStopIndicator = {})
+            Text("About 5 s for every second of clip, the first time. It carries on while you edit.", style = RtType.caption, color = RtColors.TextTertiary, textAlign = TextAlign.Center)
+            Quiet("Keep editing") { act.keepEditing() }
         }
     }
 }
@@ -151,30 +174,16 @@ private fun Start(act: CutoutActions) {
     }
 }
 
-/** The rider as found, and how the finding is going. */
+/** The rider as found. */
 @Composable
-private fun Status(still: EditorThumbs.CutStill?, work: CutoutWork?) {
+private fun Status(still: EditorThumbs.CutStill?) {
     val rider = remember(still) { still?.let { EditorThumbs.rider(it).asImageBitmap() } }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(
-            Modifier.size(56.dp, 72.dp).clip(RoundedCornerShape(8.dp)).background(Checks),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(Modifier.size(56.dp, 72.dp).clip(RoundedCornerShape(8.dp)).background(Checks), contentAlignment = Alignment.Center) {
             if (rider != null && still?.mask != null) Image(rider, contentDescription = "What's cut out", contentScale = ContentScale.Fit, modifier = Modifier.padding(4.dp))
             else Icon(Icons.Rounded.Person, contentDescription = null, tint = RtColors.TextTertiary)
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            when {
-                work?.working == true -> {
-                    Text(if (work.progress <= 0f) "Getting ready…" else "Finding what's in front · ${(work.progress * 100).toInt()}%", style = RtType.body, color = RtColors.TextPrimary)
-                    LinearProgressIndicator(progress = { work.progress }, Modifier.fillMaxWidth(), color = RtColors.Primary, trackColor = RtColors.Hairline, drawStopIndicator = {})
-                    Text("The first time takes about 5 s for every second of clip. It's saved after.", style = RtType.caption, color = RtColors.TextTertiary)
-                }
-                work?.note != null && work.note != "Found it." -> Text(work.note, style = RtType.body, color = RtColors.TextPrimary)
-                still?.mask != null -> Text("Cut out", style = RtType.body, color = RtColors.TextPrimary)
-                else -> Text("Getting the picture…", style = RtType.body, color = RtColors.TextSecondary)
-            }
-        }
+        Text("You're cut out. Change the background, or move rows behind you on the timeline.", style = RtType.body, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
     }
 }
 
@@ -190,7 +199,7 @@ private fun EdgeControl(cut: Cutout, act: CutoutActions) {
         Slider(
             soft, { soft = it }, Modifier.fillMaxWidth(),
             onValueChangeFinished = { act.set("Edge") { c -> c?.copy(soft = soft) } },
-            colors = SliderDefaults.colors(thumbColor = RtColors.Primary, activeTrackColor = RtColors.Primary),
+            colors = studioSlider(),
         )
     }
 }
@@ -213,12 +222,14 @@ internal fun PictureTile(label: String, picture: ImageBitmap?, on: Boolean, modi
     }
 }
 
-/** A quiet text action. */
+/** A secondary action: an outlined button (the card's main choices are tiles; on/off are switches). */
 @Composable
 internal fun Quiet(label: String, danger: Boolean = false, onClick: () -> Unit) {
+    val ink = if (danger) RtColors.Error else RtColors.TextPrimary
     Text(
-        label, style = RtType.button, color = if (danger) RtColors.Error else RtColors.Primary,
-        modifier = Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp, horizontal = 6.dp),
+        label, style = RtType.button, color = ink, maxLines = 1,
+        modifier = Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp)).border(1.dp, if (danger) RtColors.Error.copy(alpha = 0.6f) else RtColors.Outline, RoundedCornerShape(20.dp))
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp, horizontal = 14.dp),
     )
 }
 

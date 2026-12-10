@@ -216,16 +216,56 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.asComposeRenderEffect
 
+/** Block names on the timeline: a little larger and firmer than captions, to read at a glance. */
+internal val BLOCK_LABEL = RtType.caption.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+
+/** Each kind of block's own colour on the timeline (never two alike). */
+internal object BlockColors {
+    val CAPTION = Color(0x5560A5FA)
+    val TEXT = Color(0x55FFC83D)
+    val OVERLAY = Color(0x55F472B6)
+    val LAYER = Color(0x55FB923C)
+    val LIVE = Color(0x55A78BFA)
+    val CUTOUT = Color(0x552DD4BF)
+    val ADJUST = Color(0x5594A3B8)
+}
+
 /** A track's switch on its row: off = hidden (eye) or muted (speaker). */
 internal class RowToggle(val off: Boolean, val sound: Boolean, val flip: () -> Unit)
 
 /** A group of timeline rows, [count] high, named on the left (or its eye or speaker). Nothing at all when empty. */
 @Composable
-internal fun Rows(count: Int, name: String, icon: ImageVector, toggle: RowToggle? = null, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+internal fun Rows(
+    count: Int, name: String, icon: ImageVector, toggle: RowToggle? = null,
+    /** A row of the stack: hold its name and drag up or down; gets how many rows it moved (negative: up). */
+    move: ((Int) -> Unit)? = null,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) {
     if (count <= 0) return
-    Box(Modifier.fillMaxWidth().height(ROW * count)) {
+    var dy by remember { mutableFloatStateOf(0f) }
+    var held by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    // A row is ROW high with 3 dp between rows (the timeline's column spacing).
+    val stepPx = with(density) { (ROW + 3.dp).toPx() }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val moveNow by rememberUpdatedState(move)
+    Box(
+        Modifier.fillMaxWidth().height(ROW * count)
+            .zIndex(if (held) 5f else 0f)
+            .graphicsLayer { translationY = dy; if (held) { shadowElevation = 8.dp.toPx(); alpha = 0.92f } },
+    ) {
         content()
-        RowName(name, icon, toggle)
+        RowName(
+            name, icon, toggle,
+            drag = if (move == null) null else Modifier.pointerInput(Unit) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { held = true; dy = 0f; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) },
+                    onDragEnd = { val n = (dy / stepPx).roundToInt(); held = false; dy = 0f; if (n != 0) moveNow?.invoke(n) },
+                    onDragCancel = { held = false; dy = 0f },
+                ) { ch, amount -> ch.consume(); dy += amount.y }
+            },
+            held = held,
+        )
     }
 }
 
@@ -250,7 +290,7 @@ internal const val FAST_PX_PER_MS = 0.6f
 
 /** The fixed column of row names: an icon over the row's left edge, named for TalkBack. */
 @Composable
-internal fun RowName(name: String, icon: ImageVector, toggle: RowToggle? = null) {
+internal fun RowName(name: String, icon: ImageVector, toggle: RowToggle? = null, drag: Modifier? = null, held: Boolean = false) {
     val left = LocalRowLeft.current
     Box(
         Modifier
@@ -258,7 +298,8 @@ internal fun RowName(name: String, icon: ImageVector, toggle: RowToggle? = null)
             .zIndex(4f)
             .width(ROW_NAME_W)
             .fillMaxHeight()
-            .background(RtColors.Background)
+            .background(if (held) RtColors.SurfaceRaised else RtColors.Background)
+            .then(drag ?: Modifier)
             .then(
                 if (toggle == null) Modifier.semantics { contentDescription = name }
                 else Modifier.clickable(role = Role.Switch, onClickLabel = if (toggle.off) (if (toggle.sound) "Unmute $name" else "Show $name") else (if (toggle.sound) "Mute $name" else "Hide $name"), onClick = toggle.flip)
@@ -266,13 +307,19 @@ internal fun RowName(name: String, icon: ImageVector, toggle: RowToggle? = null)
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // Tracks that can be switched off show the switch (eye or speaker), as in Edits; the rest keep their icon.
-        val shown = when {
-            toggle == null -> icon
-            toggle.sound -> if (toggle.off) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp
-            else -> if (toggle.off) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility
+        // What the row holds (its icon), and over it the switch (eye or speaker) for rows that have one.
+        val tint = if (toggle?.off == true) RtColors.TextTertiary else RtColors.TextSecondary
+        if (toggle == null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Icon(icon, contentDescription = null, tint = RtColors.TextSecondary, modifier = Modifier.size(14.dp))
+            val sw = when {
+                toggle.sound -> if (toggle.off) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp
+                else -> if (toggle.off) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility
+            }
+            Icon(sw, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
         }
-        Icon(shown, contentDescription = null, tint = if (toggle?.off == true) RtColors.TextTertiary else RtColors.TextSecondary, modifier = Modifier.size(16.dp))
+        // A row that moves: a grip line at its left edge.
+        if (drag != null) Box(Modifier.align(Alignment.CenterStart).padding(start = 2.dp).width(2.dp).height(16.dp).clip(RoundedCornerShape(1.dp)).background(RtColors.Outline))
     }
 }
 
@@ -300,6 +347,8 @@ internal fun TrackBlock(
     trim: TimelinePick? = null,
     /** A small picture of what the block is (a ride card, the cut-out rider), before its name. */
     thumb: androidx.compose.ui.graphics.ImageBitmap? = null,
+    /** What kind of thing it is, before its name when there's no picture. */
+    icon: ImageVector? = null,
     onDrop: ((deltaMs: Long, rows: Int) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
@@ -323,7 +372,7 @@ internal fun TrackBlock(
             .zIndex(if (held) 1f else 0f)
             .width(with(density) { (map.xEnd(startMs + durMs.coerceAtLeast(200)) - map.x(startMs)).toDp() }).height(ROW - 4.dp)
             .graphicsLayer {
-                alpha = if (hidden && !held) 0.45f else 1f
+                alpha = if (hidden && !held) 0.3f else 1f
                 if (held) { scaleY = 1.08f; shadowElevation = 8.dp.toPx() }
             }
             .clip(RoundedCornerShape(6.dp)).background(color)
@@ -392,8 +441,9 @@ internal fun TrackBlock(
                 thumb, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                 modifier = Modifier.padding(vertical = 3.dp).size(ROW - 10.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.25f)),
             )
+            else if (icon != null) Icon(icon, contentDescription = null, tint = RtColors.TextPrimary, modifier = Modifier.size(14.dp))
             if (hidden) Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hidden", tint = RtColors.TextPrimary, modifier = Modifier.size(12.dp))
-            Text(label, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, style = BLOCK_LABEL, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     // Selected: a handle at each edge, its touch area outside the block so the middle stays free to drag.

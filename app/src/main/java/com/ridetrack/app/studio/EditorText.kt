@@ -140,10 +140,10 @@ private fun CaptionGlyph(k: CaptionKind) {
 internal enum class CaptionTab { LOOK, WORDS }
 
 /** The Captions card's tabs. */
-internal val CAPTION_TABS = listOf("Style", "Font", "Colour", "Position", "Words")
+internal val CAPTION_TABS = listOf("Look", "Font", "Colour", "Position", "Words")
 
 /** The tab a caption tool opens on: the look's first, or the words. */
-internal fun captionCardTab(t: CaptionTab) = if (t == CaptionTab.LOOK) "Style" else "Words"
+internal fun captionCardTab(t: CaptionTab) = if (t == CaptionTab.LOOK) "Look" else "Words"
 
 /**
  * Captions in a half card, the video in view above. Style: the kind, words lighting up, a band,
@@ -165,7 +165,7 @@ internal fun CaptionsCard(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Only styles with something behind the words have a background colour.
             val kind = if (look.kind == CaptionKind.STYLE) plan.vibe.spec.caption else look.kind
-            if (tab == "Style") {
+            if (tab == "Look") {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CaptionKind.entries.forEach { k ->
                         val on = look.kind == k
@@ -271,6 +271,10 @@ internal fun CaptionsCard(
     }
 }
 
+/** The one slider look in the editor: white knob, marigold fill. */
+@Composable
+internal fun studioSlider() = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = RtColors.Primary, inactiveTrackColor = RtColors.SurfaceRaised)
+
 @Composable
 internal fun LabelledSlider(label: String, value: String, v: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit, onEnd: () -> Unit) {
     Column {
@@ -283,7 +287,7 @@ internal fun LabelledSlider(label: String, value: String, v: Float, range: Close
             onValueChange = { onChange((it * 20).roundToInt() / 20f) },
             onValueChangeFinished = onEnd,
             valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = RtColors.Primary, inactiveTrackColor = RtColors.SurfaceRaised),
+            colors = studioSlider(),
         )
     }
 }

@@ -70,7 +70,7 @@ private fun PanelHead(title: String, value: String?, onBack: () -> Unit) {
 }
 
 @Composable
-private fun sliderColors() = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = RtColors.Primary, inactiveTrackColor = RtColors.SurfaceRaised)
+private fun sliderColors() = studioSlider()
 
 /** A round choice with a word under it (presets, adjustments, curves). */
 @Composable

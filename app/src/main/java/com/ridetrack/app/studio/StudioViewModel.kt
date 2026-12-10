@@ -958,7 +958,7 @@ class StudioViewModel(
     private fun putInEditor(sc: Script, label: String): Boolean {
         val h = history ?: return false
         val piece = engine.pieces(listOf(sc), _state.value.options).firstOrNull() ?: return false
-        h.apply(TimelineEdits.liftTexts(piece.plan) { newTextId() }, label)
+        h.apply(Stack.normalize(TimelineEdits.liftTexts(piece.plan) { newTextId() }), label)
         _state.update { it.copy(script = sc, pick = null) }
         publish(reload = true)
         return true
@@ -1335,7 +1335,7 @@ class StudioViewModel(
         val st = _state.value
         val label = if (st.options.introOn) st.label.takeIf { st.series.isNotBlank() } else st.label
         val start = TimelineEdits.liftOpener(draft ?: TimelineEdits.liftTexts(plan) { newTextId() }, label, st.hookLine) { newTextId() }
-        history = EditHistory(TrackEdits.withEngine(start, engine) { newId("e") })
+        history = EditHistory(Stack.normalize(TrackEdits.withEngine(start, engine) { newId("e") }))
         val saved = c.savedClips.clips.value.associate { "saved:${it.id}" to c.savedClips.thumb(it.id).takeIf(File::isFile) }
         _state.update { it.copy(step = StudioStep.EDIT, pick = null, footage = footage(), thumbs = it.thumbs + saved, engineFiles = engine) }
         // Good parts the Reel left out: say so once, so they're easy to find (Add › Clips lists them).
@@ -1407,7 +1407,7 @@ class StudioViewModel(
     fun change(label: String = "Change", f: (StudioPlan) -> StudioPlan) {
         val h = history ?: return
         val raw = f(h.current)
-        val kept = Cutouts.clampAll(raw)
+        val kept = Stack.normalize(Stack.placeNewItems(Cutouts.clampAll(raw)) { k -> lastRow[k] })
         h.apply(kept, label)
         if (Cutouts.count(kept) < Cutouts.count(raw)) say("Its cutout had nothing left in the clip, so it's gone · Undo brings it back")
         publish(reload = true)
@@ -1511,7 +1511,7 @@ class StudioViewModel(
 
     fun detach(i: Int) {
         val id = newId("d")
-        change("Detach sound") { TrackEdits.detach(it, i, id) }
+        change("Split sound") { TrackEdits.detach(it, i, id) }
         _state.update { it.copy(pick = TimelinePick.Audio(id)) }
     }
 
@@ -1537,7 +1537,7 @@ class StudioViewModel(
     fun drag(f: (StudioPlan) -> StudioPlan) {
         val h = history ?: return
         val from = dragFrom ?: h.current.also { dragFrom = it }
-        h.preview(Cutouts.clampAll(f(from)))
+        h.preview(Stack.normalize(Cutouts.clampAll(f(from))))
         publish(reload = false)
     }
 
@@ -1551,7 +1551,20 @@ class StudioViewModel(
         publish(reload = true)
     }
 
-    fun pick(p: TimelinePick?) = _state.update { it.copy(pick = p) }
+    /** The row of each kind last touched: new items of that kind go near it ([Stack.placeNew]). */
+    private val lastRow = HashMap<RowKind, String>()
+
+    fun pick(p: TimelinePick?) {
+        history?.current?.let { plan ->
+            when (p) {
+                is TimelinePick.Text -> Stack.rowOf(plan, RowKind.TEXT, p.id)?.let { lastRow[RowKind.TEXT] = it }
+                is TimelinePick.Sticker -> Stack.rowOf(plan, RowKind.OVERLAYS, p.id)?.let { lastRow[RowKind.OVERLAYS] = it }
+                is TimelinePick.Layer -> Stack.rowOf(plan, RowKind.LAYERS, p.id)?.let { lastRow[RowKind.LAYERS] = it }
+                else -> {}
+            }
+        }
+        _state.update { it.copy(pick = p) }
+    }
     /** Takes back the last change; returns its name for the editor's banner. */
     fun undo(): String? = history?.undo().also { _state.update { it.copy(pick = null) }; publish(reload = true) }
     fun redo(): String? = history?.redo().also { _state.update { it.copy(pick = null) }; publish(reload = true) }

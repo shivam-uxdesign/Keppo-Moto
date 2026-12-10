@@ -183,7 +183,7 @@ internal fun TextCardBody(t: TextItem, vibe: Vibe, tab: String, edit: (label: St
             var op by remember(t.id) { mutableFloatStateOf(t.opacity) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Opacity", style = RtType.body, color = RtColors.TextPrimary, modifier = Modifier.width(80.dp))
-                Slider(op, { op = it; onOpacity(it) }, Modifier.weight(1f), valueRange = 0.1f..1f, onValueChangeFinished = onOpacityEnd, colors = SliderDefaults.colors(thumbColor = RtColors.Primary, activeTrackColor = RtColors.Primary))
+                Slider(op, { op = it; onOpacity(it) }, Modifier.weight(1f), valueRange = 0.1f..1f, onValueChangeFinished = onOpacityEnd, colors = studioSlider())
                 Text("${(op * 100).roundToInt()}%", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.width(44.dp))
             }
             if (t.effect != TextEffect.NONE && t.look == TextLook.STYLE) Text("Effects use letters of their own: the look is Plain.", style = RtType.caption, color = RtColors.TextTertiary)

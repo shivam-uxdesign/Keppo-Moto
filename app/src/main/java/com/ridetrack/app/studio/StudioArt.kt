@@ -272,6 +272,17 @@ class StudioArt(
         edge(f)?.let { transition(c, f, it) }
     }
 
+    /** The speed badge (or the dash with its rev bar) on its own: the Live row draws it in the stack. */
+    fun drawSpeed(c: Canvas, f: FrameAt, kmh: Int, clock: String, rev: Float?, speedDash: Boolean) {
+        val design = if (speedDash) Vibe.SPEEDTRAP else Vibe.VLOG
+        inAccentOf(f.vibe, design) { speedBadge(c, design, kmh, clock, rev) }
+    }
+
+    /** The captions on their own, in front of everything else. */
+    fun drawCaptions(c: Canvas, f: FrameAt, lines: List<CaptionLine>, look: CaptionLook) {
+        caption(c, f.vibe, lines, tq(f.vibe, f.localMs.toFloat()), look)
+    }
+
     /** What the first seconds say: a small title label (Film: the ride's date) and a hook line, readable with the sound off. */
     data class Opener(val label: String?, val hookLine: String?, val date: String? = null)
 
@@ -1642,7 +1653,8 @@ class StudioArt(
             p.reset(); type(orbitron, Tok.LABEL, Tok.WHITE, Paint.Align.LEFT, Tok.TRACK_CAPS); ink(Tok.WHITE, 1f)
             c.drawText(label.uppercase(), l + Tok.SP_M * s, mid(tt + tagH / 2 + Tok.RULE_S * s / 2), p)
         }
-        below?.let { smallLabel(c, Vibe.SPEEDTRAP, it, if (left) x else cx, top + blockH + Tok.SP_L * s, fade, align) }
+        // Its centre a full label's height below the block, so it never touches the last row.
+        below?.let { smallLabel(c, Vibe.SPEEDTRAP, it, if (left) x else cx, top + blockH + Tok.SP_L * s + Tok.LABEL * s / 2, fade, align) }
         fade = 1f
     }
 

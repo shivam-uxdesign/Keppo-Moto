@@ -21,7 +21,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** The Sound card's tabs: it works on one sound (the one selected on the timeline). */
-internal val SOUND_ITEM_TABS = listOf("Volume", "Audio FX", "Ducking", "Add")
+internal val SOUND_ITEM_TABS = listOf("Volume", "Audio FX", "Lower for voice", "Add")
 
 /** The one sound the Sound card is on. */
 internal sealed interface SoundTarget {
@@ -81,17 +81,17 @@ internal fun SoundItemBody(
 ) {
     when (tab) {
         "Audio FX" -> { AudioFxTab(target, vm, s, plan, posMs, onCompare, act.seek, onNote); return }
-        "Ducking" -> SoundCardBody("Ducking", plan, kinds, posMs, act)
+        "Lower for voice" -> SoundCardBody("Lower for voice", plan, kinds, posMs, act)
         "Add" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CardOption("Music or a sound from your phone", false, Modifier.fillMaxWidth(), onClick = onAddMusic)
             if (s.engineFiles.isNotEmpty() && plan.audio.none { it.kind == TrackKind.ENGINE }) {
                 CardOption("Engine sound from the second mic", false, Modifier.fillMaxWidth()) { vm.addEngine() }
             }
-            Text("A clip's own sound: select the clip, then Detach sound. It can then run past its cut.", style = RtType.caption, color = RtColors.TextSecondary)
+            Text("A clip's own sound: select the clip, then Split sound. It can then run past its cut.", style = RtType.caption, color = RtColors.TextSecondary)
         }
         else -> VolumeTab(target, vm, s, plan, posMs)
     }
-    if (target == null && tab != "Ducking" && tab != "Add") {
+    if (target == null && tab != "Lower for voice" && tab != "Add") {
         Text("Tap a sound on the timeline: a clip, a song, the engine or a voice-over.", style = RtType.caption, color = RtColors.TextSecondary)
     }
     // Reel-wide voice and engine lines from before: they still play; they can go, not be edited.

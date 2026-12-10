@@ -209,7 +209,7 @@ fun StudioSettingsScreen(onBack: () -> Unit) {
                 SwitchLine("Brand kit on the video", "Your logo, handle and font", o.brand) { v -> set { it.copy(brand = v) } }
                 // Graphics live in one place: the editor's On the video. Here, only what new Reels start with.
                 Text("On the video: ${Overlays.summary(o, prefs.gaugeByDefault, prefs.leanByDefault)}", style = RtType.body, color = RtColors.TextPrimary)
-                Text("Change it in any Reel: Style › On the video › Use for new Reels", style = RtType.caption, color = RtColors.TextSecondary)
+                Text("Change it in any Reel: Graphics › Overlays › Use for new Reels", style = RtType.caption, color = RtColors.TextSecondary)
             }
             Group("Music") {
                 LinkLine(if (music == null) "Add it in Instagram" else "♪ ${music!!.second}", if (music == null) "Its library is licensed and current" else "Dips while you talk") { pickSong.launch(arrayOf("audio/*")) }

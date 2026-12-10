@@ -57,6 +57,12 @@ object CutoutMasks {
     private fun file(context: Context, k: String) = File(File(context.cacheDir, "cutout").apply { mkdirs() }, "$k.mask")
 
     /** The masks for [uri] from [fromMs] to [toMs] of the clip, if they've been made. */
+    /** True when the masks for this stretch are made (in memory or saved), without reading them. */
+    fun has(context: Context, uri: Uri, fromMs: Long, toMs: Long): Boolean {
+        val k = key(uri, fromMs, toMs)
+        return synchronized(memory) { memory.containsKey(k) } || file(context, k).isFile
+    }
+
     fun cached(context: Context, uri: Uri, fromMs: Long, toMs: Long): MaskTrack? {
         val k = key(uri, fromMs, toMs)
         synchronized(memory) { memory[k] }?.let { return it }

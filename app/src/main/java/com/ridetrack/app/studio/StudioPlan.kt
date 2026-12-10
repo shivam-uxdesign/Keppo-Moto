@@ -324,8 +324,10 @@ data class TextItem(
     val opacity: Float = 1f,
     /** A shadow, neon or glow round the letters (on every look but the style's own). */
     val effect: TextEffect = TextEffect.NONE,
-    /** Behind the rider, on clips with a cutout. */
+    /** Behind the rider, on clips with a cutout (Reels made before rows: see [Stack.legacy]). */
     val behind: Boolean = false,
+    /** Its row in the stack ([StudioPlan.rows]); null until placed. */
+    val row: String? = null,
 )
 
 /** What sits round the letters of timeline text. */
@@ -413,6 +415,8 @@ data class StickerItem(
     val text: String = "",
     /** Hidden by the rider: kept on the timeline, left out of the preview and the made video. */
     val hidden: Boolean = false,
+    /** Its row in the stack ([StudioPlan.rows]); null until placed. */
+    val row: String? = null,
 )
 
 /** How a layer's corners are cut. */
@@ -447,6 +451,8 @@ data class LayerItem(
     val hidden: Boolean = false,
     /** Its own adjustments (light, colour…); null = none. */
     val adjust: Adjust? = null,
+    /** Its row in the stack ([StudioPlan.rows]); null until placed. */
+    val row: String? = null,
 ) {
     val endMs: Long get() = startMs + durMs
 }
@@ -614,6 +620,8 @@ data class StudioPlan(
     val sound: SoundShape = SoundShape(),
     /** The style asks for the title behind the rider on the first clip: offered once Studio finds the rider ([StyleCutouts]). */
     val offerBehind: Boolean = false,
+    /** The timeline's stack, front first ([Stack]); empty for Reels made before it ([Stack.legacy]). */
+    val rows: List<StackRow> = emptyList(),
 ) {
     val totalMs: Long = segments.sumOf { it.durMs }
     /** The clips the rider chose (the loop tail and the flash-forward teaser are not among them). */

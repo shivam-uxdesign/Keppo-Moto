@@ -117,8 +117,8 @@ class StudioRenderer(private val context: Context) {
         prepared = withContext(Dispatchers.Default) { preparedFor(input, make = true) }
         val extras = input.music != null || input.voice != null || plan.audio.isNotEmpty() || plan.layers.any { it.volume > 0f }
         val hasLayers = plan.layers.isNotEmpty()
-        // Videos on top behind the rider: only the frame-by-frame way can put them under the cutout.
-        val layersUnder = hasLayers && Cutouts.count(plan) > 0 && Cutouts.behind(plan, CutRow.LAYERS)
+        // Videos on top below another row: only the frame-by-frame way can put them in order.
+        val layersUnder = hasLayers && !Stack.layersOnTop(Stack.normalize(plan), input.options)
         val first = if (hasLayers && !layersUnder) LayerMode.COMPOSITE else if (hasLayers) LayerMode.DRAWN else LayerMode.NONE
         val simple = if (hasLayers) LayerMode.DRAWN else LayerMode.NONE
         val attempts = listOfNotNull(
@@ -572,7 +572,7 @@ class StudioRenderer(private val context: Context) {
         val overlay = SegmentOverlay(overlayBitmap(art.w, art.h), clock) { c, localMs ->
             val live = liveAt(localMs)
             // Layers drawn frame by frame (the slower way) go under the text.
-            ReelOverlay.draw(c, art, plan, i, localMs, dur, input, live, voLines, { lc, global -> drawer?.draw(lc, global) }, skipBehind = cutOn(localMs))
+            ReelOverlay.draw(c, art, plan, i, localMs, dur, input, live, voLines, ReelOverlay.Layers { lc, global, row -> drawer?.draw(lc, global, row) }, skipBehind = cutOn(localMs))
         }
         val video = ArrayList<Effect>()
         // Speed first, so everything after sees the Reel's own time.
@@ -608,10 +608,10 @@ class StudioRenderer(private val context: Context) {
         if (Adjusts.touches(plan, i, segStart, dur)) video += AdjustEffect { us -> Adjusts.at(plan, i, segStart + clock.localMs(us)) }
         // Cutout: the background changed, the "behind" text drawn there, the rider on top.
         if (cut != null && cutTrack != null) {
-            val behind = Cutouts.anyBehind(plan, o, segStart, segStart + dur)
+            val behind = ReelOverlay.anyBehind(plan, o, segStart, segStart + dur)
             video += CutoutLookEffect(cut, if (behind) { c: Canvas, us: Long ->
                 val local = clock.localMs(us)
-                if (cutOn(local)) ReelOverlay.drawBehind(c, art, plan, segStart + local, input, liveAt(local)) { lc, global -> drawer?.draw(lc, global) }
+                if (cutOn(local)) ReelOverlay.drawBehind(c, art, plan, segStart + local, input, liveAt(local), ReelOverlay.Layers { lc, global, row -> drawer?.draw(lc, global, row) })
             } else null)
         }
         video += OverlayEffect(listOf(overlay))

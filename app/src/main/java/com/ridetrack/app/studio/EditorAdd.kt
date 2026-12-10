@@ -46,10 +46,10 @@ import com.ridetrack.app.ui.theme.RtColors
 import com.ridetrack.app.ui.theme.RtType
 import java.util.Locale
 
-internal val ADD_TABS = listOf("Clips", "Over the video", "Marker")
+internal val ADD_TABS = listOf("Clips", "Video on top", "Marker")
 
 /** The Add card's tab for [what]. */
-internal fun addTab(what: AddWhat): String = when (what) { AddWhat.LAYER -> "Over the video"; else -> "Clips" }
+internal fun addTab(what: AddWhat): String = when (what) { AddWhat.LAYER -> "Video on top"; else -> "Clips" }
 
 /**
  * The Add card: clips from the phone or from the rides and saved clips (found by what was said),
