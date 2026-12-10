@@ -288,6 +288,8 @@ data class StudioOptions(
     /** The Share page's live design on every clip (null = none: Reels made before overlays), and what it shows. */
     val live: com.ridetrack.app.share.MomentLayout? = null,
     val liveFields: Set<com.ridetrack.app.share.MomentField> = com.ridetrack.app.share.MomentField.DEFAULT,
+    /** What the title and end cards say and how they sit (the Title & end card sheet). */
+    val cardSet: CardSet = CardSet(),
 ) {
     /** The title card plays: the rider's choice (On the video), whatever the style. */
     val introOn: Boolean get() = intro

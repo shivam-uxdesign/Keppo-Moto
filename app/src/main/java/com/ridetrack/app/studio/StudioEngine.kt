@@ -674,6 +674,11 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             subtitle = "$day · $km ${Units.distanceUnit} · $min min",
             route = norm,
             stats = listOf(km to Units.distanceUnit, "${Units.fromKmh(topKmh)}" to "top ${Units.speedUnit}", "$min" to "minutes", "$moments" to "moments"),
+            facts = mapOf(
+                CardFact.DISTANCE to (km to Units.distanceUnit), CardFact.TOP to ("${Units.fromKmh(topKmh)}" to "top ${Units.speedUnit}"),
+                CardFact.TIME to ("$min" to "minutes"), CardFact.MOMENTS to ("$moments" to "moments"),
+            ),
+            day = day,
         )
     }
 

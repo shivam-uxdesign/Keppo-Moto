@@ -1159,8 +1159,11 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             }
         }
         // ---- transport: play, the time, split, undo (hold: history) and redo
+        // A full card shows its own play and time (its scrub bar): not twice.
+        val cardPlays = !finding && !asking && reelTab == null &&
+            ((card != null && s.pick is TimelinePick.Text) || card?.first == "Transform" || overlaysTab != null || styleOpen || filterOpen || adding != null || cutsOpen)
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            SmallIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play") { if (playing) active.pause() else active.play() }
+            if (!cardPlays) SmallIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play") { if (playing) active.pause() else active.play() }
             // ◆ only for a video on top (the one item with movement points): a point at the playhead; hold to clear them.
             (s.pick as? TimelinePick.Layer)?.let { lp ->
                 val keyed = plan.layers.firstOrNull { it.id == lp.id }?.keys?.isNotEmpty() == true
@@ -1172,7 +1175,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     contentAlignment = Alignment.Center,
                 ) { Text("◆", style = RtType.bodyStrong, color = if (keyed) RtColors.Primary else RtColors.TextPrimary) }
             }
-            TimeLabel({ pos }, plan.totalMs, Modifier.weight(1f))
+            if (cardPlays) Spacer(Modifier.weight(1f)) else TimeLabel({ pos }, plan.totalMs, Modifier.weight(1f))
             // Undo; hold it for the history.
             Box(
                 Modifier.size(40.dp).clip(CircleShape).combinedClickable(
@@ -1400,8 +1403,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                             .padding(horizontal = 1.dp).clip(RoundedCornerShape(6.dp))
                                             .background(RtColors.SurfaceRaised)
                                             .then(if (selected) Modifier.border(2.dp, RtColors.Primary, RoundedCornerShape(6.dp)) else Modifier)
-                                            .clickable(enabled = isClip, role = Role.Button) {
+                                            .clickable(enabled = isClip || seg is TitleSegment || seg is StatsSegment, role = Role.Button) {
                                                 when {
+                                                    !isClip -> overlaysTab = "Title & stats"
                                                     many != null -> vm.pick(TimelinePick.Clips(if (i in many) many - i else many + i).takeIf { it.indices.isNotEmpty() })
                                                     else -> vm.pick(if (selected) null else TimelinePick.Clip(i))
                                                 }
@@ -2115,7 +2119,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 addCallout = { k -> tick(); vm.addSticker(k); flash = "${k.label} added at the playhead" },
                                 setSet = { label, f -> tick(); vm.setOverlays(label, f) },
                                 useForNew = { vm.useOverlaysForNew(); flash = "New Reels start with these" },
+                                setCards = { label, f -> vm.setCards(f); flash = label },
+                                titleLength = { ms -> tick(); vm.titleLength(ms) },
                             ),
+                            titleMs = plan.segments.firstOrNull { it is TitleSegment }?.durMs,
                         )
                     }
                 } else if (cut != null) {

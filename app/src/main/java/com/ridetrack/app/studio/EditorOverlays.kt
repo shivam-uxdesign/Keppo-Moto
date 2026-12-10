@@ -21,9 +21,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +63,10 @@ internal class OverlayActions(
     val addCallout: (StickerKind) -> Unit,
     val setSet: (label: String, f: (Overlays.Set) -> Overlays.Set) -> Unit,
     val useForNew: () -> Unit,
+    /** The title and end cards' words and look. */
+    val setCards: (label: String, f: (CardSet) -> CardSet) -> Unit = { _, _ -> },
+    /** How long the title shows. */
+    val titleLength: (Long) -> Unit = {},
 )
 
 /**
@@ -75,6 +86,8 @@ internal fun OverlaysCardBody(
     sample: MomentOverlay?,
     data: ShareCardData?,
     act: OverlayActions,
+    /** How long the title shows now; null = no title. */
+    titleMs: Long? = null,
 ) {
     when (tab) {
         "Live" -> {
@@ -161,6 +174,8 @@ internal fun OverlaysCardBody(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CardLook.entries.forEach { look -> CardOption(look.label, set.cards == look) { act.setSet("Cards: ${look.label}") { it.copy(cards = look) } } }
             }
+            if (set.title) TitleCardOptions(o.cardSet, o.map, titleMs, act)
+            if (set.stats) EndCardOptions(o.cardSet, act)
             UseForNew(act)
         }
     }
@@ -197,3 +212,92 @@ private fun Tile(label: String, thumb: Bitmap?, on: Boolean, onClick: () -> Unit
 private const val THUMB_W = 216
 private const val THUMB_H = 384
 private const val THUMB_BG = 0xFF2A2F36.toInt()
+
+/** The title card: its words, the small line under it, what's behind it, where, how long, how it comes in. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TitleCardOptions(cs: CardSet, mapOn: Boolean, titleMs: Long?, act: OverlayActions) {
+    Section("Title")
+    CardText(cs.titleText, "The ride's name") { t -> act.setCards("Title words") { it.copy(titleText = t) } }
+    Spacer(Modifier.height(8.dp))
+    Text("Under it", style = RtType.caption, color = RtColors.TextTertiary)
+    Spacer(Modifier.height(4.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CardFact.entries.forEach { f ->
+            val on = f in cs.titleFacts
+            CardOption(f.label, on) { act.setCards(if (on) "No ${f.label.lowercase()} on the title" else "${f.label} on the title") { it.copy(titleFacts = if (on) it.titleFacts - f else it.titleFacts + f) } }
+        }
+    }
+    if (cs.titleFacts.any { it in cs.endFacts && it != CardFact.DAY }) {
+        Text("Numbers the end card shows aren't repeated on the title.", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(top = 4.dp))
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("Behind it", style = RtType.caption, color = RtColors.TextTertiary)
+    Spacer(Modifier.height(4.dp))
+    val back = cs.back ?: if (mapOn) TitleBack.MAP else TitleBack.RIDE
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TitleBack.entries.forEach { b -> CardOption(b.label, back == b) { act.setCards("Title over: ${b.label.lowercase()}") { it.copy(back = b) } } }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("Where", style = RtType.caption, color = RtColors.TextTertiary)
+    Spacer(Modifier.height(4.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CardOption("Auto", cs.pos == null) { act.setCards("Title: auto place") { it.copy(pos = null) } }
+        CardPos.entries.forEach { p -> CardOption(p.label, cs.pos == p) { act.setCards("Title: ${p.label.lowercase()}") { it.copy(pos = p) } } }
+        CardIn.entries.forEach { e -> CardOption(e.label, cs.entrance == e) { act.setCards("Title: ${e.label.lowercase()}") { it.copy(entrance = e) } } }
+    }
+    if (titleMs != null) {
+        Spacer(Modifier.height(8.dp))
+        var ms by remember(titleMs) { mutableFloatStateOf(titleMs.toFloat()) }
+        Text("Shows for %.1f s".format(ms / 1000f), style = RtType.caption, color = RtColors.TextTertiary)
+        Slider(
+            ms, { ms = it }, valueRange = Cards.MIN_MS.toFloat()..Cards.MAX_MS.toFloat(), steps = 9,
+            onValueChangeFinished = { act.titleLength(ms.toLong()) },
+            colors = SliderDefaults.colors(thumbColor = RtColors.Primary, activeTrackColor = RtColors.Primary),
+        )
+    }
+}
+
+/** The end card: which numbers, in what order, a last line, the handle and the mark. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EndCardOptions(cs: CardSet, act: OverlayActions) {
+    Section("End card")
+    Text("Tap to add or take away; they show in the order you turn them on.", style = RtType.caption, color = RtColors.TextTertiary)
+    Spacer(Modifier.height(4.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CardFact.entries.filter { it != CardFact.DAY }.forEach { f ->
+            val n = cs.endFacts.indexOf(f)
+            CardOption(if (n >= 0) "${n + 1}  ${f.label}" else f.label, n >= 0) {
+                act.setCards(if (n >= 0) "No ${f.label.lowercase()} at the end" else "${f.label} at the end") { it.copy(endFacts = if (f in it.endFacts) it.endFacts - f else it.endFacts + f) }
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    CardText(cs.signOff, "A last line, like \"See you on the next one\"") { t -> act.setCards("Last line") { it.copy(signOff = t) } }
+    Spacer(Modifier.height(8.dp))
+    CardText(cs.handle, "@handle (your brand kit's when empty)") { t -> act.setCards("Handle") { it.copy(handle = t) } }
+    Spacer(Modifier.height(8.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CardOption("Keppo mark big enough to read", cs.bigMark) { act.setCards(if (cs.bigMark) "Small mark" else "Readable mark") { it.copy(bigMark = !it.bigMark) } }
+    }
+}
+
+@Composable
+private fun Section(title: String) {
+    Spacer(Modifier.height(16.dp))
+    Text(title, style = RtType.label, color = RtColors.TextPrimary)
+    Spacer(Modifier.height(6.dp))
+}
+
+/** A line of the card's words: saved as typed; empty = the default ([hint]). */
+@Composable
+private fun CardText(value: String?, hint: String, onChange: (String?) -> Unit) {
+    var text by remember { mutableStateOf(value.orEmpty()) }
+    OutlinedTextField(
+        text, { t -> text = t.take(60); onChange(text.trim().ifEmpty { null }) },
+        placeholder = { Text(hint, style = RtType.body, color = RtColors.TextTertiary) },
+        singleLine = true, textStyle = RtType.body.copy(color = RtColors.TextPrimary),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}

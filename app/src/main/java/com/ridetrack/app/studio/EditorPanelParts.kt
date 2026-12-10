@@ -115,6 +115,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -435,6 +436,7 @@ internal const val TRANSITION_MAX_MS = 1_500f
  * chosen one bigger, each named), its length from Instant to 1.5 s, Apply to all and Done. The
  * cut plays on a loop meanwhile. [fit] is how long a length really plays on this cut.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun TransitionPicker(
     vibe: Vibe,
@@ -472,7 +474,8 @@ internal fun TransitionPicker(
                 Column(
                     // No clip here: the picked circle grows past its slot and must not be cut off.
                     Modifier.width(64.dp).padding(top = 6.dp)
-                        .clickable(role = Role.Button, onClickLabel = k.label) { onPick(Transition(k)) },
+                        // Tap: use it (it plays live while looping). Hold: use it and play it round once more.
+                        .combinedClickable(role = Role.Button, onClickLabel = k.label, onLongClickLabel = "Preview ${k.label}", onLongClick = { onPick(Transition(k)); if (!looping) onPreview() }) { onPick(Transition(k)) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {

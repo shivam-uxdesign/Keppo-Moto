@@ -100,8 +100,8 @@ object ReelOverlay {
                     if (ov != null) art.share.live(c, art.w, art.h, ov, o.liveFields, layout)
                 }
             }
-            is TitleSegment -> art.drawTitle(c, f, input.card, o.map, o.cards.vibe)
-            is StatsSegment -> art.drawStats(c, f, input.card, o.map, o.watermark, o.cards.vibe)
+            is TitleSegment -> art.drawTitle(c, f, Cards.title(input.card, o.cardSet, plan.segments.any { it is StatsSegment }), Cards.back(o), o.cards.vibe, o.cardSet)
+            is StatsSegment -> art.drawStats(c, f, Cards.end(input.card, o.cardSet), o.map, o.watermark, o.cards.vibe, o.cardSet)
         }
         layers?.invoke(c, global)
         // Text and stickers the rider placed on the timeline, in Reel time.

@@ -772,7 +772,7 @@ internal val STYLE_TABS = listOf("Styles", "Transitions")
  * first, three across. A tap puts it on the edit (the same as a swipe on the video). Edit, a new
  * style and saving this look open over the editor as before.
  */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun StyleCardBody(vm: StudioViewModel, s: StudioState, onAll: () -> Unit) {
     val c = appContainer()
@@ -788,13 +788,38 @@ internal fun StyleCardBody(vm: StudioViewModel, s: StudioState, onAll: () -> Uni
     if (savingLook) SaveLookDialog(vm, s) { savingLook = false }
     editing?.let { st -> FullSheet({ editing = null }) { StyleEditor(st, frame, onSaved = { vm.styleOnTimeline(it) }, onDone = { editing = null }) } }
     if (creating) FullSheet({ creating = false }) { Box(Modifier.fillMaxSize()) { NewStyleSheet(true, styles, onClose = { creating = false }) { made -> creating = false; editing = made } } }
+    // Filter chips: every style, favourites, the rider's own, the ones the app comes with.
+    var filter by remember { mutableStateOf(StyleFilter.ALL) }
+    // Held: a big look at it, nothing changes until it's tapped.
+    var peek by remember { mutableStateOf<StudioStyle?>(null) }
+    val current = s.options.styleId
+    val shown = styles.filter { filter.keeps(it) }.sortedByDescending { it.favourite }
+    peek?.let { st ->
+        androidx.compose.ui.window.Dialog({ peek = null }) {
+            Column(Modifier.clip(RoundedCornerShape(16.dp)).background(RtColors.Surface).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                StylePreview(st, frame, Modifier.width(220.dp).aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)))
+                Text(st.name, style = RtType.bodyStrong, color = RtColors.TextPrimary, modifier = Modifier.padding(top = 8.dp))
+                if (st.about.isNotBlank()) Text(st.about, style = RtType.caption, color = RtColors.TextSecondary)
+                Text("Use it", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { vm.styleOnTimeline(st); peek = null }.padding(12.dp))
+            }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StyleFilter.entries.forEach { f -> CardOption(f.label, filter == f) { filter = f } }
+        }
+        if (shown.isEmpty()) Text("None here yet.", style = RtType.caption, color = RtColors.TextTertiary)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 3) {
-            styles.sortedByDescending { it.favourite }.forEach { st ->
+            shown.forEach { st ->
                 Column(Modifier.weight(1f)) {
-                    Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = "Use ${st.name}") { vm.styleOnTimeline(st) }) {
+                    val on = st.id == current
+                    Column(
+                        Modifier.clip(RoundedCornerShape(10.dp))
+                            .then(if (on) Modifier.border(2.dp, RtColors.Primary, RoundedCornerShape(10.dp)) else Modifier)
+                            .combinedClickable(role = Role.Button, onClickLabel = "Use ${st.name}", onLongClickLabel = "Preview ${st.name}", onLongClick = { peek = st }) { vm.styleOnTimeline(st) },
+                    ) {
                         StylePreview(st, frame, Modifier.fillMaxWidth().aspectRatio(9f / 16f))
-                        Text((if (st.favourite) "★ " else "") + st.name, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                        Text((if (on) "✓ " else if (st.favourite) "★ " else "") + st.name, style = RtType.caption, color = if (on) RtColors.Primary else RtColors.TextPrimary, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
                     }
                     Text("Edit", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Edit ${st.name}") { editing = st }.padding(vertical = 6.dp))
                 }
@@ -804,4 +829,9 @@ internal fun StyleCardBody(vm: StudioViewModel, s: StudioState, onAll: () -> Uni
         Text("Save this look ›", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { savingLook = true }.padding(vertical = 8.dp))
         Text("All styles ›", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button, onClick = onAll).padding(vertical = 8.dp))
     }
+}
+
+/** The style gallery's filter chips. */
+internal enum class StyleFilter(val label: String, val keeps: (StudioStyle) -> Boolean) {
+    ALL("All", { true }), FAVOURITES("Favourites", { it.favourite }), MINE("Mine", { !it.builtIn }), BUILT_IN("Keppo's", { it.builtIn }),
 }

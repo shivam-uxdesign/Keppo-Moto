@@ -592,7 +592,7 @@ class StudioRenderer(private val context: Context) {
             cs?.box?.let { b -> video += FrameMaskEffect(b) }
             // Split, Blur and Luma fade work on the picture, after the camera (so they stay put on screen).
             if (PictureCuts.touches(frameAt(0))) video += CutPictureEffect { us -> PictureCuts.at(frameAt(clock.localMs(us))) }
-        } else if (seg is TitleSegment && !o.map) {
+        } else if (seg is TitleSegment && Cards.back(o) == TitleBack.RIDE) {
             video += MatrixTransformation { us -> Matrix().apply { val k = 1.12f - 0.05f * clock.localMs(us) / dur; setScale(k, k) } }
         }
         if (cs == null || cs.color.look) video += grade(plan.vibe)
@@ -730,12 +730,13 @@ class StudioRenderer(private val context: Context) {
                 val first = firstUs ?: synchronized(this) { firstUs ?: us.also { f -> firstUs = f; learn(cand) } }
                 return ((us - first) / 1000).coerceIn(0, durMs)
             }
-            var m = mode
-            if (m < 0) {
-                m = frameTimeMode(context).takeIf { it >= 0 } ?: (cand.indices.firstOrNull { cand[it] in 0..durMs } ?: 0)
-                mode = m
-            }
-            return cand[m].coerceIn(0, durMs)
+            return cand[previewMode(cand)].coerceIn(0, durMs)
+        }
+
+        /** Which of [cand] the preview's frame times are (learnt once). */
+        private fun previewMode(cand: LongArray): Int {
+            if (mode < 0) mode = frameTimeMode(context).takeIf { it >= 0 } ?: (cand.indices.firstOrNull { cand[it] in 0..durMs } ?: 0)
+            return mode
         }
 
         private fun learn(cand: LongArray) {

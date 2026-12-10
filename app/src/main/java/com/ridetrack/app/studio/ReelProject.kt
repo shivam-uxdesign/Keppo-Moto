@@ -253,6 +253,7 @@ object ReelJson {
         .put("speedDash", o.speedDash).put("redlineLight", o.redlineLight).put("cards", o.cards.name)
         .put("styleId", o.styleId ?: JSONObject.NULL).put("styleVersion", o.styleVersion ?: JSONObject.NULL)
         .put("live", o.live?.name ?: JSONObject.NULL).put("liveFields", JSONArray().apply { o.liveFields.forEach { put(it.name) } })
+        .put("cardSet", Cards.write(o.cardSet))
 
     private fun readOptions(o: JSONObject): StudioOptions {
         val vibe = o.optStringOrNull("vibe")?.let { n -> Vibe.entries.firstOrNull { it.name == n } } ?: Vibe.HYPE
@@ -289,6 +290,7 @@ object ReelJson {
         live = o.optStringOrNull("live")?.let { n -> com.ridetrack.app.share.MomentLayout.entries.firstOrNull { it.name == n } },
         liveFields = o.optJSONArray("liveFields")?.let { a -> (0 until a.length()).mapNotNull { i -> com.ridetrack.app.share.MomentField.entries.firstOrNull { it.name == a.optString(i) } }.toSet() }
             ?: com.ridetrack.app.share.MomentField.DEFAULT,
+        cardSet = Cards.read(o.optJSONObject("cardSet")),
     )
 
     private fun segment(s: Segment): JSONObject = when (s) {

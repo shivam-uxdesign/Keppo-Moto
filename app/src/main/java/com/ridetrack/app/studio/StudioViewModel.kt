@@ -1061,7 +1061,7 @@ class StudioViewModel(
             it.copy(options = o.copy(lengthSec = if (o.lengthSec in lengths) o.lengthSec else lengths.last()), lengths = lengths)
         }
         // Settings carry to the next Reel, but what's on the video doesn't: its default changes only with "Use for new Reels".
-        if (!phoneOnly) c.studio.options = c.studio.options.let { d -> _state.value.options.copy(speedBadge = d.speedBadge, map = d.map, watermark = d.watermark, intro = d.intro, outro = d.outro, live = d.live, liveFields = d.liveFields) }
+        if (!phoneOnly) c.studio.options = c.studio.options.let { d -> _state.value.options.copy(speedBadge = d.speedBadge, map = d.map, watermark = d.watermark, intro = d.intro, outro = d.outro, live = d.live, liveFields = d.liveFields, cardSet = d.cardSet) }
         val now = _state.value.options
         if (reload && _state.value.timeline != null && (before.accent != now.accent || before.filter != now.filter || before.filterAmount != now.filterAmount || before.grain != now.grain || before.redlineStroke != now.redlineStroke)) refreshPreview()
         // Jump cuts and subtitles change how the ideas are made: plan them again.
@@ -1721,6 +1721,12 @@ class StudioViewModel(
 
     fun overlays(): Overlays.Set? = _state.value.plan?.let { Overlays.of(it, _state.value.options) }
 
+    /** The title and end cards' words and look (the Title & end card sheet). */
+    fun setCards(f: (CardSet) -> CardSet) = setOptions { it.copy(cardSet = f(it.cardSet)) }
+
+    /** How long the title shows (1.5–4 s). */
+    fun titleLength(ms: Long) = change("Title length") { Cards.titleLength(it, ms) }
+
     /** Changes this Reel's overlays (undoable); on the Post page the video is made again. */
     fun setOverlays(label: String, f: (Overlays.Set) -> Overlays.Set) {
         val now = overlays() ?: return
@@ -1751,7 +1757,7 @@ class StudioViewModel(
         c.studio.gaugeByDefault = set.speed == SpeedShow.GAUGE
         c.studio.leanByDefault = set.lean
         val o = _state.value.options
-        c.studio.options = c.studio.options.copy(live = o.live, liveFields = o.liveFields)
+        c.studio.options = c.studio.options.copy(live = o.live, liveFields = o.liveFields, cardSet = o.cardSet)
         c.studio.endCardByDefault = _state.value.plan?.let { Overlays.endCardOf(it) }
     }
 

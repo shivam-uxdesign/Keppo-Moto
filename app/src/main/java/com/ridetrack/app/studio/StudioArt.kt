@@ -28,6 +28,9 @@ data class RideCard(
     val subtitle: String,
     val route: List<Triple<Float, Float, Float>>,
     val stats: List<Pair<String, String>>,
+    /** Each fact (value, unit) and the day, for the cards to pick from; empty for phone videos. */
+    val facts: Map<CardFact, Pair<String, String>> = emptyMap(),
+    val day: String = "",
 )
 
 /** Where a frame is: the segment, ms into it, and its neighbours (for the transition over each cut). */
@@ -1371,23 +1374,27 @@ class StudioArt(
     // ---- title and stats ---------------------------------------------------------------------
 
     /** The opening: the route draws itself under the title (or the title sits over the first clip). */
-    fun drawTitle(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, design: Vibe = f.vibe) {
-        inAccentOf(f.vibe, design) { titleCard(c, f.copy(vibe = design), card, map) }
+    fun drawTitle(c: Canvas, f: FrameAt, card: RideCard, back: TitleBack, design: Vibe = f.vibe, set: CardSet = CardSet()) {
+        inAccentOf(f.vibe, design) { titleCard(c, f.copy(vibe = design), card, back, set) }
         // The cut out of the card is the style's.
         edge(f)?.let { transition(c, f, it) }
     }
 
-    private fun titleCard(c: Canvas, f: FrameAt, card: RideCard, map: Boolean) {
+    private fun titleCard(c: Canvas, f: FrameAt, card: RideCard, back: TitleBack, set: CardSet) {
         fade = 1f
         val t = tq(f.vibe, f.localMs.toFloat())
         val dur = f.durMs.toFloat()
         val ex = Tok.exit(Tok.T_BASE)
         val out = 1 - Tok.inn(Tok.prog(t - (dur - ex), ex))
-        if (map) {
+        // Still: the words simply there (no entrance), fading out at the end like the rest.
+        val ms = if (set.entrance == CardIn.STILL) null else t
+        val y = H * (set.pos?.y ?: if (back == TitleBack.MAP) Tok.TITLE_Y else TITLE_MID)
+        if (back == TitleBack.MAP) {
             mapBackground(c)
             val q = Tok.inOut(min(1f, t / (dur * ROUTE_DRAW)))
             val upTo = max(2, (card.route.size * q).toInt())
-            c.save(); c.translate(0f, H * ROUTE_DY)
+            // The route never draws through the words.
+            c.save(); c.clipOutRect(0f, y - H * TEXT_BAND, W, y + H * TEXT_BAND); c.translate(0f, H * ROUTE_DY)
             val pt = drawRoute(c, card.route, upTo, ROUTE_ZOOM + ROUTE_ZOOM_IN * (1 - q), Tok.SP_S * s, ROUTE_PAD)
             if (pt != null) {
                 val acc = accent(f.vibe)
@@ -1397,20 +1404,20 @@ class StudioArt(
                 p.color = Tok.WHITE; c.drawCircle(pt.first, pt.second, Tok.SP_S * s, p)
             }
             c.restore()
-            headline(c, f.vibe, card.title, W / 2, H * Tok.TITLE_Y, titleSize(f.vibe), t, out, below = card.subtitle)
+            headline(c, f.vibe, card.title, W / 2, y, titleSize(f.vibe), ms, out, below = card.subtitle.takeIf { it.isNotBlank() })
         } else {
-            veil(c, Tok.INK, Tok.A_MID)
-            headline(c, f.vibe, card.title, W / 2, H * TITLE_MID, titleSize(f.vibe), t, out, below = card.subtitle)
+            if (back == TitleBack.PLAIN) { p.reset(); p.color = Tok.INK; c.drawRect(0f, 0f, W, H, p) } else veil(c, Tok.INK, Tok.A_MID)
+            headline(c, f.vibe, card.title, W / 2, y, titleSize(f.vibe), ms, out, below = card.subtitle.takeIf { it.isNotBlank() })
         }
     }
 
     /** The ending: the ride's numbers counting up in the vibe's type, the route faint behind them, the brand or the mark. */
-    fun drawStats(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, watermark: Boolean, design: Vibe = f.vibe) {
-        inAccentOf(f.vibe, design) { statsCard(c, f.copy(vibe = design), card, map, watermark) }
+    fun drawStats(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, watermark: Boolean, design: Vibe = f.vibe, set: CardSet = CardSet()) {
+        inAccentOf(f.vibe, design) { statsCard(c, f.copy(vibe = design), card, map, watermark, set) }
         edge(f)?.let { transition(c, f, it) }
     }
 
-    private fun statsCard(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, watermark: Boolean) {
+    private fun statsCard(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, watermark: Boolean, set: CardSet = CardSet()) {
         fade = 1f
         val v = f.vibe
         val t = tq(v, f.localMs.toFloat())
@@ -1422,6 +1429,8 @@ class StudioArt(
         if (v == Vibe.FILM) grain(c, v, f.localMs.toFloat())
         if (map) {
             c.saveLayerAlpha(0f, 0f, W, H, (Tok.A_LOW * 255).toInt())
+            // The route stays out from behind the title and the numbers.
+            listOf(Tok.TITLE_Y, STATS_ROW_1, STATS_ROW_2).forEach { ry -> c.clipOutRect(0f, H * (ry - TEXT_BAND), W, H * (ry + TEXT_BAND)) }
             c.translate(0f, H * STATS_ROUTE_DY)
             drawRoute(c, card.route, card.route.size, 1f, Tok.SP_XS * s, ROUTE_PAD)
             c.restore()
@@ -1439,11 +1448,17 @@ class StudioArt(
             val wid = hgt * l.width / l.height.coerceAtLeast(1)
             c.drawBitmap(l, null, RectF(W / 2 - wid / 2, H * LOGO_Y - hgt / 2, W / 2 + wid / 2, H * LOGO_Y + hgt / 2), Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (fade * 255).toInt() })
         }
-        val handle = brand?.handle?.trim()?.takeIf { it.isNotEmpty() }?.let { if (it.startsWith("@")) it else "@$it" }
+        val handle = (set.handle ?: brand?.handle)?.trim()?.takeIf { it.isNotEmpty() }?.let { if (it.startsWith("@")) it else "@$it" }
         val mark = handle ?: if (watermark && l == null) "made with Keppo Moto" else null
+        set.signOff?.trim()?.takeIf { it.isNotEmpty() }?.let { line ->
+            type(labelFace(v), Tok.LABEL_L, fg, Paint.Align.CENTER); ink(fg, 1f)
+            c.drawText(line, W / 2, mid(H * (MARK_Y - SIGN_OFF_DY)), p)
+        }
         mark?.let {
-            type(labelFace(v), Tok.LABEL_L, fg, Paint.Align.CENTER)
-            ink(if (handle != null) brand?.color ?: fg else fg, if (handle != null) 1f else Tok.A_HIGH)
+            // Readable: the Keppo mark bigger and solid when the rider asks.
+            val big = handle == null && set.bigMark
+            type(labelFace(v), if (big) Tok.LABEL_L * BIG_MARK else Tok.LABEL_L, fg, Paint.Align.CENTER)
+            ink(if (handle != null) brand?.color ?: fg else fg, if (handle != null || big) 1f else Tok.A_HIGH)
             c.drawText(it, W / 2, mid(H * MARK_Y), p)
         }
         fade = 1f
@@ -2010,5 +2025,9 @@ class StudioArt(
         const val LOGO = 90f
         const val LOGO_Y = 0.70f
         const val MARK_Y = 0.76f
+        /** Half the height kept clear of the route round a line of card text (share of the height). */
+        const val TEXT_BAND = 0.075f
+        const val SIGN_OFF_DY = 0.06f
+        const val BIG_MARK = 1.5f
     }
 }
