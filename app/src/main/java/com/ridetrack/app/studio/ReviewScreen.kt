@@ -153,10 +153,10 @@ fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (R
                             Row(
                                 Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp)).background(Color.White.copy(alpha = 0.12f))
                                     .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(26.dp))
-                                    .clickable(role = Role.Button, onClickLabel = "Change it") { onChange(p) }.padding(start = 16.dp, end = 4.dp),
+                                    .clickable(role = Role.Button, onClickLabel = "Open chat") { onChange(p) }.padding(start = 16.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("Ask Studio to change it…", style = RtType.body, color = Color.White.copy(alpha = 0.75f), maxLines = 1, modifier = Modifier.weight(1f))
+                                Text("Open chat · ask Keppo to change anything…", style = RtType.body, color = Color.White.copy(alpha = 0.75f), maxLines = 1, modifier = Modifier.weight(1f))
                                 androidx.compose.material3.Icon(
                                     androidx.compose.material.icons.Icons.Rounded.Edit, contentDescription = "Edit it yourself", tint = Color.White,
                                     modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { onEdit(p) }.padding(11.dp),

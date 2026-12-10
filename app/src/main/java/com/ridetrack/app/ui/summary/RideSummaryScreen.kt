@@ -171,6 +171,8 @@ fun RideSummaryScreen(rideId: String, onDone: () -> Unit, onOpenDetail: () -> Un
             }
 
             Spacer(Modifier.height(26.dp))
+            RideInWords(ride.id, ride.bikeId, Modifier.riseIn(3))
+            Spacer(Modifier.height(26.dp))
             Column(Modifier.riseIn(3)) {
                 Label("Ride dynamics")
                 Spacer(Modifier.height(6.dp))

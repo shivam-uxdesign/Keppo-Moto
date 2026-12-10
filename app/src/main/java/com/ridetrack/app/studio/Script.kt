@@ -125,6 +125,8 @@ data class Footage(
     val label: String = "",
     /** Horns heard on its engine sound (when already worked out): fewer wins a tie for engine pieces. */
     val horns: Int = 0,
+    /** Where its sound really pauses (ms, [ClipPauses]); cuts move onto these. Empty when not read yet. */
+    val pauses: List<Long> = emptyList(),
 ) {
     val talkingMs: Long get() = lines.sumOf { it.endMs - it.startMs }
 }
@@ -509,10 +511,17 @@ object ScriptWriter {
                 var a = shot.inMs.coerceIn(0, f.durationMs)
                 var b = shot.outMs.coerceIn(0, f.durationMs)
                 if (b - a < 300) { fixes += "too short ${f.key}"; return@forEachIndexed }
+                // Times the rider set by hand stay exactly where they are.
+                val hand = HandTrims.HAND in shot.locked
                 // Whole sentences: widen to the line's edges.
-                f.lines.forEach { l ->
+                if (!hand) f.lines.forEach { l ->
                     if (a in (l.startMs + 1) until l.endMs) a = (l.startMs - 150).coerceAtLeast(0)
                     if (b in (l.startMs + 1) until l.endMs) b = (l.endMs + 250).coerceAtMost(f.durationMs)
+                }
+                // Then onto the real pauses in the sound: caption times can be half a second off.
+                if (!hand && f.pauses.isNotEmpty()) {
+                    a = ClipPauses.snapStart(a, f.pauses).coerceIn(0, f.durationMs)
+                    b = ClipPauses.snapEnd(b, f.pauses).coerceIn(a, f.durationMs)
                 }
                 val flash = sec.kind == SectionKind.HOOK && b - a <= 2_500
                 val ranges = used.getOrPut(f.momentId) { mutableListOf() }
@@ -528,7 +537,7 @@ object ScriptWriter {
                 // Silent shots get room to breathe: at least 2 s, 3 s when the shot before looks the same.
                 val prev = placed.lastOrNull()
                 val minSilent = if (prev != null && prev.f.look == f.look) 3_000L else 2_000L
-                if (!talking && !flash && b - a < minSilent) {
+                if (!hand && !talking && !flash && b - a < minSilent) {
                     val need = minSilent - (b - a)
                     b = (b + need).coerceAtMost(f.durationMs)
                     if (b - a < minSilent) a = (b - minSilent).coerceAtLeast(0)

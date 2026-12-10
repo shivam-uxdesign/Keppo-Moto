@@ -185,9 +185,15 @@ object TimelineEdits {
     /** Puts [bit] in after the clip under [atMs]. */
     fun insert(plan: StudioPlan, bit: Bit, atMs: Long): StudioPlan {
         val (i, _) = at(plan, atMs)
-        val pos = (i + 1).coerceAtMost(plan.segments.indexOfLast { it is ClipSegment && !it.tail } + 1).coerceAtLeast(0)
-        val seg = ClipSegment(bit, bit.inMs, StudioPlanner.durationOf(bit, plan.vibe, 0.5), bit.lines, hook = false)
-        return normalize(plan.copy(segments = plan.segments.toMutableList().also { it.add(pos, seg) }))
+        return insertAt(plan, bit, (i + 1).coerceAtMost(plan.segments.indexOfLast { it is ClipSegment && !it.tail } + 1).coerceAtLeast(0))
+    }
+
+    /** Puts [bit] in as segment [pos]. */
+    fun insertAt(plan: StudioPlan, bit: Bit, pos: Int): StudioPlan {
+        // All of its sentences: the beat may round it up, never cut it short.
+        val dur = maxOf(bit.outMs - bit.inMs, StudioPlanner.durationOf(bit, plan.vibe, 0.5)).coerceAtMost(bit.clipDurationMs - bit.inMs)
+        val seg = ClipSegment(bit, bit.inMs, dur, bit.lines, hook = false)
+        return normalize(plan.copy(segments = plan.segments.toMutableList().also { it.add(pos.coerceIn(0, it.size), seg) }))
     }
 
     // ---- captions ---------------------------------------------------------------------------

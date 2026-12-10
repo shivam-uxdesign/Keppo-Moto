@@ -223,6 +223,9 @@ internal fun RideReels(
     onWhatsWrong: () -> Unit = {},
     /** Makes the ride's top 3 from its ideas (shown when it has ideas and no Reels). */
     onMakeTop: () -> Unit = {},
+    /** The other rides, as rows under this one (tap: show that ride). */
+    others: List<OtherRide> = emptyList(),
+    onOther: (String) -> Unit = {},
 ) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = RtDimens.screenPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -327,7 +330,53 @@ internal fun RideReels(
             }
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(22.dp))
         }
+        // The other rides, one row each: what's waiting in them.
+        if (others.isNotEmpty()) {
+            Text("OTHER RIDES", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.padding(top = 8.dp))
+            others.forEach { o ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClickLabel = "Show this ride") { onOther(o.id) }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Thumb(o.thumb, Modifier.size(width = 34.dp, height = 48.dp).clip(RoundedCornerShape(8.dp)))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(o.label, style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(o.ideas.takeIf { it > 0 }?.let { if (it == 1) "1 idea" else "$it ideas" }, o.reels.takeIf { it > 0 }?.let { if (it == 1) "1 Reel" else "$it Reels" }).joinToString(" · ").ifEmpty { "Nothing made yet" },
+                            style = RtType.caption, color = RtColors.TextSecondary,
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = RtColors.TextTertiary, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Another ride, as a row on Studio's first screen. */
+data class OtherRide(val id: String, val label: String, val ideas: Int, val reels: Int, val thumb: File?)
+
+/** Made and not posted yet, across rides: one quiet card at the top of Studio. */
+@Composable
+internal fun ReadyToPost(tiles: List<RowTile>, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RtColors.PrimaryContainer)
+            .clickable(role = Role.Button, onClickLabel = "Watch the newest", onClick = onOpen).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            tiles.take(3).forEachIndexed { i, t ->
+                Thumb(t.thumb, Modifier.padding(start = (i * 12).dp).size(width = 30.dp, height = 44.dp).clip(RoundedCornerShape(7.dp)).border(2.dp, RtColors.PrimaryContainer, RoundedCornerShape(7.dp)))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Ready to post · ${tiles.size}", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+            Text(tiles.first().title, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -437,7 +486,7 @@ private fun ReadingRide(
             false,
             when {
                 busy > 0 -> "Making your top Reels · $busy to go"
-                ride.suggesting -> "Gemini is choosing your top 3"
+                ride.suggesting -> "Gemini is choosing your best ideas"
                 working != null && ride.unread == 0 -> working
                 line.kind == WritingLine.Kind.STUCK -> "Then: your top 3 Reels · waiting on the clips above"
                 else -> "Then: your top 3 Reels"

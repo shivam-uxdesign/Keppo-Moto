@@ -191,7 +191,7 @@ fun StudioSettingsScreen(onBack: () -> Unit) {
                 } else {
                     SwitchLine("Find ideas", "Ready when the ride ends (above 50% battery), or on Wi-Fi", auto) { auto = it; prefs.autoSuggest = it }
                     if (auto) {
-                        SwitchLine("Make the top 3", "A long reel, the best moment and your story, waiting in the Library", top) { top = it; prefs.autoMakeTop = it }
+                        SwitchLine("Make the best one", "The best idea from each ride, waiting in the Library. The rest wait as ideas", top) { top = it; prefs.autoMakeTop = it }
                         SwitchLine("Use mobile data on low battery", "Otherwise it waits for Wi-Fi", mobile) { mobile = it; prefs.autoMobileData = it }
                     }
                 }

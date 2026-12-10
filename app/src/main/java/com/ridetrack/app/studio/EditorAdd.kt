@@ -3,6 +3,19 @@ package com.ridetrack.app.studio
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -72,8 +85,29 @@ internal fun AddCardBody(vm: StudioViewModel, s: StudioState, what: AddWhat, mar
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
             modifier = Modifier.fillMaxWidth(),
         )
-        val list = if (what == AddWhat.LAYER) vm.insertable() + vm.layerable() else vm.insertable()
-        list.distinctBy { it.id }.filter { find.isBlank() || ClipSearch.matches(find, it.lines.joinToString(" ") { l -> l.text }) }.take(50).forEach { b ->
+        val all = if (what == AddWhat.LAYER) vm.insertable() + vm.layerable() else vm.insertable()
+        val matches = { b: Bit -> find.isBlank() || ClipSearch.matches(find, b.lines.joinToString(" ") { l -> l.text }) }
+        // This ride's parts the Reel left out, with what each has; then everything else.
+        var tag by remember { mutableStateOf<BitTag?>(null) }
+        var near by remember { mutableStateOf<Long?>(null) }
+        val left = if (what == AddWhat.CLIP) vm.leftOut() else emptyList()
+        if (left.isNotEmpty()) {
+            Text("Not in this reel · ${left.size}", style = RtType.label, color = RtColors.TextSecondary, modifier = Modifier.padding(top = 4.dp))
+            vm.rideSpan()?.let { span -> RideStrip(span, s.timeline, left, near) { t -> near = if (near == t) null else t } }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AddChip("All", tag == null) { tag = null }
+                BitTag.entries.forEach { t -> AddChip(t.label, tag == t) { tag = if (tag == t) null else t } }
+            }
+            val shown = left.filter { b ->
+                matches(b) && (tag == null || tag in LeftOut.tags(b, vm.leaned(b.momentId))) &&
+                    (near == null || kotlin.math.abs(b.atMillis - near!!) <= 45_000)
+            }
+            if (shown.isEmpty()) Text("None here.", style = RtType.caption, color = RtColors.TextTertiary)
+            shown.take(40).forEach { b -> BitRow(b, s, LeftOut.reason(b, vm.leaned(b.momentId))) { vm.insert(b); onDone() } }
+            Text("More clips", style = RtType.label, color = RtColors.TextSecondary, modifier = Modifier.padding(top = 8.dp))
+        }
+        val list = all.filter { b -> left.none { it.id == b.id } }
+        list.distinctBy { it.id }.filter(matches).take(50).forEach { b ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
                     when (what) {
@@ -95,6 +129,77 @@ internal fun AddCardBody(vm: StudioViewModel, s: StudioState, what: AddWhat, mar
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AddChip(label: String, on: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        style = RtType.button,
+        color = if (on) RtColors.Primary else RtColors.TextPrimary,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(RtColors.SurfaceRaised)
+            .border(1.dp, if (on) RtColors.Primary else RtColors.Hairline, RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+    )
+}
+
+/** A left-out part of the ride: its thumbnail, what was said, and what it has. */
+@Composable
+private fun BitRow(b: Bit, s: StudioState, reason: String, onAdd: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = "Add to the reel", onClick = onAdd).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Thumb(s.thumbs[b.momentId], Modifier.size(width = 36.dp, height = 48.dp).clip(RoundedCornerShape(6.dp)))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(b.lines.joinToString(" ") { it.text }.ifBlank { "Riding · ${Units.kmhText(b.speedKmh)}" }, style = RtType.body, color = RtColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(com.ridetrack.app.ui.format.Format.timeOfDay(b.atMillis), reason, String.format(Locale.US, "%.1f s", (b.outMs - b.inMs) / 1000.0)).joinToString(" · "),
+                style = RtType.caption, color = RtColors.TextTertiary,
+            )
+        }
+        Text("Add", style = RtType.button, color = RtColors.Primary, modifier = Modifier.padding(horizontal = 8.dp))
+    }
+}
+
+/**
+ * The ride from first clip to last: what the Reel shows (filled), and the talking parts it
+ * leaves out (dots). Tapping near a dot lists only what was filmed around then; again shows all.
+ */
+@Composable
+private fun RideStrip(span: LongRange, plan: StudioPlan?, left: List<Bit>, near: Long?, onNear: (Long) -> Unit) {
+    val len = (span.last - span.first).coerceAtLeast(1).toFloat()
+    val used = plan?.segments?.filterIsInstance<ClipSegment>()?.filter { !it.tail && !it.teaser && it.bit.fromRide == null && it.bit.source == null }
+        ?.map { (it.bit.atMillis - it.bit.inMs + it.inMs) to (it.bit.atMillis - it.bit.inMs + it.inMs + maxOf(it.durMs, it.sourceMs)) }.orEmpty()
+    val talking = left.filter { it.talking }
+    val usedColor = RtColors.Primary
+    val dot = RtColors.TextPrimary
+    val track = RtColors.Hairline
+    val ring = RtColors.Warning
+    Canvas(
+        Modifier.fillMaxWidth().height(28.dp)
+            .semantics { contentDescription = "The ride: ${used.size} parts in the reel, ${talking.size} talking parts left out" }
+            .pointerInput(span, talking) {
+                detectTapGestures { o ->
+                    val t = span.first + (o.x / size.width * len).toLong()
+                    talking.minByOrNull { kotlin.math.abs(it.atMillis - t) }?.let { onNear(it.atMillis) }
+                }
+            },
+    ) {
+        val y = size.height / 2
+        drawRoundRect(track, topLeft = Offset(0f, y - 3.dp.toPx()), size = Size(size.width, 6.dp.toPx()), cornerRadius = CornerRadius(3.dp.toPx()))
+        used.forEach { (a, b) ->
+            val x0 = ((a - span.first) / len * size.width).coerceIn(0f, size.width)
+            val x1 = ((b - span.first) / len * size.width).coerceIn(x0 + 2f, size.width)
+            drawRoundRect(usedColor, topLeft = Offset(x0, y - 4.dp.toPx()), size = Size(x1 - x0, 8.dp.toPx()), cornerRadius = CornerRadius(2.dp.toPx()))
+        }
+        talking.forEach { b ->
+            val x = ((b.atMillis - span.first) / len * size.width).coerceIn(0f, size.width)
+            drawCircle(dot, 3.5.dp.toPx(), Offset(x, y))
+            if (near != null && kotlin.math.abs(b.atMillis - near) <= 45_000) drawCircle(ring, 6.dp.toPx(), Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
         }
     }
 }

@@ -131,6 +131,8 @@ object Routes {
     /** Change a Reel by saying what to change (its history, other ideas, Edit it yourself). */
     const val CHANGE = "studio-change/{reel}"
     fun change(reelId: String) = "studio-change/$reelId"
+    const val IDEA_CHAT = "studio-idea-chat/{ride}?title={title}"
+    fun ideaChat(rideId: String, title: String) = "studio-idea-chat/$rideId?title=${android.net.Uri.encode(title)}"
     const val NEW_SERIES = "new"
     fun series(id: String) = "studio-series/$id"
     /** Studio › Search: what was said or seen in every clip. */
@@ -630,6 +632,15 @@ fun RideTrackNavHost(
                 }
                 composable(Routes.STUDIO_SETTINGS) {
                     DarkRoute { com.ridetrack.app.studio.StudioSettingsScreen(onBack = { nav.popBackStack() }) }
+                }
+                composable(Routes.IDEA_CHAT, arguments = listOf(navArgument("ride") { type = NavType.StringType }, navArgument("title") { type = NavType.StringType; defaultValue = "" })) { entry ->
+                    DarkRoute {
+                        com.ridetrack.app.studio.IdeaChatScreen(
+                            rideId = entry.arguments?.getString("ride").orEmpty(),
+                            title = entry.arguments?.getString("title").orEmpty(),
+                            onBack = { nav.popBackStack() },
+                        )
+                    }
                 }
                 composable(Routes.CHANGE, arguments = listOf(navArgument("reel") { type = NavType.StringType })) { entry ->
                     DarkRoute {

@@ -414,10 +414,10 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
                     LaunchedEffect(cur.updatedAt) { vm.followSaved() }
                     Row(
                         Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp)).background(RtColors.Surface).border(1.dp, RtColors.Outline, RoundedCornerShape(26.dp))
-                            .clickable(role = Role.Button, onClickLabel = "Change it", enabled = s.exporting == null) { navTo(com.ridetrack.app.ui.nav.Routes.change(cur.id)) }.padding(horizontal = 16.dp),
+                            .clickable(role = Role.Button, onClickLabel = "Open chat", enabled = s.exporting == null) { navTo(com.ridetrack.app.ui.nav.Routes.change(cur.id)) }.padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Ask Studio to change it…", style = RtType.body, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+                        Text("Open chat · ask Keppo to change anything…", style = RtType.body, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
                         Text("History", style = RtType.caption, color = RtColors.Primary)
                     }
                 }

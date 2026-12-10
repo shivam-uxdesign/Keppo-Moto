@@ -141,7 +141,7 @@ object ReelChange {
     }
 
     /** What happened, for the reply and the history. */
-    data class Result(val reply: String, val reelId: String?, val showIdeas: Boolean = false)
+    data class Result(val reply: String, val reelId: String?, val showIdeas: Boolean = false, val change: String? = null)
 
     /**
      * Changes Reel [reelId] as [text] asks and makes it again in the background. A posted Reel is
@@ -172,14 +172,18 @@ object ReelChange {
             engine.load()?.let { return Result("Couldn't open its clips: $it", p.id) }
             val fs = engine.footage()
             val before = script ?: ScriptEdits.fromPlan(plan, p.title)
-            val sc = try {
-                engine.gemini().scripts(ScriptWriter.revisePrompt(engine.card?.title ?: p.title, fs, null, before, u.rest, ScriptWriter.keys(fs)), fs).firstOrNull()
+            val keys = ScriptWriter.keys(fs)
+            val mine = HandTrims.of(before)
+            val got = try {
+                engine.gemini().scripts(ScriptWriter.revisePrompt(engine.card?.title ?: p.title, fs, null, before, u.rest + HandTrims.note(mine, keys), keys), fs).firstOrNull()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 c.errors.record("Studio change", "Gemini couldn't change the Reel", e)
                 return Result(if (com.ridetrack.app.transcribe.GeminiNet.isUnreachable(e)) com.ridetrack.app.transcribe.GeminiNet.message(e) else "Gemini couldn't change it now. Try again, or say it another way.", p.id)
             } ?: return Result("Gemini couldn't change it. Try saying it another way.", p.id)
+            val (sc, kept) = HandTrims.keep(got, mine)
+            if (kept > 0) notes += "your ${if (kept == 1) "hand trim stays" else "$kept hand trims stay"}"
             plan = cutInLook(c, engine, sc, fs, plan, opts, newId) ?: return Result("That didn't fit this Reel's clips. Try saying it another way.", p.id)
             script = sc
         }
@@ -216,10 +220,32 @@ object ReelChange {
                 label.ifBlank { "Changed" },
                 "making it again",
                 "on a copy: the posted one stays".takeIf { copied },
-                notes.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { "but $it" },
+                notes.filter { it.startsWith("your ") }.takeIf { it.isNotEmpty() }?.joinToString(", "),
+                notes.filterNot { it.startsWith("your ") }.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { "but $it" },
             ).joinToString(" · "),
-            p.id, showIdeas = Ask.OtherIdeas in u.asks,
+            p.id, showIdeas = Ask.OtherIdeas in u.asks, change = next.lastChange,
         )
+    }
+
+    /**
+     * A shot started or ended where the rider tapped (a word on the shot card): locked there, the
+     * Reel cut again in its look and made again. Section and shot index the Reel's script.
+     */
+    suspend fun trim(c: AppContainer, reelId: String, section: Int, shot: Int, inMs: Long?, outMs: Long?, word: String): Result {
+        var p = c.reels.get(reelId) ?: return Result("That Reel isn't here any more", null)
+        val copied = p.posted
+        if (p.posted) p = c.reels.duplicate(p.id) ?: return Result("Couldn't copy it to change", null)
+        val engine = StudioEngine(c, p.rideId ?: return Result("This Reel isn't from a ride", p.id))
+        engine.load()?.let { return Result(it, p.id) }
+        val before = p.script ?: ScriptEdits.fromPlan(p.plan, p.title)
+        val sc = HandTrims.set(before, section, shot, inMs, outMs)
+        if (sc == before) return Result("That would make the shot too short", p.id)
+        var n = 0
+        val plan = cutInLook(c, engine, sc, engine.footage(), p.plan, p.options) { "tr${n++}" } ?: return Result("That doesn't fit the clips any more", p.id)
+        val label = (if (inMs != null) "Starts" else "Ends") + " at \u201c$word\u201d"
+        val next = p.copy(plan = plan, script = sc, durationMs = plan.totalMs, lastChange = label, updatedAt = System.currentTimeMillis())
+        if (c.reelMaker.remake(listOf(next)) == 0) return Result("Couldn't make it again: one of its clips may be gone.", p.id)
+        return Result("$label · locked · making it again" + if (copied) " · on a copy: the posted one stays" else "", p.id, change = label)
     }
 
     /** Script [sc] cut from [fs], in the Reel's look ([plan], [opts]): its style, what's on the video and the sound as they were. Null when it doesn't fit. */
@@ -263,7 +289,7 @@ object ReelChange {
         val plan = cutInLook(c, engine, sc, engine.footage(), p.plan, p.options) { "id${n++}" } ?: return Result("That idea doesn't fit the clips any more", p.id)
         val next = p.copy(plan = plan, script = sc, title = sc.title, idea = sc.title, durationMs = plan.totalMs, lastChange = "Idea: ${sc.title}", updatedAt = System.currentTimeMillis())
         if (c.reelMaker.remake(listOf(next)) == 0) return Result("Couldn't make it: one of its clips may be gone.", p.id)
-        return Result("\u201c${sc.title}\u201d · making it" + if (copied) " · on a copy: the posted one stays" else "", p.id)
+        return Result("\u201c${sc.title}\u201d · making it" + if (copied) " · on a copy: the posted one stays" else "", p.id, change = next.lastChange)
     }
 
     private fun engineFree(c: AppContainer) = StudioGemini(preferred = { c.transcripts.model }, onWorking = { c.transcripts.model = it })

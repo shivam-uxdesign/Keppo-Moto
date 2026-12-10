@@ -92,7 +92,16 @@ fun ChangeScreen(reelId: String, onBack: () -> Unit, onEdit: (ReelProject) -> Un
     // A posted Reel's change goes to a copy: from then on this page follows the copy.
     var id by remember { mutableStateOf(reelId) }
     val p = reels.firstOrNull { it.id == id }
-    var said by remember { mutableStateOf(listOf<Pair<Boolean, String>>()) }
+    // The chat is kept with the Reel (and its idea's chat, from before it was made, shows above it).
+    val chatFile = remember(id) { File(c.reels.dir(id), ChatLog.FILE) }
+    val earlier = remember(reelId) {
+        c.reels.get(reelId)?.let { r -> r.rideId?.let { ride -> (r.idea)?.let { ChatLog.load(ChatLog.ideaFile(c.appContext.filesDir, ride, it)) } } }.orEmpty()
+    }
+    var said by remember(id) { mutableStateOf(ChatLog.load(chatFile)) }
+    fun say(l: TalkLine) { said = said + l; ChatLog.save(chatFile, said) }
+    var showShots by remember { mutableStateOf(false) }
+    var cards by remember { mutableStateOf<List<ShotCard>>(emptyList()) }
+    var seek by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     var wish by remember { mutableStateOf("") }
     var working by remember { mutableStateOf<String?>(null) }
     var showIdeas by remember { mutableStateOf(false) }
@@ -122,7 +131,7 @@ fun ChangeScreen(reelId: String, onBack: () -> Unit, onEdit: (ReelProject) -> Un
     fun send(text: String) {
         val t = text.trim()
         if (t.isEmpty() || working != null) return
-        said = said + (true to t)
+        say(TalkLine(true, t, System.currentTimeMillis()))
         wish = ""
         working = "Working on it…"
         val now = c.reels.video(id)
@@ -132,8 +141,8 @@ fun ChangeScreen(reelId: String, onBack: () -> Unit, onEdit: (ReelProject) -> Un
             }?.let { beforeFile = it; showBefore = false }
             val r = runCatching { ReelChange.run(c, id, t) { step -> working = step } }
                 .getOrElse { e -> if (e is kotlinx.coroutines.CancellationException) throw e; c.errors.record("Studio change", "Couldn't change the Reel", e); ReelChange.Result("Something went wrong. Try again.", id) }
-            r.reelId?.let { id = it }
-            said = said + (false to r.reply)
+            r.reelId?.let { if (it != id) { ChatLog.save(File(c.reels.dir(it), ChatLog.FILE), said); id = it } }
+            say(TalkLine(false, r.reply, System.currentTimeMillis(), r.change))
             if (r.showIdeas) showIdeas = true
             working = null
         }
@@ -150,6 +159,7 @@ fun ChangeScreen(reelId: String, onBack: () -> Unit, onEdit: (ReelProject) -> Un
                 Text(if (showBefore) "After" else "Before", style = RtType.button, color = if (showBefore) RtColors.Primary else RtColors.TextPrimary,
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(if (showBefore) RtColors.PrimaryContainer else Color.Transparent).clickable(role = Role.Button) { showBefore = !showBefore }.padding(horizontal = 10.dp, vertical = 8.dp))
             }
+            Text("Shots", style = RtType.button, color = if (showShots) RtColors.Primary else RtColors.TextPrimary, modifier = Modifier.clip(RoundedCornerShape(50)).background(if (showShots) RtColors.PrimaryContainer else Color.Transparent).clickable(role = Role.Button) { showShots = !showShots }.padding(horizontal = 10.dp, vertical = 8.dp))
             Text("History", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { historyOpen = true }.padding(horizontal = 10.dp, vertical = 8.dp))
         }
         // ---- the video: fills what's left, so it shrinks (still 9:16) while the keyboard is up
@@ -157,7 +167,7 @@ fun ChangeScreen(reelId: String, onBack: () -> Unit, onEdit: (ReelProject) -> Un
             Box(Modifier.fillMaxHeight().aspectRatio(9f / 16f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(14.dp)).background(Color.Black)) {
                 val file = beforeFile?.takeIf { showBefore && it.isFile } ?: c.reels.video(p.id)
                 // While typing, a tap on the video puts the keyboard away (and the video back to full size).
-                if (file.isFile) ReelVideo(file, if (showBefore) -1L else p.updatedAt, muted = typing && MUTE_WHILE_TYPING && !unmuted, Modifier.fillMaxSize(), onTap = if (typing) ({ focusManager.clearFocus() }) else null)
+                if (file.isFile) ReelVideo(file, if (showBefore) -1L else p.updatedAt, muted = typing && MUTE_WHILE_TYPING && !unmuted, Modifier.fillMaxSize(), onTap = if (typing) ({ focusManager.clearFocus() }) else null, seek = seek)
                 if (showBefore) Text("Before", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 6.dp, vertical = 2.dp))
                 if (making) {
                     Column(Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -175,25 +185,48 @@ fun ChangeScreen(reelId: String, onBack: () -> Unit, onEdit: (ReelProject) -> Un
                 }
             }
         }
-        // ---- what was said, newest last
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).let { if (typing) it.height(64.dp) else it.height(120.dp) }.verticalScroll(rememberScrollState(), reverseScrolling = true), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (said.isEmpty() && working == null) {
-                Text("Say what to change: the cut, the look, what's on the video or the sound.", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(top = 8.dp))
-            }
-            said.forEach { (mine, line) ->
-                Text(
-                    line, style = RtType.body, color = if (mine) RtColors.TextPrimary else RtColors.TextSecondary,
-                    modifier = Modifier.align(if (mine) Alignment.End else Alignment.Start).clip(RoundedCornerShape(12.dp))
-                        .background(if (mine) RtColors.SurfaceRaised else Color.Transparent).padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-            working?.let {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(color = RtColors.Primary, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                    Text("  $it", style = RtType.caption, color = RtColors.TextSecondary)
+        // ---- the shots: real frames, tap to play, tap a word to start or end there (locked)
+        if (showShots && !typing) {
+            LaunchedEffect(p.updatedAt) {
+                cards = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val e = StudioEngine(c, p.rideId ?: return@runCatching emptyList())
+                        if (e.load() != null) emptyList() else ShotCards.of(p.script ?: ScriptEdits.fromPlan(p.plan, p.title), e.footage(), IdeaTalk.files(e), p.plan)
+                    }.getOrDefault(emptyList())
                 }
             }
+            if (cards.isEmpty()) Text(if (p.rideId == null) "Shot cards are for Reels from a ride" else "Reading the shots…", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            ShotStrip(
+                cards, busy = working != null || making,
+                onPlay = { seek = it.atMs to System.nanoTime() },
+                onTrim = { card, start, w ->
+                    if (working == null) {
+                        say(TalkLine(true, "${if (start) "Start" else "End"} shot ${cards.indexOf(card) + 1} at \u201c${w.text}\u201d", System.currentTimeMillis()))
+                        working = "Trimming it…"
+                        c.appScope.launch {
+                            val r = ReelChange.trim(c, id, card.section, card.shot, if (start) w.startMs else null, if (start) null else w.endMs, w.text)
+                            r.reelId?.let { if (it != id) { ChatLog.save(File(c.reels.dir(it), ChatLog.FILE), said); id = it } }
+                            say(TalkLine(false, r.reply, System.currentTimeMillis(), r.change))
+                            working = null
+                        }
+                    }
+                },
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
+        // ---- what was said (kept), newest last; each change a chip to go back to
+        ChatLines(
+            (if (earlier.isNotEmpty()) earlier + TalkLine(false, "Made into this Reel", 0) else emptyList()) + said, working, now = p.lastChange,
+            empty = "Say what to change: the cut, the look, what's on the video or the sound.",
+            onChange = { ch ->
+                c.appScope.launch {
+                    val v = withContext(Dispatchers.IO) { c.reels.history(p.id) }.lastOrNull { it.label == ch }
+                    say(TalkLine(true, "Back to: $ch", System.currentTimeMillis()))
+                    say(TalkLine(false, if (v != null && ReelChange.restore(c, p.id, v)) "Making that version again" else "That version isn't kept any more", System.currentTimeMillis(), v?.let { "Back to: ${it.label}" }))
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).let { if (typing) it.height(64.dp) else it.height(if (showShots) 90.dp else 120.dp) },
+        )
         // ---- the ride's other ideas, to start from instead (hidden while typing)
         if (!typing && (showIdeas || ideas.isNotEmpty())) {
             Text("OR START FROM ANOTHER IDEA", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.padding(start = 16.dp, top = 4.dp))
@@ -205,7 +238,7 @@ fun ChangeScreen(reelId: String, onBack: () -> Unit, onEdit: (ReelProject) -> Un
                             .clickable(role = Role.Button, onClickLabel = "Use this idea") {
                                 if (working == null) {
                                     working = "Making “${sc.title}”…"
-                                    c.appScope.launch { val r = ReelChange.useIdea(c, id, sc); r.reelId?.let { id = it }; said = said + (false to r.reply); working = null }
+                                    c.appScope.launch { val r = ReelChange.useIdea(c, id, sc); r.reelId?.let { id = it }; say(TalkLine(false, r.reply, System.currentTimeMillis(), r.change)); working = null }
                                 }
                             }.padding(10.dp),
                     )
@@ -232,7 +265,7 @@ fun ChangeScreen(reelId: String, onBack: () -> Unit, onEdit: (ReelProject) -> Un
             Spacer(Modifier.width(8.dp))
             OutlinedTextField(
                 value = wish, onValueChange = { wish = it.take(300) },
-                placeholder = { Text("Ask Studio to change it…", style = RtType.body, color = RtColors.TextTertiary) },
+                placeholder = { Text("Ask Keppo to change anything…", style = RtType.body, color = RtColors.TextTertiary) },
                 enabled = working == null, maxLines = 3,
                 textStyle = RtType.body.copy(color = RtColors.TextPrimary),
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
@@ -248,8 +281,8 @@ fun ChangeScreen(reelId: String, onBack: () -> Unit, onEdit: (ReelProject) -> Un
     StudioSheet(historyOpen, { historyOpen = false }, "History") {
         HistoryList(c, p, onPicked = { v ->
             historyOpen = false
-            said = said + (true to "Back to: ${v.label}")
-            c.appScope.launch { said = said + (false to if (ReelChange.restore(c, p.id, v)) "Making that version again" else "Couldn't make it again: one of its clips is gone.") }
+            say(TalkLine(true, "Back to: ${v.label}", System.currentTimeMillis()))
+            c.appScope.launch { val ok = ReelChange.restore(c, p.id, v); say(TalkLine(false, if (ok) "Making that version again" else "Couldn't make it again: one of its clips is gone.", System.currentTimeMillis(), if (ok) "Back to: ${v.label}" else null)) }
         })
     }
 }
@@ -280,7 +313,7 @@ private fun HistoryList(c: com.ridetrack.app.AppContainer, p: ReelProject, onPic
 
 /** A Reel's video, looping; made again in place ([version] changes) it reloads. */
 @Composable
-internal fun ReelVideo(file: File, version: Long, muted: Boolean, modifier: Modifier, onTap: (() -> Unit)? = null) {
+internal fun ReelVideo(file: File, version: Long, muted: Boolean, modifier: Modifier, onTap: (() -> Unit)? = null, seek: Pair<Long, Long>? = null) {
     val context = LocalContext.current
     val player = remember(file, version) {
         ExoPlayer.Builder(context).build().apply {
@@ -291,6 +324,7 @@ internal fun ReelVideo(file: File, version: Long, muted: Boolean, modifier: Modi
         }
     }
     LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
+    LaunchedEffect(player, seek) { seek?.let { player.seekTo(it.first); player.playWhenReady = true } }
     DisposableEffect(player) { onDispose { player.release() } }
     AndroidView(
         factory = { ctx -> PlayerView(ctx).apply { useController = false } },

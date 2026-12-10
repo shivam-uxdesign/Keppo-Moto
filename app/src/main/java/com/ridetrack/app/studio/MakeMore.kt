@@ -157,6 +157,22 @@ object MakeMoreRules {
     }
 
     /** Each picked moment's part, in the order they happened; [maxMs] shortens them alike to fit. */
+    /** A line of what was said, as it's picked: its clip and where it starts. */
+    fun lineKey(m: RideMoment, l: CaptionLine): String = "${m.id}|${l.startMs}"
+
+    /** The picked lines alone, in the order they were said, each with a little air (for Send to Studio). */
+    fun lineParts(list: List<RideMoment>, keys: Collection<String>): List<Triple<RideMoment, Long, Long>> =
+        list.sortedBy { it.videoStartMillis }.flatMap { m ->
+            m.lines.filter { lineKey(m, it) in keys }.sortedBy { it.startMs }
+                .map { l -> Triple(m, (l.startMs - 150).coerceAtLeast(0), (l.endMs + 250).coerceAtMost(m.durationMs.coerceAtLeast(l.endMs))) }
+        }
+
+    /** What Studio is asked when Keppo's ideas are added: the lines, in order, and room for the rest. */
+    fun linesAsk(list: List<RideMoment>, keys: Collection<String>): String =
+        "Build a piece around these lines of mine, kept in this order and word for word: " +
+            lineParts(list, keys).joinToString(" / ") { (m, a, b) -> "\u201c" + m.lines.filter { it.startMs >= a && it.endMs <= b }.joinToString(" ") { it.text.trim() } + "\u201d" } +
+            ". Add what fits around them: riding shots, reactions, a strong opening."
+
     fun parts(picked: List<RideMoment>, maxMs: Long? = null): List<Triple<RideMoment, Long, Long>> {
         val ws = picked.sortedBy { it.atMillis }.map { m -> window(m).let { (a, b) -> Triple(m, a, b) } }
         val total = ws.sumOf { it.third - it.second }
@@ -413,6 +429,9 @@ fun MakeMoreScreen(rideId: String, onBack: () -> Unit) {
     var filter by rememberSaveable { mutableStateOf(MomentFilter.ALL) }
     var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
     var quoteOpen by remember { mutableStateOf<String?>(null) }
+    // Picking lines of what was said (across the ride), to send to Studio as they are.
+    var pickingLines by rememberSaveable { mutableStateOf(false) }
+    var lines by rememberSaveable { mutableStateOf(listOf<String>()) }
     var playing by remember { mutableStateOf<RideMoment?>(null) }
     var asking by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -520,8 +539,29 @@ fun MakeMoreScreen(rideId: String, onBack: () -> Unit) {
                 // ---- What you said: the lines, newest last; tap one for what to do with it.
                 val quotes = list.filter { MakeMoreRules.quote(it) != null }
                 if (quotes.isNotEmpty()) {
-                    Label("WHAT YOU SAID", Modifier.padding(top = 8.dp))
-                    (if (allQuotes) quotes else quotes.take(4)).forEach { m ->
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Label("WHAT YOU SAID", Modifier.weight(1f))
+                        Link(if (pickingLines) "Done picking" else "Pick lines") { pickingLines = !pickingLines; if (!pickingLines) lines = emptyList() }
+                    }
+                    if (pickingLines) {
+                        // Every line, in the order it was said: tap to pick; picked lines go to Studio as they are.
+                        quotes.forEach { m ->
+                            Text(Format.timeOfDay(m.atMillis) + " · " + m.label, style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(top = 4.dp))
+                            m.lines.forEach { l ->
+                                val k = MakeMoreRules.lineKey(m, l)
+                                val on = k in lines
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) RtColors.PrimaryContainer else RtColors.Surface)
+                                        .clickable(role = Role.Checkbox, onClickLabel = if (on) "Unpick" else "Pick") { lines = if (on) lines - k else lines + k }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(if (on) "✓" else "○", style = RtType.bodyStrong, color = if (on) RtColors.Primary else RtColors.TextTertiary, modifier = Modifier.width(22.dp))
+                                    Text(l.text.trim(), style = RtType.body, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    } else (if (allQuotes) quotes else quotes.take(4)).forEach { m ->
                         val q = MakeMoreRules.quote(m) ?: return@forEach
                         val open = quoteOpen == m.id
                         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RtColors.Surface)) {
@@ -541,7 +581,7 @@ fun MakeMoreScreen(rideId: String, onBack: () -> Unit) {
                             }
                         }
                     }
-                    if (quotes.size > 4) Link(if (allQuotes) "Show fewer" else "Everything you said · ${quotes.size} clips") { allQuotes = !allQuotes }
+                    if (quotes.size > 4 && !pickingLines) Link(if (allQuotes) "Show fewer" else "Everything you said · ${quotes.size} clips") { allQuotes = !allQuotes }
                 }
 
                 // ---- Where they happened: tap a dot to watch it.
@@ -552,8 +592,29 @@ fun MakeMoreScreen(rideId: String, onBack: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
             }
 
-            // ---- Bottom: what's picked, or ask about the ride.
-            if (picked.isNotEmpty()) {
+            // ---- Bottom: the lines picked, what's picked, or ask about the ride.
+            if (lines.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().background(RtColors.Background).navigationBarsPadding().padding(horizontal = RtDimens.screenPadding, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (lines.size == 1) "1 line picked" else "${lines.size} lines picked", style = RtType.bodyStrong, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
+                        Text("Clear", style = RtType.button, color = RtColors.TextSecondary, modifier = Modifier.clickable(role = Role.Button) { lines = emptyList() }.padding(8.dp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton("Add Keppo's ideas", primary = false, enabled = !busy, modifier = Modifier.weight(1f)) {
+                            val ask = MakeMoreRules.linesAsk(list, lines)
+                            note = "Writing it…"
+                            vm.ask(rideId, ask, say = { note = it }) { title -> vm.makeIdea(rideId, title, asked = true) { note = it }; onBack() }
+                        }
+                        PillButton("Send to Studio", primary = true, enabled = !busy, modifier = Modifier.weight(1.3f)) {
+                            // My lines only, in the order I said them.
+                            val parts = MakeMoreRules.lineParts(list, lines)
+                            if (busy) return@PillButton
+                            busy = true
+                            scope.launch { done(runCatching { makeFromMoments(c, rideId, name, titleFor(parts.map { it.first }), parts, null) }.getOrElse { "Couldn't start making it: ${it.message}" }) }
+                        }
+                    }
+                }
+            } else if (picked.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().background(RtColors.Background).navigationBarsPadding().padding(horizontal = RtDimens.screenPadding, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(if (picked.size == 1) "1 moment picked" else "${picked.size} moments picked", style = RtType.bodyStrong, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))

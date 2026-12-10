@@ -69,13 +69,14 @@ class AfterRideWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     // What's in the new clips, so search finds it (while Gemini's allowance lasts).
                     runCatching { ClipSeen.look(c, engine.clips, limit = 24) }
                     val pieces = engine.pieces(r.scripts)
-                    // The top 3: a long reel, the best moment and your story, each from its own card.
+                    // The top slots: a long reel, the best moment and your story; only the first is made by itself.
                     val fs = engine.footage().associateBy { it.momentId }
                     val talks = { sc: Script ->
                         sc.sections.any { sec -> sec.shots.any { sh -> fs[sh.clip]?.lines?.any { l -> l.startMs < sh.outMs && l.endMs > sh.inMs } == true } }
                     }
                     val groups = IdeaGroups.group(pieces) { it.script }
-                    val top = if (c.studio.autoMakeTop || now) TopSlots.pick(groups, { it.script }, talks) else emptyList()
+                    // Only the best one is made by itself; the rest wait as ideas to open and change first.
+                    val top = if (c.studio.autoMakeTop || now) TopSlots.pick(groups, { it.script }, talks).take(1) else emptyList()
                     // Each active series looks for its episodes in the ride (one Gemini request each).
                     val found = SeriesWork.find(c, engine, rideId).filter { it.episodes.isNotEmpty() }
                     notifyReady(

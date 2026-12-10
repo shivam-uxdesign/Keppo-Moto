@@ -163,14 +163,16 @@ internal fun MomentsSection(
             }
         }
         MomentsSub.WHAT -> RtCard {
-            ToggleRow("Hard braking", "At ${gText(m.brakeG)} or more", m.braking, { vm.setMoments(m.copy(braking = it)) }, enabled = editable)
-            if (m.braking) ValueMenu("Strength", MomentSettings.BRAKE_CHOICES, m.brakeG, ::gText, editable) { vm.setMoments(m.copy(brakeG = it)) }
+            ToggleRow("Hard braking", "${brakeWord(m.brakeG)} or harder (${gText(m.brakeG)})", m.braking, { vm.setMoments(m.copy(braking = it)) }, enabled = editable)
+            if (m.braking) ValueMenu("Strength", BRAKE_WORDS, nearest(BRAKE_WORDS, m.brakeG), ::brakeWord, editable) { vm.setMoments(m.copy(brakeG = it)) }
             Divider()
-            ToggleRow("Strong acceleration", "At ${gText(m.accelG)} or more", m.acceleration, { vm.setMoments(m.copy(acceleration = it)) }, enabled = editable)
-            if (m.acceleration) ValueMenu("Strength", MomentSettings.ACCEL_CHOICES, m.accelG, ::gText, editable) { vm.setMoments(m.copy(accelG = it)) }
+            ToggleRow("Strong acceleration", "${accelWord(m.accelG)} or harder (${gText(m.accelG)})", m.acceleration, { vm.setMoments(m.copy(acceleration = it)) }, enabled = editable)
+            if (m.acceleration) ValueMenu("Strength", ACCEL_WORDS, nearest(ACCEL_WORDS, m.accelG), ::accelWord, editable) { vm.setMoments(m.copy(accelG = it)) }
             Divider()
             ToggleRow("Deep lean", "Past ${m.leanDeg}° · needs a calibrated mount", m.lean, { vm.setMoments(m.copy(lean = it)) }, enabled = editable)
             if (m.lean) ValueMenu("Angle", MomentSettings.LEAN_CHOICES, m.leanDeg, { "$it°" }, editable) { vm.setMoments(m.copy(leanDeg = it)) }
+            Divider()
+            ToggleRow("Held lean", "A lean of ${(m.leanDeg * com.ridetrack.telemetry.processing.RideFeats.HOLD_SHARE).toInt()}°+ held 3 s through a bend, shown on the ride and in Studio", m.heldLean, { vm.setMoments(m.copy(heldLean = it)) })
             Divider()
             ToggleRow("When I speak", "From 10 s before you talk until 5 s after", m.voice, { vm.setMoments(m.copy(voice = it)) })
             if (m.twoMics) {
@@ -397,6 +399,14 @@ private fun <T> ValueMenu(title: String, choices: List<T>, selected: T, label: (
 }
 
 private fun gText(g: Double): String = String.format(java.util.Locale.US, "%.1f G", g)
+
+/** The strengths in words (Firm, Hard, Very hard; Quick, Strong, Launch), each a G behind it. */
+private val BRAKE_WORDS = com.ridetrack.telemetry.processing.BrakeLevel.entries.map { it.g }
+private val ACCEL_WORDS = com.ridetrack.telemetry.processing.AccelLevel.entries.map { it.g }
+private fun brakeWord(g: Double) = com.ridetrack.telemetry.processing.BrakeLevel.of(g).label
+private fun accelWord(g: Double) = com.ridetrack.telemetry.processing.AccelLevel.of(g).label
+/** A setting saved before the words (0.6 G…) shows as the word nearest it. */
+private fun nearest(choices: List<Double>, g: Double) = choices.minBy { kotlin.math.abs(it - g) }
 
 /** A row of chips for a trigger's strength; the lower the value, the more often it fires. */
 @OptIn(ExperimentalLayoutApi::class)

@@ -619,15 +619,17 @@ internal fun StudioHomeContent(
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     onBack?.let { RoundIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = it) }
                     Text("Studio", style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
-                    RoundIcon(Icons.Outlined.Search, "Search rides, moments, what you said and Reels", onClick = onOpenSearch)
                     Box {
                         RoundIcon(Icons.Outlined.VideoLibrary, "Library, every Reel", onClick = onOpenReels)
                         if (ready > 0) Box(Modifier.align(Alignment.TopEnd).size(10.dp).clip(RoundedCornerShape(50)).background(RtColors.Primary))
                     }
                     RoundIcon(Icons.Outlined.MoreHoriz, "More") { more = true }
                 }
-                ReelsPlanSwitch(plan) { plan = it }
-                Spacer(Modifier.height(8.dp))
+                // Plan (storyboards, series) is in More; from it, one tap back.
+                if (plan) {
+                    Text("‹ Back to Reels", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { plan = false }.padding(vertical = 6.dp))
+                    Spacer(Modifier.height(8.dp))
+                }
                 pill { making = true }
             }
             if (plan) {
@@ -648,6 +650,9 @@ internal fun StudioHomeContent(
                 }
                 return@Column
             }
+            // Made and not posted yet, across rides: one card at the top.
+            val toPost = list.flatMap { r -> tiles[r.id].orEmpty().filter { it.state == TileState.NEW || it.state == TileState.READY }.map { r.id to it } }
+            if (toPost.isNotEmpty()) ReadyToPost(toPost.map { it.second }, Modifier.padding(horizontal = RtDimens.screenPadding, vertical = 4.dp)) { toPost.first().let { (rid, t) -> onOpenTile(rid, t) } }
             // The ride shown: the one picked, else the latest.
             val ride = list.firstOrNull { it.id == picked } ?: list.first()
             val rowTiles = tiles[ride.id].orEmpty()
@@ -670,6 +675,8 @@ internal fun StudioHomeContent(
                 onWhatsWrong = onWhatsWrong,
                 onMakeTop = { vm.makeTop(ride.id) { n -> note = if (n == 0) "They're made or being made already" else "Making $n: they'll show here as they're ready" } },
                 modifier = Modifier.weight(1f).padding(top = 12.dp),
+                others = list.filter { it.id != ride.id }.take(6).map { r -> OtherRide(r.id, rideLabel(r), visible(r).count { !it.made }, tiles[r.id].orEmpty().count { it.state != TileState.FAILED }, r.thumbs.firstOrNull()) },
+                onOther = { picked = it },
             )
             AskBar({ chatting = true }, Modifier.padding(horizontal = RtDimens.screenPadding, vertical = 10.dp))
         }
@@ -716,7 +723,9 @@ internal fun StudioHomeContent(
             }
         }
         StudioSheet(more, { more = false }) {
-            // New Reel moved: phone videos are in the Library (+), a ride your own way in Make more; Search is in the top bar.
+            // Everything but the feed and the Library lives here, so Studio's first screen stays calm.
+            SheetRow("Search", "Rides, moments, what you said and Reels") { more = false; onOpenSearch() }
+            SheetRow("Plan", "Storyboards, series and gear: what to film next") { more = false; plan = true }
             SheetRow("Styles", "Every style, the Reels made in each, the brand kit") { more = false; onOpenStyles() }
             SheetRow("Series", "Your series and their episodes") { more = false; navTo(com.ridetrack.app.ui.nav.Routes.SERIES_LIST) }
             val shown = list?.firstOrNull { it.id == picked } ?: list?.firstOrNull { visible(it).isNotEmpty() } ?: list?.firstOrNull()
@@ -745,6 +754,8 @@ internal fun StudioHomeContent(
             quick?.let { idea ->
                 // A peek: its opening clip plays.
                 idea.peek?.let { (file, at) -> Player(android.net.Uri.fromFile(file), Modifier.align(Alignment.CenterHorizontally), seek = at to idea.title.hashCode().toLong(), height = 240.dp) }
+                r?.let { rr -> IdeaThumbs(rr.id, idea.title) { m -> note = m } }
+                SheetRow("Open chat", "Talk it through and trim it before it's made") { quick = null; r?.let { navTo(com.ridetrack.app.ui.nav.Routes.ideaChat(it.id, idea.title)) } }
                 SheetRow("Open in the editor") { quick = null; r?.let { onOpenIdea(it.id, idea.title, false) } }
                 SheetRow("Make it", "In the background, into the ride's row") { quick = null; r?.let { vm.makeIdea(it.id, idea.title, asked = false) { m -> note = m } } }
                 SheetRow("Hide this idea", danger = true) { quick = null; r?.let { vm.hide(it.id, idea.title); undo = it.id to idea.title } }

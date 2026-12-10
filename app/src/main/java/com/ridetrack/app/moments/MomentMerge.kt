@@ -135,5 +135,5 @@ class MomentMerger(private val context: Context, private val moments: MomentRepo
     private fun position(millis: Long) = "%d:%04.1f".format(java.util.Locale.US, millis / 60_000, millis % 60_000 / 1000.0)
 
     /** Captions and what Gemini saw, kept next to a clip (read again for the joined one). */
-    private fun sidecars(clip: File) = listOf(StudioText.linesFile(clip), File(clip.parentFile, "${clip.name}.seen.json"))
+    private fun sidecars(clip: File) = listOf(StudioText.linesFile(clip), File(clip.parentFile, "${clip.name}.seen.json"), com.ridetrack.app.studio.ClipPauses.file(clip))
 }

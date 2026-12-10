@@ -722,7 +722,8 @@ class StudioViewModel(
             coverLine = old?.coverLine,
             coverRoute = old?.coverRoute ?: false,
             idea = old?.idea ?: s.piece?.script?.title,
-            script = s.script,
+            // Clips trimmed or moved by hand stay so when the chat changes the Reel later.
+            script = HandTrims.afterEdit(s.script, old?.plan, plan, s.title),
             note = note,
             views = old?.views,
             likes = old?.likes,
@@ -1337,6 +1338,10 @@ class StudioViewModel(
         history = EditHistory(TrackEdits.withEngine(start, engine) { newId("e") })
         val saved = c.savedClips.clips.value.associate { "saved:${it.id}" to c.savedClips.thumb(it.id).takeIf(File::isFile) }
         _state.update { it.copy(step = StudioStep.EDIT, pick = null, footage = footage(), thumbs = it.thumbs + saved, engineFiles = engine) }
+        // Good parts the Reel left out: say so once, so they're easy to find (Add › Clips lists them).
+        LeftOut.worthNoting(LeftOut.of(history!!.current, bits)).size.takeIf { it > 0 }?.let { n ->
+            say("$n talking part${if (n > 1) "s" else ""} not in this reel · Add › Clips shows ${if (n > 1) "them" else "it"}")
+        }
         // Horns and bumps on the engine mic, for the Engine row's marks (each file once, then cached).
         if (engine.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) {
             val found = engine.values.associateWith { uri -> runCatching { EngineNoises.ofUri(c.appContext, uri) }.getOrDefault(emptyList()) }
@@ -1574,14 +1579,43 @@ class StudioViewModel(
         publish(reload = true)
     }
     fun addCaption(text: String) = change("Add caption") { TimelineEdits.addCaption(it, playheadMs, text) }
-    fun insert(b: Bit) = change("Add clip") { TimelineEdits.insert(it, b, playheadMs) }
+    fun insert(b: Bit) {
+        val key = engine.captionKey(b.momentId)
+        val full = key?.let { StudioText.load(it) }
+        val fitted = AddedClips.fit(b, full, key?.let { k -> ClipPauses.cached(k) }.orEmpty())
+        val selected = (_state.value.pick as? TimelinePick.Clip)?.index
+        // After the selected clip, or where it was filmed among the rest.
+        change("Add clip") { TimelineEdits.insertAt(it, fitted, LeftOut.position(it, fitted, selected)) }
+        // Its words not read yet: read now, and they appear as its captions when they arrive.
+        if (full == null && key != null) viewModelScope.launch {
+            runCatching { engine.readCaptions() }
+            val words = StudioText.load(key)?.takeIf { it.isNotEmpty() } ?: return@launch
+            if (history?.current?.let { p -> AddedClips.withWords(p, b.momentId, words) !== p } == true) {
+                change("Captions for the added clip") { AddedClips.withWords(it, b.momentId, words) }
+            }
+        }
+    }
 
     /** Your saved clips first, then parts of this ride (and the other rides Studio read) that aren't in the edit yet. */
     fun insertable(): List<Bit> {
-        val used = _state.value.timeline?.clips?.map { it.bit.momentId }.orEmpty().toSet()
+        val plan = history?.current ?: _state.value.timeline
         val saved = c.savedClips.clips.value.map(c.savedClips::bit)
-        return saved.filter { it.momentId !in used } + bits.filter { it.momentId !in used } + _state.value.otherBits.filter { it.momentId !in used }
+        val all = saved + bits + _state.value.otherBits
+        // Parts of a clip the Reel doesn't show count too (one clip can hold several bits).
+        return if (plan == null) all else LeftOut.of(plan, all).let { left -> saved.filter { it in left } + left.filter { it !in saved } }
     }
+
+    /** This ride's bits the Reel doesn't show, in filming order (the Add card's "Not in this reel"). */
+    fun leftOut(): List<Bit> {
+        val plan = history?.current ?: _state.value.timeline ?: return emptyList()
+        return LeftOut.of(plan, bits)
+    }
+
+    /** Clips filmed for a lean. */
+    fun leaned(momentId: String): Boolean = engine.moments.firstOrNull { it.id == momentId }?.types?.contains(com.ridetrack.telemetry.model.RideEventType.SIGNIFICANT_LEAN) == true
+
+    /** The ride's span (ms since epoch) for the Add card's strip; null without a ride. */
+    fun rideSpan(): LongRange? = engine.clips.takeIf { it.isNotEmpty() }?.let { cl -> cl.first().videoStartMillis..cl.maxOf { it.videoStartMillis + (it.durationMillis ?: 0) } }
 
     /** What the exact preview plays for [plan]: the same as the made video (the voice-over mixed in). */
     suspend fun previewInput(plan: StudioPlan): RenderInput? {

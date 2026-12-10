@@ -17,6 +17,7 @@ import com.ridetrack.telemetry.model.RideEventType
 import com.ridetrack.telemetry.model.TelemetrySample
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,6 +68,8 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
     private var shareRoute: List<Pair<Double, Double>> = emptyList()
     var bits: List<Bit> = emptyList()
         private set
+    /** The ride in words (held leans, pulls, stops) and when each was, for the clips' events. */
+    private var words: List<Pair<LongRange, String>> = emptyList()
     /** Clips the rider left out. */
     @Volatile var excluded: Set<String> = emptySet()
     /** Set when reading was skipped or failed this time, so Make doesn't try again straight away. */
@@ -85,12 +88,24 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
         shareCard = runCatching { com.ridetrack.app.share.ShareCardData.from(ride, c.bikes.get(ride.bikeId)?.displayName, samples) }.getOrNull()
         shareRoute = samples.mapNotNull { s -> s.latitude?.let { la -> s.longitude?.let { lo -> la to lo } } }.let { pts -> if (pts.size <= 400) pts else pts.filterIndexed { i, _ -> i % (pts.size / 400 + 1) == 0 } }
         card = rideCard(ride.name, ride.startTimeMillis, ride.stats.distanceM, ride.durationMillis ?: 0, ride.stats.maxSpeedMps, moments.size)
+        // Held leans, pulls and stops in words, the same as the ride page, for what each clip shows.
+        words = runCatching {
+            val m = c.settings.settings.first().moments
+            val (leans, runs) = com.ridetrack.app.ui.summary.RideBests.inWords(samples, m.leanDeg.toDouble(), m.heldLean, m.brakeG, m.accelG)
+            leans.map { (it.startMs..it.endMs) to it.text } + runs.map { (it.startMs..it.endMs) to it.text }
+        }.getOrDefault(emptyList())
         refreshBits()
         return null
     }
 
     suspend fun refreshBits() {
         bits = withContext(Dispatchers.IO) { buildBits() }
+        // Where each clip's sound pauses, once per clip, for cuts between words.
+        withContext(Dispatchers.IO) {
+            clips.filter { ClipPauses.cached(it.file) == null }.forEach { m ->
+                runCatching { ClipPauses.make(c.appContext, m.file, m.durationMillis ?: 0) }
+            }
+        }
     }
 
     // ---- clips ------------------------------------------------------------------------------
@@ -107,6 +122,7 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
                 kmhMax = (0..(dur / 1000).toInt()).maxOfOrNull { s -> speedAt(m.videoStartMillis + s * 1000L) }?.coerceAtLeast(0) ?: 0,
                 events = (m.types.filter { it != RideEventType.VOICE }.map { it.name.lowercase().replace('_', ' ') } +
                     listOfNotNull(ClipDownshifts.load(m.file)?.size?.takeIf { it > 0 }?.let { n -> if (n == 1) "downshift" else "downshift ×$n" }) +
+                    words.filter { (span, _) -> span.first < m.videoStartMillis + dur && span.last > m.videoStartMillis }.map { it.second } +
                     // Its keywords (speed runs, lean, sounds, what's in the picture, the rider's own), minus what's said already.
                     com.ridetrack.app.moments.MomentKeywords.shown(m.keywords.orEmpty())
                         .filter { k -> k.text != "Road" && k.text != "Selfie" && !k.text.startsWith("Top ") && !k.key.startsWith("downshift") }
@@ -114,6 +130,7 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
                     .distinct().joinToString(),
                 label = Format.timeOfDay(m.videoStartMillis),
                 horns = m.engineFile.takeIf { it.isFile }?.let { EngineNoises.cached(it) }?.count { it.kind == com.ridetrack.telemetry.moments.EngineNoise.Kind.HORN } ?: 0,
+                pauses = ClipPauses.cached(m.file).orEmpty(),
             )
         } + phone.values.filter { it.id !in out }.map { p ->
             Footage(
@@ -304,7 +321,16 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
     fun gemini() = StudioGemini(preferred = { c.transcripts.model }, onWorking = { c.transcripts.model = it })
 
     /** What Studio has learnt about the rider's style (see Your style). */
-    fun style(): StyleContext? = c.style.context()
+    fun style(): StyleContext? {
+        // The rider's 👍 / 👎 reasons go with every request, whatever learning from edits is set to.
+        val taste = c.ideaTaste.rules()
+        val ctx = c.style.context()
+        return when {
+            taste.isEmpty() -> ctx
+            ctx == null -> StyleContext(taste, emptyList())
+            else -> ctx.copy(rules = (ctx.rules + taste).distinct())
+        }
+    }
 
     // ---- suggestions ------------------------------------------------------------------------
 
