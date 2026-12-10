@@ -150,4 +150,19 @@ class StackTest {
         assertEquals("v0", b[1].layer)
         assertEquals(setOf("o0", "live"), b[2].ids)
     }
+
+    @Test
+    fun `a caption under a video on top makes the Reel the frame-by-frame way`() {
+        val talk = ClipSegment(bit, 0, 8_000, listOf(com.ridetrack.app.studio.CaptionLine(1_000, 2_000, "hey")), hook = true)
+        val layer = com.ridetrack.app.studio.LayerItem("l", bit, 0, 1_500, 1_000)
+        val o = StudioOptions()
+        val p = base.copy(segments = listOf(talk), layers = listOf(layer))
+        assertTrue(Stack.captionsUnderLayers(p, o, emptyList()))
+        // Later than the caption: laid over as before.
+        assertFalse(Stack.captionsUnderLayers(p.copy(layers = listOf(layer.copy(startMs = 4_000))), o, emptyList()))
+        // A voice-over caption counts too; captions off, nothing to cover.
+        val later = p.copy(layers = listOf(layer.copy(startMs = 5_000)))
+        assertTrue(Stack.captionsUnderLayers(later, o, listOf(com.ridetrack.app.studio.CaptionLine(5_200, 6_000, "vo"))))
+        assertFalse(Stack.captionsUnderLayers(p, o.copy(captions = false), emptyList()))
+    }
 }

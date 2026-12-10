@@ -118,7 +118,9 @@ class StudioRenderer(private val context: Context) {
         val extras = input.music != null || input.voice != null || plan.audio.isNotEmpty() || plan.layers.any { it.volume > 0f }
         val hasLayers = plan.layers.isNotEmpty()
         // Videos on top below another row: only the frame-by-frame way can put them in order.
-        val layersUnder = hasLayers && !Stack.layersOnTop(Stack.normalize(plan), input.options)
+        // Laid over the finished picture only when that's where they belong: above every other row,
+        // and no caption showing while they play (it must stay in front).
+        val layersUnder = hasLayers && (!Stack.layersOnTop(Stack.normalize(plan), input.options) || Stack.captionsUnderLayers(plan, input.options, input.voiceLines))
         val first = if (hasLayers && !layersUnder) LayerMode.COMPOSITE else if (hasLayers) LayerMode.DRAWN else LayerMode.NONE
         val simple = if (hasLayers) LayerMode.DRAWN else LayerMode.NONE
         val attempts = listOfNotNull(

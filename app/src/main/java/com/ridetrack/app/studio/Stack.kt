@@ -98,6 +98,24 @@ object Stack {
         return lastLayer < firstOther
     }
 
+    /**
+     * A caption shows while a video on top plays ([voice]: the voice-over's captions, Reel time).
+     * Laid over the finished picture, that video would cover the caption, so the Reel is made
+     * the frame-by-frame way instead (captions stay in front). A little either side, as captions
+     * come in early and stay a moment.
+     */
+    fun captionsUnderLayers(plan: StudioPlan, o: StudioOptions, voice: List<CaptionLine>): Boolean {
+        if (!o.captions) return false
+        val starts = TimelineEdits.starts(plan)
+        val spans = plan.segments.flatMapIndexed { i, seg ->
+            if (seg !is ClipSegment || seg.tail) emptyList()
+            else seg.lines.map { (starts[i] + it.startMs) to (starts[i] + minOf(it.endMs, seg.durMs)) }
+        } + voice.map { it.startMs to it.endMs }
+        return plan.layers.any { l -> !l.hidden && spans.any { (a, b) -> b + CAPTION_SLACK > l.startMs && a - CAPTION_SLACK < l.endMs } }
+    }
+
+    private const val CAPTION_SLACK = 300L
+
     /** Row [id] moved to place [to] in the stack (0 = the top). */
     fun moveRow(plan: StudioPlan, id: String, to: Int): StudioPlan {
         val r = plan.rows.firstOrNull { it.id == id } ?: return plan
