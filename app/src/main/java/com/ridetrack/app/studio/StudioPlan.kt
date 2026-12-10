@@ -602,6 +602,8 @@ data class StudioPlan(
     val redlines: List<RedlineTag> = emptyList(),
     /** The title and series label are texts on the timeline (editable), not drawn on the first clip by the style. */
     val openerLifted: Boolean = false,
+    /** The title shown over the first clip for this long (its back is the ride); 0 = none, or a title card of its own. */
+    val titleOverMs: Long = 0L,
     /** Adjustment blocks: picture adjustments over a stretch of the Reel (or all of it). */
     val adjusts: List<AdjustItem> = emptyList(),
     /** The Sound card: voice and engine lines, fades, what dips under the voice. */
@@ -765,7 +767,7 @@ object StudioPlanner {
             val first = segs.filterIsInstance<ClipSegment>().first()
             segs += ClipSegment(first.bit, first.inMs, TAIL_MS.coerceAtMost(first.durMs), emptyList(), hook = false, tail = true)
         }
-        return StudioPlan(segs, o.vibe)
+        return Cards.settle(StudioPlan(segs, o.vibe), Cards.back(o))
     }
 
     // ---- edits ------------------------------------------------------------------------------

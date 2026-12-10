@@ -1406,7 +1406,7 @@ class StudioArt(
             c.restore()
             headline(c, f.vibe, card.title, W / 2, y, titleSize(f.vibe), ms, out, below = card.subtitle.takeIf { it.isNotBlank() })
         } else {
-            if (back == TitleBack.PLAIN) { p.reset(); p.color = Tok.INK; c.drawRect(0f, 0f, W, H, p) } else veil(c, Tok.INK, Tok.A_MID)
+            if (back == TitleBack.PLAIN) { p.reset(); p.color = Tok.INK; c.drawRect(0f, 0f, W, H, p) } else veil(c, Tok.INK, Tok.A_MID * out)
             headline(c, f.vibe, card.title, W / 2, y, titleSize(f.vibe), ms, out, below = card.subtitle.takeIf { it.isNotBlank() })
         }
     }

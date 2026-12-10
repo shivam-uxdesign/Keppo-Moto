@@ -652,7 +652,7 @@ object ScriptWriter {
             val first = segs.filterIsInstance<ClipSegment>().first()
             segs += ClipSegment(first.bit, first.inMs, StudioPlanner.TAIL_MS.coerceAtMost(first.durMs), emptyList(), hook = false, tail = true)
         }
-        return Planned(withOnScreen(StudioPlan(segs, vibe, captionLook = CaptionLook(english = options.english)), script.onScreen), fixes, script.lengthSec * 1000L)
+        return Planned(Cards.settle(withOnScreen(StudioPlan(segs, vibe, captionLook = CaptionLook(english = options.english)), script.onScreen), Cards.back(options)), fixes, script.lengthSec * 1000L)
     }
 
     /** The lines written on the video, one after another across its clips (top of the frame, on a box). */

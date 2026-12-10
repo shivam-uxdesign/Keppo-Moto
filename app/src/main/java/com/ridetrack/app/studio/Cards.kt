@@ -61,8 +61,41 @@ object Cards {
     }
 
     /** [plan] with the title [ms] long (1.5–4 s). */
-    fun titleLength(plan: StudioPlan, ms: Long): StudioPlan =
-        plan.copy(segments = plan.segments.map { if (it is TitleSegment) TitleSegment(ms.coerceIn(MIN_MS, MAX_MS)) else it })
+    fun titleLength(plan: StudioPlan, ms: Long): StudioPlan {
+        val n = ms.coerceIn(MIN_MS, MAX_MS)
+        if (plan.titleOverMs > 0) return plan.copy(titleOverMs = n)
+        return plan.copy(segments = plan.segments.map { if (it is TitleSegment) TitleSegment(n) else it })
+    }
+
+    /**
+     * Where the title goes, for what's behind it. Over the ride, it sits on the first clip (the
+     * Reel starts on footage with its sound, no quiet seconds first); over the map or plain, it's
+     * a card of its own before the first clip. Everything placed in Reel time moves with the footage.
+     */
+    fun settle(plan: StudioPlan, back: TitleBack): StudioPlan {
+        val own = plan.segments.firstOrNull() as? TitleSegment
+        return when {
+            back == TitleBack.RIDE && own != null && plan.clips.isNotEmpty() ->
+                shift(plan.copy(segments = plan.segments.drop(1), titleOverMs = own.durMs), -own.durMs)
+            back != TitleBack.RIDE && plan.titleOverMs > 0 ->
+                shift(plan.copy(segments = listOf(TitleSegment(plan.titleOverMs)) + plan.segments, titleOverMs = 0), plan.titleOverMs)
+            else -> plan
+        }
+    }
+
+    /** Everything placed in Reel time moved by [d] ms (never before 0; text only in the old title goes). */
+    private fun shift(p: StudioPlan, d: Long): StudioPlan {
+        fun at(ms: Long) = (ms + d).coerceAtLeast(0)
+        return p.copy(
+            texts = p.texts.filter { it.endMs + d > 0 }.map { it.copy(startMs = at(it.startMs), endMs = it.endMs + d) },
+            stickers = p.stickers.filter { it.endMs + d > 0 }.map { it.copy(startMs = at(it.startMs), endMs = it.endMs + d) },
+            layers = p.layers.map { it.copy(startMs = at(it.startMs)) },
+            audio = p.audio.map { it.copy(startMs = at(it.startMs)) },
+            markers = p.markers.map { it.copy(atMs = at(it.atMs)) },
+            redlines = p.redlines.filter { it.endMs + d > 0 }.map { it.copy(startMs = at(it.startMs), endMs = it.endMs + d) },
+            adjusts = p.adjusts.filter { it.endMs + d > 0 }.map { it.copy(startMs = at(it.startMs), endMs = it.endMs + d) },
+        )
+    }
 
     fun write(s: CardSet): JSONObject = JSONObject()
         .put("titleText", s.titleText ?: JSONObject.NULL)

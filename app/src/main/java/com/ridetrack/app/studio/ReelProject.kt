@@ -133,6 +133,7 @@ object ReelJson {
         put("markers", JSONArray().apply { p.plan.markers.forEach { m -> put(JSONObject().put("id", m.id).put("at", m.atMs).put("label", m.label)) } })
         put("redlines", JSONArray().apply { p.plan.redlines.forEach { r -> put(JSONObject().put("id", r.id).put("from", r.startMs).put("to", r.endMs)) } })
         put("openerLifted", p.plan.openerLifted)
+        if (p.plan.titleOverMs > 0) put("titleOverMs", p.plan.titleOverMs)
         if (p.plan.offerBehind) put("offerBehind", true)
         put("adjusts", JSONArray().apply { p.plan.adjusts.forEach { put(Adjusts.itemJson(it)) } })
         if (!p.plan.sound.empty) put("sound", SoundLines.toJson(p.plan.sound))
@@ -200,6 +201,7 @@ object ReelJson {
                 markers = o.optJSONArray("markers")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { m -> Marker(m.getString("id"), m.getLong("at"), m.optString("label")) } } }.orEmpty(),
                 redlines = o.optJSONArray("redlines")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { r -> RedlineTag(r.getString("id"), r.getLong("from"), r.getLong("to")) } } }.orEmpty(),
                 openerLifted = o.optBoolean("openerLifted"),
+                titleOverMs = o.optLong("titleOverMs"),
                 offerBehind = o.optBoolean("offerBehind"),
                 sound = SoundLines.fromJson(o.optJSONObject("sound")),
                 adjusts = o.optJSONArray("adjusts")?.let { a -> (0 until a.length()).mapNotNull { runCatching { Adjusts.itemFrom(a.getJSONObject(it)) }.getOrNull() } }.orEmpty(),
@@ -240,7 +242,7 @@ object ReelJson {
                     com.ridetrack.app.studio.storyboard.ClipSource.of(t.optString("clips")) ?: com.ridetrack.app.studio.storyboard.ClipSource.AUTO,
                     com.ridetrack.app.studio.storyboard.CaptionSource.of(t.optString("captions")) ?: com.ridetrack.app.studio.storyboard.CaptionSource.WRITTEN)
             },
-        )
+        ).let { p -> p.copy(plan = Cards.settle(p.plan, Cards.back(p.options))) }
     }.getOrNull()
 
     fun writeOptionsJson(o: StudioOptions): String = options(o).toString()

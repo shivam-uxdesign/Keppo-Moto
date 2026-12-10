@@ -45,7 +45,7 @@ object Overlays {
         lean = plan.stickers.any { it.kind == StickerKind.LEAN },
         redline = o.redlineLight,
         cards = o.cards,
-        title = plan.segments.any { it is TitleSegment },
+        title = plan.titleOverMs > 0 || plan.segments.any { it is TitleSegment },
         stats = plan.segments.any { it is StatsSegment },
         map = o.map,
         mark = o.watermark,
@@ -71,8 +71,9 @@ object Overlays {
 
     /** The title card (the route, before the first clip) on or off. */
     fun title(plan: StudioPlan, on: Boolean): StudioPlan {
-        val has = plan.segments.any { it is TitleSegment }
+        val has = plan.titleOverMs > 0 || plan.segments.any { it is TitleSegment }
         if (on == has) return plan
+        if (!on && plan.titleOverMs > 0) return plan.copy(titleOverMs = 0)
         val segs = if (on) listOf(TitleSegment(StudioPlanner.INTRO_MS)) + plan.segments else plan.segments.filter { it !is TitleSegment }
         return TimelineEdits.normalize(plan.copy(segments = segs))
     }
@@ -92,7 +93,8 @@ object Overlays {
     fun apply(plan: StudioPlan, o: StudioOptions, s: Set, newId: () -> String): Pair<StudioPlan, StudioOptions> {
         val (p, oo) = speed(plan, o, s.speed, newId)
         val withRest = stats(title(lean(p, s.lean, newId), s.title), s.stats)
-        return withRest to oo.copy(map = s.map, watermark = s.mark, intro = s.title, outro = s.stats, redlineLight = s.redline, cards = s.cards)
+        val newO = oo.copy(map = s.map, watermark = s.mark, intro = s.title, outro = s.stats, redlineLight = s.redline, cards = s.cards)
+        return Cards.settle(withRest, Cards.back(newO)) to oo.copy(map = s.map, watermark = s.mark, intro = s.title, outro = s.stats, redlineLight = s.redline, cards = s.cards)
     }
 
     /**

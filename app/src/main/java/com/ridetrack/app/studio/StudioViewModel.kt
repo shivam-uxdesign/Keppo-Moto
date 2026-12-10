@@ -1722,7 +1722,13 @@ class StudioViewModel(
     fun overlays(): Overlays.Set? = _state.value.plan?.let { Overlays.of(it, _state.value.options) }
 
     /** The title and end cards' words and look (the Title & end card sheet). */
-    fun setCards(f: (CardSet) -> CardSet) = setOptions { it.copy(cardSet = f(it.cardSet)) }
+    fun setCards(f: (CardSet) -> CardSet) {
+        val before = Cards.back(_state.value.options)
+        setOptions { it.copy(cardSet = f(it.cardSet)) }
+        // Over the ride the title sits on the first clip; over the map or plain it's a card of its own.
+        val after = Cards.back(_state.value.options)
+        if (after != before) change("Title over: ${after.label.lowercase()}") { Cards.settle(it, after) }
+    }
 
     /** How long the title shows (1.5–4 s). */
     fun titleLength(ms: Long) = change("Title length") { Cards.titleLength(it, ms) }

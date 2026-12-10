@@ -1415,6 +1415,12 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                             seg is ClipSegment && !seg.tail -> {
                                                 Thumb(s.thumbs[seg.bit.momentId], Modifier.fillMaxSize())
                                                 if (seg.volume == 0f) Text("Muted", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.BottomStart).padding(3.dp))
+                                                // The title over the ride sits on the first clip: tap it for the title's settings.
+                                                if (i == 0 && plan.titleOverMs > 0) Text(
+                                                    "Title", style = RtType.caption, color = Color.White, maxLines = 1,
+                                                    modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp).clip(RoundedCornerShape(4.dp)).background(RtColors.Primary.copy(alpha = 0.85f))
+                                                        .clickable(role = Role.Button, onClickLabel = "Title settings") { overlaysTab = "Title & stats" }.padding(horizontal = 4.dp),
+                                                )
                                                 // The story's sections on the strip: Hook, Peak, Ending… where each starts.
                                                 val prevSection = (plan.segments.getOrNull(i - 1) as? ClipSegment)?.section
                                                 if (seg.section >= 0 && seg.section != prevSection) {
@@ -2122,7 +2128,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 setCards = { label, f -> vm.setCards(f); flash = label },
                                 titleLength = { ms -> tick(); vm.titleLength(ms) },
                             ),
-                            titleMs = plan.segments.firstOrNull { it is TitleSegment }?.durMs,
+                            titleMs = plan.titleOverMs.takeIf { it > 0 } ?: plan.segments.firstOrNull { it is TitleSegment }?.durMs,
                         )
                     }
                 } else if (cut != null) {

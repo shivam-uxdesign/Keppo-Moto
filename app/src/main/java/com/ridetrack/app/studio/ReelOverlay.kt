@@ -103,6 +103,10 @@ object ReelOverlay {
             is TitleSegment -> art.drawTitle(c, f, Cards.title(input.card, o.cardSet, plan.segments.any { it is StatsSegment }), Cards.back(o), o.cards.vibe, o.cardSet)
             is StatsSegment -> art.drawStats(c, f, Cards.end(input.card, o.cardSet), o.map, o.watermark, o.cards.vibe, o.cardSet)
         }
+        // A title over the ride: on the first clip, from the very start, for its length.
+        if (global < plan.titleOverMs && seg is ClipSegment) {
+            art.drawTitle(c, f.copy(localMs = global, durMs = plan.titleOverMs, hasPrev = false, hasNext = false), Cards.title(input.card, o.cardSet, plan.segments.any { it is StatsSegment }), TitleBack.RIDE, o.cards.vibe, o.cardSet)
+        }
         layers?.invoke(c, global)
         // Text and stickers the rider placed on the timeline, in Reel time.
         plan.texts.forEach { t -> if (global in t.startMs until t.endMs && !(skipBehind && t.behind)) art.drawTextItem(c, plan.vibe, t, global - t.startMs, t.endMs - t.startMs) }

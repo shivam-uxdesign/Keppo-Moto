@@ -11,7 +11,12 @@ import com.ridetrack.app.studio.StudioPlan
 import com.ridetrack.app.studio.TitleBack
 import com.ridetrack.app.studio.TitleSegment
 import com.ridetrack.app.studio.Vibe
+import com.ridetrack.app.studio.Bit
+import com.ridetrack.app.studio.ClipSegment
+import com.ridetrack.app.studio.Marker
+import com.ridetrack.app.studio.TextItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The title and end cards: no repeated numbers, the end card's order, length limits, saving. */
@@ -57,5 +62,31 @@ class CardsTest {
         assertEquals(set, Cards.read(Cards.write(set)))
         assertEquals(CardSet(), Cards.read(Cards.write(CardSet())))
         assertEquals(CardSet(), Cards.read(null))
+    }
+
+    private fun clipPlan() = StudioPlan(
+        listOf(TitleSegment(2_000), ClipSegment(Bit("a", "a", 30_000, 0, 5_000, 1_000_000L, emptyList(), 30.0, 3f), 0, 5_000, emptyList(), hook = true)),
+        Vibe.entries.first(),
+        texts = listOf(TextItem("t1", 3_000, 4_000, "hi"), TextItem("t0", 0, 1_500, "gone")),
+        markers = listOf(Marker("m", 2_500)),
+    )
+
+    @Test fun overTheRideTheTitleSitsOnTheFirstClip() {
+        val p = Cards.settle(clipPlan(), TitleBack.RIDE)
+        assertTrue(p.segments.none { it is TitleSegment })
+        assertEquals(2_000L, p.titleOverMs)
+        // Text stays on the same footage; text only on the old title goes.
+        assertEquals(listOf(1_000L to 2_000L), p.texts.map { it.startMs to it.endMs })
+        assertEquals(500L, p.markers.single().atMs)
+        assertEquals(3_000L, Cards.titleLength(p, 3_000).titleOverMs)
+    }
+
+    @Test fun mapOrPlainGetsItsOwnCardBack() {
+        val over = Cards.settle(clipPlan(), TitleBack.RIDE)
+        val own = Cards.settle(over, TitleBack.MAP)
+        assertEquals(TitleSegment(2_000), own.segments.first())
+        assertEquals(0L, own.titleOverMs)
+        assertEquals(3_000L, own.texts.single().startMs)
+        assertEquals(clipPlan().segments, Cards.settle(clipPlan(), TitleBack.PLAIN).segments)
     }
 }
