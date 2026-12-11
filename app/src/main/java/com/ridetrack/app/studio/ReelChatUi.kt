@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -181,7 +182,7 @@ private val IDEA_CHIPS = listOf("Shorter", "Start on the best bit", "More of my 
  * Edit button (the idea in the editor), Make it, and ⋯ for Hide and Report.
  */
 @Composable
-fun IdeaChatScreen(rideId: String, title: String, onBack: () -> Unit, onEdit: () -> Unit = {}) {
+fun IdeaChatScreen(rideId: String, title: String, onBack: () -> Unit, onEdit: () -> Unit = {}, onWatch: (reelId: String) -> Unit = {}) {
     val c = appContainer()
     val context = androidx.compose.ui.platform.LocalContext.current
     val engine = remember(rideId) { StudioEngine(c, rideId) }
@@ -225,16 +226,22 @@ fun IdeaChatScreen(rideId: String, title: String, onBack: () -> Unit, onEdit: ()
             working = null
         }
     }
+    // Once it's made (from here or elsewhere), Watch it.
+    val reels by c.reels.reels.collectAsStateWithLifecycle()
+    val maker by c.reelMaker.state.collectAsStateWithLifecycle()
+    val madeReel = reels.lastOrNull { it.rideId == rideId && (it.idea == title || it.title == title) && it.deletedAt == null }
+    val ready = madeReel?.takeIf { it.id != maker.currentId && !maker.pieces.containsKey(it.id) && c.reels.video(it.id).isFile }
     val lengthS = script?.let { sc -> sc.sections.sumOf { s -> s.shots.sumOf { it.durMs } } / 1000 }
     Box(Modifier.fillMaxSize().background(RtColors.Background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             ReelPageTop(
                 title = title,
-                sub = if (made) "Being made · it shows in the ride's row" else script?.let { "Idea · ${cards.size} shots · $lengthS s · not made yet" } ?: "Idea",
+                sub = if (ready != null) "Made · ready to watch" else if (madeReel != null && maker.currentId == madeReel.id) "Being made · ${maker.progress}%" else if (made || madeReel != null) "Being made · it shows in the ride's row" else script?.let { "Idea · ${cards.size} shots · $lengthS s · not made yet" } ?: "Idea",
                 onBack = onBack,
-                action = if (made) null else "Make it", actionTeal = true,
-                actionEnabled = script != null && working == null,
+                action = if (ready != null) "Watch" else if (made || madeReel != null) null else "Make it", actionTeal = ready == null,
+                actionEnabled = ready != null || (script != null && working == null),
                 onAction = {
+                    if (ready != null) { onWatch(ready.id); return@ReelPageTop }
                     val sc = script ?: return@ReelPageTop
                     working = "Getting it ready…"
                     c.appScope.launch { val m = IdeaTalk.make(c, engine, sc); say(TalkLine(false, m, System.currentTimeMillis())); working = null; made = true }
