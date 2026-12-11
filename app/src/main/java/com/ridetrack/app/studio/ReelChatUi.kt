@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -139,18 +140,19 @@ internal fun ShotStrip(cards: List<ShotCard>, busy: Boolean, onPlay: (ShotCard) 
 /** What was said, newest last; Keppo's replies carry a chip for what changed (tap it to go back to that version). */
 @Composable
 internal fun ChatLines(lines: List<TalkLine>, working: String?, now: String?, empty: String, onChange: ((String) -> Unit)?, modifier: Modifier) {
-    Column(modifier.verticalScroll(rememberScrollState(), reverseScrolling = true), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState(), reverseScrolling = true), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (lines.isEmpty() && working == null) Text(empty, style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(top = 8.dp))
         lines.forEach { l ->
             Column(Modifier.align(if (l.mine) Alignment.End else Alignment.Start), horizontalAlignment = if (l.mine) Alignment.End else Alignment.Start) {
+                // One look for every chat: Keppo on the left in grey, you on the right in teal.
                 Text(
-                    l.text, style = RtType.body, color = if (l.mine) RtColors.TextPrimary else RtColors.TextSecondary,
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (l.mine) RtColors.SurfaceRaised else Color.Transparent).padding(horizontal = 10.dp, vertical = 6.dp),
+                    l.text, style = RtType.body, color = RtColors.TextPrimary,
+                    modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(16.dp)).background(if (l.mine) RtColors.PrimaryContainer else RtColors.Surface).padding(horizontal = 14.dp, vertical = 10.dp),
                 )
                 l.change?.let { ch ->
                     val current = ch == now
                     Row(
-                        Modifier.padding(start = 8.dp).clip(RoundedCornerShape(50)).border(1.dp, if (current) RtColors.Primary else RtColors.Outline, RoundedCornerShape(50))
+                        Modifier.padding(start = 8.dp, top = 6.dp).clip(RoundedCornerShape(50)).border(1.dp, if (current) RtColors.Primary else RtColors.Outline, RoundedCornerShape(50))
                             .clickable(role = Role.Button, enabled = onChange != null && !current, onClickLabel = "Go back to this version") { onChange?.invoke(ch) }
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,

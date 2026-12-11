@@ -579,7 +579,10 @@ fun RideTrackNavHost(
                             rideId = entry.arguments?.getString("ride"),
                             onBack = { nav.popBackStack() },
                             onEdit = { p -> if (p.rideId != null) nav.navigate(Routes.savedReel(p.rideId, p.id, edit = true)) else nav.navigate(Routes.studioPhone(p.id, edit = true)) },
-                            onChange = { p -> nav.navigate(Routes.change(p.id)) },
+                            onChange = { p ->
+                                val back = nav.previousBackStackEntry
+                                if (back?.destination?.route == Routes.CHANGE && back.arguments?.getString("reel") == p.id) nav.popBackStack() else nav.navigate(Routes.change(p.id))
+                            },
                         )
                     }
                 }
@@ -648,6 +651,9 @@ fun RideTrackNavHost(
                             reelId = entry.arguments?.getString("reel").orEmpty(),
                             onBack = { nav.popBackStack() },
                             onEdit = { p -> nav.navigate(p.rideId?.let { Routes.savedReel(it, p.id, edit = true) } ?: Routes.studioPhone(p.id, edit = true)) },
+                            // Came here from Watch: go back to it, rather than stacking Watch, Reel page, Watch…
+                            onWatch = { p -> if (nav.previousBackStackEntry?.destination?.route == Routes.REVIEW) nav.popBackStack() else nav.navigate(Routes.review(p.id, p.rideId)) },
+                            onExport = { p -> nav.navigate(p.rideId?.let { Routes.savedReel(it, p.id) } ?: Routes.studioPhone(p.id)) },
                         )
                     }
                 }
