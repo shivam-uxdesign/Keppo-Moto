@@ -256,7 +256,7 @@ fun IdeaChatScreen(rideId: String, title: String, onBack: () -> Unit, onEdit: ()
                 ShotRow(cards, focusShot, { focusShot = it }, Modifier.padding(top = 4.dp, bottom = 10.dp), label = "Shots · tap one")
             }
             val fc = focusShot?.let { cards.getOrNull(it) }
-            if (fc != null && !typing) {
+            if (fc != null) {
                 val seekTo = remember(fc) { fc.inMs to System.nanoTime() }
                 FocusCard(
                     fc, focusShot ?: 0, busy = working != null,

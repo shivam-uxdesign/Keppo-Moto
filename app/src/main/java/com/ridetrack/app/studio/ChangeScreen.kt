@@ -213,13 +213,12 @@ fun ChangeScreen(
                 )
             }
             val fc = focusShot?.let { cards.getOrNull(it) }
-            if (fc != null && !typing) {
-                val seekTo = remember(fc) { fc.atMs to System.nanoTime() }
+            if (fc != null) {
                 FocusCard(
                     fc, focusShot ?: 0, busy = working != null || making,
                     onClose = { focusShot = null },
                     onTrim = { start, w -> trim(fc, start, w) },
-                    preview = { m -> if (video.isFile) ReelVideo(video, p.updatedAt, muted = false, m, seek = seekTo) else Box(m) },
+                    preview = { m -> if (video.isFile) ReelVideo(video, p.updatedAt, muted = false, m, loop = fc.atMs..(fc.atMs + fc.durMs)) else Box(m) },
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
                 )
             }
@@ -343,7 +342,7 @@ private fun HistoryList(c: com.ridetrack.app.AppContainer, p: ReelProject, onPic
 
 /** A Reel's video, looping; made again in place ([version] changes) it reloads. */
 @Composable
-internal fun ReelVideo(file: File, version: Long, muted: Boolean, modifier: Modifier, onTap: (() -> Unit)? = null, seek: Pair<Long, Long>? = null) {
+internal fun ReelVideo(file: File, version: Long, muted: Boolean, modifier: Modifier, onTap: (() -> Unit)? = null, seek: Pair<Long, Long>? = null, loop: LongRange? = null) {
     val context = LocalContext.current
     val player = remember(file, version) {
         ExoPlayer.Builder(context).build().apply {
@@ -355,6 +354,15 @@ internal fun ReelVideo(file: File, version: Long, muted: Boolean, modifier: Modi
     }
     LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
     LaunchedEffect(player, seek) { seek?.let { player.seekTo(it.first); player.playWhenReady = true } }
+    // Just one stretch of it, over and over (a shot picked on the Reel page).
+    LaunchedEffect(player, loop) {
+        val l = loop ?: return@LaunchedEffect
+        player.seekTo(l.first); player.playWhenReady = true
+        while (true) {
+            kotlinx.coroutines.delay(80)
+            if (player.currentPosition >= l.last || player.currentPosition < l.first - 200) player.seekTo(l.first)
+        }
+    }
     DisposableEffect(player) { onDispose { player.release() } }
     AndroidView(
         factory = { ctx -> PlayerView(ctx).apply { useController = false } },

@@ -634,10 +634,17 @@ internal fun StudioHomeContent(
                     }
                     RoundIcon(Icons.Outlined.MoreHoriz, "More") { more = true }
                 }
-                // Plan (storyboards, series) is in More; from it, one tap back.
-                if (plan) {
-                    Text("‹ Back to Reels", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { plan = false }.padding(vertical = 6.dp))
-                    Spacer(Modifier.height(8.dp))
+                // Reels (what's made from rides) · Plan (storyboards, series, gear: what to film next).
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(50)).background(RtColors.Surface).padding(4.dp)) {
+                    listOf("Reels" to false, "Plan" to true).forEach { (label, isPlan) ->
+                        val on = plan == isPlan
+                        Text(
+                            label, style = RtType.button, color = if (on) RtColors.OnInverse else RtColors.TextSecondary,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (on) RtColors.Inverse else androidx.compose.ui.graphics.Color.Transparent)
+                                .clickable(role = Role.Tab) { plan = isPlan }.padding(vertical = 9.dp),
+                        )
+                    }
                 }
                 pill { making = true }
             }
@@ -746,7 +753,6 @@ internal fun StudioHomeContent(
         StudioSheet(more, { more = false }) {
             // Everything but the feed and the Library lives here, so Studio's first screen stays calm.
             SheetRow("Search", "Rides, moments, what you said and Reels") { more = false; onOpenSearch() }
-            SheetRow("Plan", "Storyboards, series and gear: what to film next") { more = false; plan = true }
             SheetRow("Styles", "Every style, the Reels made in each, the brand kit") { more = false; onOpenStyles() }
             SheetRow("Series", "Your series and their episodes") { more = false; navTo(com.ridetrack.app.ui.nav.Routes.SERIES_LIST) }
             val shown = list?.firstOrNull { it.id == picked } ?: list?.firstOrNull { visible(it).isNotEmpty() } ?: list?.firstOrNull()
