@@ -483,11 +483,11 @@ fun MakeMoreScreen(rideId: String, onBack: () -> Unit) {
                 val inRow = remember(reels, maker) { RowTiles.build(rideId, reels, maker, emptySet()).map { it.title }.toSet() }
                 val ideas = ride?.ideas.orEmpty().filter { "${rideId}|${it.title}" !in hidden && !it.made && it.title !in inRow }
                 if (ideas.isNotEmpty()) {
-                    Label("IDEAS · TAP ONE TO MAKE IT")
+                    Label("IDEAS · TAP ONE TO SEE IT · ＋ MAKES IT")
                     (if (allIdeas) ideas else ideas.take(3)).forEach { idea ->
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RtColors.Surface)
-                                .clickable(role = Role.Button, onClickLabel = "Make it") { vm.makeIdea(rideId, idea.title, asked = false) { note = it }; onBack() }
+                                .clickable(role = Role.Button, onClickLabel = "Open it") { navTo(com.ridetrack.app.ui.nav.Routes.ideaChat(rideId, idea.title)) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -497,8 +497,13 @@ fun MakeMoreScreen(rideId: String, onBack: () -> Unit) {
                                 Text(idea.title, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(listOf(idea.format, Format.clock(idea.lengthSec * 1000L)).joinToString(" · "), style = RtType.caption, color = RtColors.TextSecondary)
                             }
-                            Box(Modifier.size(36.dp).clip(CircleShape).background(RtColors.PrimaryContainer), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(18.dp))
+                            Box(
+                                Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Make it") { vm.makeIdea(rideId, idea.title, asked = false) { note = it }; onBack() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(Modifier.size(36.dp).clip(CircleShape).background(RtColors.PrimaryContainer), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, tint = RtColors.Primary, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }

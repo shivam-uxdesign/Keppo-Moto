@@ -384,8 +384,16 @@ class StudioHomeViewModel(private val c: AppContainer) : ViewModel(), StudioHome
         viewModelScope.launch { PhonePick.take(c, uris)?.let(openRide) ?: openPhone() }
     }
 
-    private companion object {
-        const val HIDDEN = "hidden"
+    /** Read again on coming back: an idea can be hidden from its own page. */
+    fun reloadHidden() { _hidden.value = prefs.getStringSet(HIDDEN, emptySet()).orEmpty() }
+
+    companion object {
+        private const val HIDDEN = "hidden"
+        /** Hides an idea from anywhere (its own page); the Studio tab reads it again when it shows. */
+        fun hideIdea(context: Context, rideId: String, title: String) {
+            val prefs = context.getSharedPreferences("studio-feed", Context.MODE_PRIVATE)
+            prefs.edit().putStringSet(HIDDEN, prefs.getStringSet(HIDDEN, emptySet()).orEmpty() + "$rideId|$title").apply()
+        }
     }
 }
 
@@ -462,6 +470,7 @@ private fun StudioHomeBody(
     onOpenReview: (reelId: String, rideId: String) -> Unit,
 ) {
     val vm = appViewModel { StudioHomeViewModel(it) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { vm.reloadHidden() }
     // Asking across all rides: its own screen over the feed.
     val askAll = appViewModel { AskAllViewModel(it) }
     val asking by askAll.state.collectAsStateWithLifecycle()
@@ -755,8 +764,7 @@ internal fun StudioHomeContent(
                 // A peek: its opening clip plays.
                 idea.peek?.let { (file, at) -> Player(android.net.Uri.fromFile(file), Modifier.align(Alignment.CenterHorizontally), seek = at to idea.title.hashCode().toLong(), height = 240.dp) }
                 r?.let { rr -> IdeaThumbs(rr.id, idea.title) { m -> note = m } }
-                SheetRow("Open chat", "Talk it through and trim it before it's made") { quick = null; r?.let { navTo(com.ridetrack.app.ui.nav.Routes.ideaChat(it.id, idea.title)) } }
-                SheetRow("Open in the editor") { quick = null; r?.let { onOpenIdea(it.id, idea.title, false) } }
+                SheetRow("Open it", "Its shots and a chat: change it before it's made") { quick = null; r?.let { navTo(com.ridetrack.app.ui.nav.Routes.ideaChat(it.id, idea.title)) } }
                 SheetRow("Make it", "In the background, into the ride's row") { quick = null; r?.let { vm.makeIdea(it.id, idea.title, asked = false) { m -> note = m } } }
                 SheetRow("Hide this idea", danger = true) { quick = null; r?.let { vm.hide(it.id, idea.title); undo = it.id to idea.title } }
                 SheetRow("Report this idea", "Offensive, harmful or made up: Gemini wrote it") { quick = null; reporting = idea.title to (idea.why ?: "") }

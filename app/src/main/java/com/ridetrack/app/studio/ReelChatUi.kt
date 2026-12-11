@@ -176,12 +176,14 @@ internal fun ChatLines(lines: List<TalkLine>, working: String?, now: String?, em
 private val IDEA_CHIPS = listOf("Shorter", "Start on the best bit", "More of my talking", "Less talking, more riding", "One clip, no cuts")
 
 /**
- * An idea talked through before it's made: its shots as cards (tap to play, tap a word to start
- * or end there), the chat (kept), quick asks, and Make this reel.
+ * An idea's page, before it's made: the same look as a Reel's page. Its shots as a strip (tap one to
+ * talk about just it, or start or end it on a word), the chat, quick asks, the box with the round
+ * Edit button (the idea in the editor), Make it, and ⋯ for Hide and Report.
  */
 @Composable
-fun IdeaChatScreen(rideId: String, title: String, onBack: () -> Unit) {
+fun IdeaChatScreen(rideId: String, title: String, onBack: () -> Unit, onEdit: () -> Unit = {}) {
     val c = appContainer()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val engine = remember(rideId) { StudioEngine(c, rideId) }
     val chatFile = remember(rideId, title) { ChatLog.ideaFile(c.appContext.filesDir, rideId, title) }
     var lines by remember { mutableStateOf(ChatLog.load(chatFile)) }
@@ -190,12 +192,18 @@ fun IdeaChatScreen(rideId: String, title: String, onBack: () -> Unit) {
     var problem by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf<String?>(null) }
     var wish by remember { mutableStateOf("") }
-    var playing by remember { mutableStateOf<Pair<ShotCard, Long>?>(null) }
+    var focusShot by remember { mutableStateOf<Int?>(null) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var reporting by remember { mutableStateOf(false) }
+    var made by remember { mutableStateOf(false) }
+    val typing = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     androidx.activity.compose.BackHandler(onBack = onBack)
     fun say(l: TalkLine) { lines = lines + l; ChatLog.save(chatFile, lines) }
     suspend fun show(sc: Script) {
         script = sc
         cards = withContext(Dispatchers.IO) { ShotCards.of(sc, engine.footage(), IdeaTalk.files(engine)) }
+        if ((focusShot ?: 0) >= cards.size) focusShot = null
     }
     LaunchedEffect(rideId, title) {
         engine.load()?.let { problem = it; return@LaunchedEffect }
@@ -203,9 +211,10 @@ fun IdeaChatScreen(rideId: String, title: String, onBack: () -> Unit) {
         show(sc)
     }
     fun send(text: String) {
-        val t = text.trim()
+        val said = text.trim()
         val sc = script ?: return
-        if (t.isEmpty() || working != null) return
+        if (said.isEmpty() || working != null) return
+        val t = focusShot?.let { "Shot ${it + 1}: $said" } ?: said
         say(TalkLine(true, t, System.currentTimeMillis()))
         wish = ""
         working = "Gemini is changing it…"
@@ -216,68 +225,73 @@ fun IdeaChatScreen(rideId: String, title: String, onBack: () -> Unit) {
             working = null
         }
     }
-    Column(Modifier.fillMaxSize().background(RtColors.Background).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("‹", style = RtType.title, color = RtColors.TextPrimary, modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Back", onClick = onBack).padding(horizontal = 12.dp, vertical = 2.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(script?.let { sc -> "Idea · ${cards.size} shots · ${(sc.sections.sumOf { s -> s.shots.sumOf { it.durMs } } / 1000)} s" } ?: "Idea", style = RtType.caption, color = RtColors.TextSecondary)
+    val lengthS = script?.let { sc -> sc.sections.sumOf { s -> s.shots.sumOf { it.durMs } } / 1000 }
+    Box(Modifier.fillMaxSize().background(RtColors.Background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+            ReelPageTop(
+                title = title,
+                sub = if (made) "Being made · it shows in the ride's row" else script?.let { "Idea · ${cards.size} shots · $lengthS s · not made yet" } ?: "Idea",
+                onBack = onBack,
+                action = if (made) null else "Make it", actionTeal = true,
+                actionEnabled = script != null && working == null,
+                onAction = {
+                    val sc = script ?: return@ReelPageTop
+                    working = "Getting it ready…"
+                    c.appScope.launch { val m = IdeaTalk.make(c, engine, sc); say(TalkLine(false, m, System.currentTimeMillis())); working = null; made = true }
+                },
+                onMore = { focusManager.clearFocus(); moreOpen = true },
+            )
+            problem?.let { Text(it, style = RtType.body, color = RtColors.TextSecondary, modifier = Modifier.padding(24.dp)); return@Column }
+            if (script == null) {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = RtColors.Primary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp)) }
+            } else if (cards.isNotEmpty()) {
+                ShotRow(cards, focusShot, { focusShot = it }, Modifier.padding(top = 4.dp, bottom = 10.dp), label = "Shots · tap one")
             }
-            Text(
-                "Make this reel", style = RtType.button, color = RtColors.OnPrimary,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (script != null && working == null) RtColors.Primary else RtColors.Surface)
-                    .clickable(role = Role.Button, enabled = script != null && working == null) {
-                        val sc = script ?: return@clickable
-                        working = "Getting it ready…"
-                        c.appScope.launch { val m = IdeaTalk.make(c, engine, sc); say(TalkLine(false, m, System.currentTimeMillis())); working = null }
-                    }.padding(horizontal = 14.dp, vertical = 8.dp),
+            val fc = focusShot?.let { cards.getOrNull(it) }
+            if (fc != null && !typing) {
+                val seekTo = remember(fc) { fc.inMs to System.nanoTime() }
+                FocusCard(
+                    fc, focusShot ?: 0, busy = working != null,
+                    onClose = { focusShot = null },
+                    onTrim = { start, w ->
+                        val sc = script ?: return@FocusCard
+                        c.appScope.launch {
+                            val next = IdeaTalk.trim(c, rideId, title, sc, fc.section, fc.shot, if (start) w.startMs else null, if (start) null else w.endMs)
+                            if (next == null) say(TalkLine(false, "That would make the shot too short", System.currentTimeMillis()))
+                            else { show(next); say(TalkLine(false, "Shot ${cards.indexOf(fc) + 1} ${if (start) "starts" else "ends"} at “${w.text}” · locked", System.currentTimeMillis())) }
+                        }
+                    },
+                    preview = { m ->
+                        val f = fc.file
+                        if (f != null && f.isFile) Box(m) { Player(android.net.Uri.fromFile(f), Modifier.fillMaxSize(), seek = seekTo, height = 128.dp) } else Box(m)
+                    },
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                )
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(RtColors.Hairline))
+            ChatLines(
+                lines, working, now = null,
+                empty = "Say what to change before it's made: the start, the length, what to keep. Tap a shot first to change just that one.",
+                onChange = null,
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+            if (!typing) QuickAsks(IDEA_CHIPS, working == null && script != null) { send(it) }
+            AskBox(
+                wish, { wish = it }, onSend = { send(wish) },
+                placeholder = focusShot?.let { "Ask about shot ${it + 1}…" } ?: "Ask Keppo to change anything…",
+                enabled = working == null && script != null,
+                chip = focusShot?.let { "Shot ${it + 1}" }, onClearChip = { focusShot = null },
+                onEdit = { focusManager.clearFocus(); onEdit() },
             )
         }
-        problem?.let { Text(it, style = RtType.body, color = RtColors.TextSecondary, modifier = Modifier.padding(24.dp)); return@Column }
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val p = playing
-            if (p != null && p.first.file?.isFile == true) {
-                Player(android.net.Uri.fromFile(p.first.file), Modifier, seek = p.first.inMs to p.second, height = 300.dp)
-            } else if (script == null) {
-                CircularProgressIndicator(color = RtColors.Primary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-            } else {
-                cards.firstOrNull()?.let { ClipFrame(it.file, it.inMs, Modifier.height(300.dp).width(169.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClickLabel = "Play") { playing = it to System.nanoTime() }) }
+        StudioSheet(moreOpen, { moreOpen = false }, title) {
+            SheetRow("Hide this idea", "It stops showing in the ride's ideas", danger = true) {
+                moreOpen = false
+                StudioHomeViewModel.hideIdea(context, rideId, title)
+                onBack()
             }
+            SheetRow("Report this idea", "Offensive, harmful or made up: Gemini wrote it") { moreOpen = false; reporting = true }
         }
-        ShotStrip(
-            cards, busy = working != null,
-            onPlay = { playing = it to System.nanoTime() },
-            onTrim = { card, start, w ->
-                val sc = script ?: return@ShotStrip
-                c.appScope.launch {
-                    val next = IdeaTalk.trim(c, rideId, title, sc, card.section, card.shot, if (start) w.startMs else null, if (start) null else w.endMs)
-                    if (next == null) say(TalkLine(false, "That would make the shot too short", System.currentTimeMillis()))
-                    else { show(next); say(TalkLine(false, "Shot ${cards.indexOf(card) + 1} ${if (start) "starts" else "ends"} at “${w.text}” · locked", System.currentTimeMillis())) }
-                }
-            },
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        ChatLines(lines, working, now = null, empty = "Say what to change before it's made: the start, the length, what to keep.", onChange = null,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(110.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IDEA_CHIPS.forEach { chip ->
-                Text(chip, style = RtType.caption, color = RtColors.TextPrimary, modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, RtColors.Outline, RoundedCornerShape(50)).clickable(role = Role.Button) { send(chip) }.padding(horizontal = 12.dp, vertical = 6.dp))
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = wish, onValueChange = { wish = it.take(300) },
-                placeholder = { Text("Ask Keppo to change anything…", style = RtType.body, color = RtColors.TextTertiary) },
-                enabled = working == null && script != null, maxLines = 3,
-                textStyle = RtType.body.copy(color = RtColors.TextPrimary),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                Icons.Rounded.ArrowUpward, contentDescription = "Send", tint = if (wish.isNotBlank()) RtColors.OnPrimary else RtColors.TextTertiary,
-                modifier = Modifier.size(44.dp).clip(CircleShape).background(if (wish.isNotBlank()) RtColors.Primary else RtColors.Surface).clickable(role = Role.Button) { send(wish) }.padding(11.dp),
-            )
-        }
+        if (reporting) com.ridetrack.app.ui.pro.AiReportDialog("idea", title) { reporting = false }
     }
 }

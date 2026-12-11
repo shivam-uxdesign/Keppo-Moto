@@ -644,6 +644,7 @@ fun RideTrackNavHost(
                             rideId = entry.arguments?.getString("ride").orEmpty(),
                             title = entry.arguments?.getString("title").orEmpty(),
                             onBack = { nav.popBackStack() },
+                            onEdit = { nav.navigate(Routes.idea(entry.arguments?.getString("ride").orEmpty(), entry.arguments?.getString("title").orEmpty(), false)) },
                         )
                     }
                 }
