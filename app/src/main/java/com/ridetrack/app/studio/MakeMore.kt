@@ -642,44 +642,45 @@ fun MakeMoreScreen(rideId: String, onBack: () -> Unit) {
             Text(note.orEmpty(), style = RtType.body, color = RtColors.OnInverse, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RtColors.Inverse).padding(horizontal = 14.dp, vertical = 12.dp))
         }
 
-        // ---- Asking: about the picked moments (made from them), or the whole ride (Studio writes it).
-        StudioSheet(asking, { asking = false }, title = if (picked.isEmpty()) "Ask about this ride" else if (picked.size == 1) "Ask about this moment" else "Ask about these ${picked.size} moments") {
-            var text by remember { mutableStateOf("") }
+        // ---- Asking, in the one ride chat: about the picked moments (made from them), or the whole ride (Studio writes it).
+        if (asking) {
             val ms = list.filter { it.id in picked }
+            var said by remember { mutableStateOf(listOf<ChatLine>()) }
             fun send(t: String, maxMs: Long? = null, voiceOnly: Boolean = false) {
                 val ask = t.trim().ifEmpty { return }
-                asking = false
+                said = said + ChatLine(true, ask)
                 if (ms.isEmpty()) {
-                    vm.ask(rideId, ask, say = { note = it }) { title -> vm.makeIdea(rideId, title, asked = true) { note = it }; onBack() }
-                    note = "Writing it…"
+                    said = said + ChatLine(false, "Writing it…")
+                    vm.ask(rideId, ask, say = { m -> said = said.dropLast(1) + ChatLine(false, m) }) { title ->
+                        said = said.dropLast(1) + ChatLine(false, "\u201c$title\u201d is being made into this ride's row.")
+                        vm.makeIdea(rideId, title, asked = true) { note = it }
+                    }
                 } else {
+                    asking = false
                     make(ask, if (voiceOnly) ms.filter { it.voice }.ifEmpty { ms } else ms, maxMs = maxMs)
                 }
             }
-            if (ms.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-                    ms.take(6).forEach { Thumb(it.thumb, Modifier.size(width = 40.dp, height = 56.dp).clip(RoundedCornerShape(8.dp))) }
-                }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-                if (ms.isNotEmpty()) {
-                    PillButton("Short, 15 s", primary = false) { send(titleFor(ms), maxMs = 15_000) }
-                    PillButton("Only where I talk", primary = false) { send(titleFor(ms), voiceOnly = true) }
-                    PillButton("In the order they happened", primary = false) { send(titleFor(ms)) }
-                } else {
-                    listOf("Only my voice", "The fast stretch", "Calm, with music", "The whole ride in 30 s").forEach { s -> PillButton(s, primary = false) { send(s) } }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it }, singleLine = true,
-                    placeholder = { Text(if (ms.isEmpty()) "e.g. the bus bits, funny, 20 s" else "Its title, e.g. Bus vs me", color = RtColors.TextTertiary) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { send(text) }),
-                    modifier = Modifier.weight(1f),
-                )
-                RoundIcon(Icons.Outlined.Check, "Send", primary = true) { send(text) }
-            }
+            val chips = if (ms.isNotEmpty()) listOf("Short, 15 s", "Only where I talk", "In the order they happened") else listOf("Only my voice", "The fast stretch", "Calm, with music", "The whole ride in 30 s")
+            RideChatPage(
+                scope = if (ms.isEmpty()) name.ifBlank { "This ride" } else if (ms.size == 1) "1 moment picked" else "${ms.size} moments picked",
+                onScope = null,
+                lines = said,
+                tiles = emptyList(),
+                chips = chips,
+                empty = if (ms.isEmpty()) "Say what you want from this ride: “the bus bits, funny, 20 s”. It's made into the ride's row." else "Say what to make from these moments, or give it a title, e.g. Bus vs me.",
+                placeholder = if (ms.isEmpty()) "e.g. the bus bits, funny, 20 s" else "Its title, e.g. Bus vs me",
+                onSend = { t ->
+                    when {
+                        ms.isNotEmpty() && t == chips[0] -> send(titleFor(ms), maxMs = 15_000)
+                        ms.isNotEmpty() && t == chips[1] -> send(titleFor(ms), voiceOnly = true)
+                        ms.isNotEmpty() && t == chips[2] -> send(titleFor(ms))
+                        else -> send(t)
+                    }
+                },
+                onOpen = {},
+                onBack = { asking = false },
+                thumbs = ms.map { it.thumb },
+            )
         }
 
         // ---- Watching one moment.

@@ -708,28 +708,40 @@ internal fun StudioHomeContent(
                 RideSwitch(l, current?.id, newOf = { id -> tiles[id].orEmpty().count { it.state == TileState.NEW } }) { picked = it; switching = false }
             }
         }
-        StudioSheet(chatting && current != null, { chatting = false }, title = "Ask Studio") {
-            current?.let { r ->
-                fun put(l: List<ChatLine>) { chats[r.id] = l }
-                AskChat(
-                    r, chats[r.id].orEmpty(), tiles[r.id].orEmpty(), everyRide, { everyRide = it },
-                    onSend = { t ->
-                        put(chats[r.id].orEmpty() + ChatLine(true, t))
-                        when {
-                            everyRide -> askAll?.let { chatting = false; it(t) } ?: put(chats[r.id].orEmpty() + ChatLine(false, "Asking across all rides isn't on in this build."))
-                            working[r.id] != null -> put(chats[r.id].orEmpty() + ChatLine(false, "Studio is still busy with this ride (${working[r.id]}). Ask again in a moment."))
-                            else -> {
-                                put(chats[r.id].orEmpty() + ChatLine(false, "Writing it…"))
-                                vm.ask(r.id, t, say = { msg -> put(chats[r.id].orEmpty().dropLast(1) + ChatLine(false, msg)) }) { title ->
-                                    put(chats[r.id].orEmpty().dropLast(1) + ChatLine(false, "\u201c$title\u201d is first in this ride's row now.", reel = title))
-                                    vm.makeIdea(r.id, title, asked = true) { msg -> put(chats[r.id].orEmpty() + ChatLine(false, msg)) }
-                                }
+        // ---- the one ride chat, full screen; the chip says what it's about (a ride, or all rides)
+        var scoping by remember { mutableStateOf(false) }
+        if (chatting && current != null) {
+            val r = current
+            val key = if (everyRide) "*" else r.id
+            fun put(l: List<ChatLine>) { chats[key] = l }
+            RideChatPage(
+                scope = if (everyRide) "All rides" else "This ride · ${rideLabel(r)}",
+                onScope = { scoping = true },
+                lines = chats[key].orEmpty(),
+                tiles = tiles[r.id].orEmpty(),
+                chips = if (everyRide) listOf("Every time I talked about the bike", "All my downshifts", "Rain rides") else listOf("15 s, funny", "Just the downshifts", "With music, no talking", "The whole ride in 30 s"),
+                empty = if (everyRide) "Say what to find across every ride: “every time I talked about the bike”. Keppo finds the clips; you narrow them down." else "Say what you want: “15 s, funny, the bit where the bus cut in”. It's made into this ride's row.",
+                placeholder = if (everyRide) "Ask across all rides…" else "Ask for a Reel…",
+                onSend = { t ->
+                    put(chats[key].orEmpty() + ChatLine(true, t))
+                    when {
+                        everyRide -> askAll?.let { put(chats[key].orEmpty() + ChatLine(false, "Looking across every ride…")); it(t) } ?: put(chats[key].orEmpty() + ChatLine(false, "Asking across all rides isn't on in this build."))
+                        working[r.id] != null -> put(chats[key].orEmpty() + ChatLine(false, "Studio is still busy with this ride (${working[r.id]}). Ask again in a moment."))
+                        else -> {
+                            put(chats[key].orEmpty() + ChatLine(false, "Writing it…"))
+                            vm.ask(r.id, t, say = { msg -> put(chats[key].orEmpty().dropLast(1) + ChatLine(false, msg)) }) { title ->
+                                put(chats[key].orEmpty().dropLast(1) + ChatLine(false, "\u201c$title\u201d is first in this ride's row now.", reel = title))
+                                vm.makeIdea(r.id, title, asked = true) { msg -> put(chats[key].orEmpty() + ChatLine(false, msg)) }
                             }
                         }
-                    },
-                    onOpen = { chatting = false; onOpenTile(r.id, it) },
-                )
-            }
+                    }
+                },
+                onOpen = { chatting = false; onOpenTile(r.id, it) },
+                onBack = { chatting = false },
+            )
+            ScopeSheet(
+                scoping, { scoping = false }, list.orEmpty().map { it.id to rideLabel(it) }, r.id, everyRide,
+            ) { id -> scoping = false; if (id == null) everyRide = true else { everyRide = false; picked = id } }
         }
         StudioSheet(more, { more = false }) {
             // Everything but the feed and the Library lives here, so Studio's first screen stays calm.
