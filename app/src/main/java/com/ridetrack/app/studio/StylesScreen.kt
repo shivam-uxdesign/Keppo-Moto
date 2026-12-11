@@ -303,7 +303,7 @@ private fun StylePage(st: StudioStyle, frame: Bitmap?, made: List<ReelProject>, 
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 made.sortedByDescending { it.createdAt }.forEach { r ->
                     Column(Modifier.width(96.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClickLabel = "Open ${r.title}") {
-                        nav(r.rideId?.let { com.ridetrack.app.ui.nav.Routes.savedReel(it, r.id) } ?: com.ridetrack.app.ui.nav.Routes.studioPhone(r.id))
+                        nav(if (c.reels.video(r.id).isFile) com.ridetrack.app.ui.nav.Routes.review(r.id, r.rideId) else com.ridetrack.app.ui.nav.Routes.change(r.id))
                     }) {
                         com.ridetrack.app.ui.moments.Thumb(c.reels.cover(r.id).takeIf { it.isFile }, Modifier.fillMaxWidth().aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)))
                         Text(r.title, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1, modifier = Modifier.padding(top = 4.dp))

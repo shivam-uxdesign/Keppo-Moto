@@ -141,7 +141,7 @@ internal fun MakingSheet(visible: Boolean, onDismiss: () -> Unit) {
                 }.padding(horizontal = 8.dp, vertical = 4.dp))
                 Text("Open", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) {
                     onDismiss()
-                    nav(p.rideId?.let { Routes.savedReel(it, id) } ?: Routes.studioPhone(id))
+                    nav(if (c.reels.video(id).isFile) Routes.review(id, p.rideId) else Routes.change(id))
                 }.padding(horizontal = 8.dp, vertical = 4.dp))
             }
         }

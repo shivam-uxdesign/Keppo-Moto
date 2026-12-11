@@ -204,6 +204,9 @@ fun RideTrackNavHost(
 ) {
     val nav = rememberNavController()
     val container = appContainer()
+    // A made Reel opens on Watch; one with no video yet (being made) on its Reel page.
+    fun openReel(reel: String, ride: String?) =
+        nav.navigate(if (container.reels.video(reel).isFile) Routes.review(reel, ride) else Routes.change(reel))
     val session = container.session
     val context = LocalContext.current
     val backStack by nav.currentBackStackEntryAsState()
@@ -293,7 +296,7 @@ fun RideTrackNavHost(
         val id = asked.removePrefix(com.ridetrack.app.MainActivity.STUDIO_PREFIX).substringBefore('#')
         // A Reel (from "How did it do?"): open it.
         asked.substringAfter('#', "").takeIf { studio && it.isNotEmpty() }?.let { reel ->
-            nav.navigate(if (id.isEmpty()) Routes.studioPhone(reel) else Routes.savedReel(id, reel))
+            openReel(reel, id.ifEmpty { null })
             return@LaunchedEffect
         }
         when (container.rides.lookup(id)) {
@@ -547,8 +550,8 @@ fun RideTrackNavHost(
                     DarkRoute {
                         com.ridetrack.app.studio.ReelsScreen(
                             onBack = { nav.popBackStack() },
-                            onOpenReel = { ride, reel, edit -> nav.navigate(Routes.savedReel(ride, reel, edit)) },
-                            onOpenPhone = { reel, edit -> nav.navigate(Routes.studioPhone(reel, edit)) },
+                            onOpenReel = { ride, reel, edit -> if (edit) nav.navigate(Routes.savedReel(ride, reel, true)) else openReel(reel, ride) },
+                            onOpenPhone = { reel, edit -> if (edit) nav.navigate(Routes.studioPhone(reel, true)) else openReel(reel, null) },
                             onStyle = { nav.navigate(Routes.STUDIO_STYLE) },
                             onSeries = { nav.navigate(Routes.series(it)) },
                             onSearch = { nav.navigate(Routes.search(com.ridetrack.app.search.Found.REEL)) },
@@ -578,7 +581,6 @@ fun RideTrackNavHost(
                             start = entry.arguments?.getString("reel"),
                             rideId = entry.arguments?.getString("ride"),
                             onBack = { nav.popBackStack() },
-                            onEdit = { p -> if (p.rideId != null) nav.navigate(Routes.savedReel(p.rideId, p.id, edit = true)) else nav.navigate(Routes.studioPhone(p.id, edit = true)) },
                             onChange = { p ->
                                 val back = nav.previousBackStackEntry
                                 if (back?.destination?.route == Routes.CHANGE && back.arguments?.getString("reel") == p.id) nav.popBackStack() else nav.navigate(Routes.change(p.id))
@@ -591,8 +593,8 @@ fun RideTrackNavHost(
                         com.ridetrack.app.studio.SeriesScreen(
                             id = entry.arguments?.getString("id").orEmpty(),
                             onBack = { nav.popBackStack() },
-                            onOpenReel = { ride, reel -> nav.navigate(Routes.savedReel(ride, reel)) },
-                            onOpenPhone = { reel -> nav.navigate(Routes.studioPhone(reel)) },
+                            onOpenReel = { ride, reel -> openReel(reel, ride) },
+                            onOpenPhone = { reel -> openReel(reel, null) },
                         )
                     }
                 }

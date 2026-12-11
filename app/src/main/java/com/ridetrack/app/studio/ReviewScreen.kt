@@ -71,7 +71,7 @@ import java.io.File
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (ReelProject) -> Unit, onChange: (ReelProject) -> Unit = {}) {
+fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onChange: (ReelProject) -> Unit = {}) {
     val c = appContainer()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -107,95 +107,93 @@ fun ReviewScreen(start: String?, rideId: String?, onBack: () -> Unit, onEdit: (R
         }
         val pager = rememberPagerState { list.size }
         LaunchedEffect(pager.settledPage) { list.getOrNull(pager.settledPage)?.let { c.reelsSeen.mark(it.id) } }
-        VerticalPager(pager, Modifier.fillMaxSize(), key = { list[it].id }) { page ->
-            val p = all.firstOrNull { it.id == list[page].id } ?: list[page]
-            val skipPx = with(LocalDensity.current) { 110.dp.toPx() }
-            var drag by remember { mutableStateOf(0f) }
-            Box(
-                Modifier.fillMaxSize()
-                    .graphicsLayer { translationX = drag; alpha = 1f - (-drag / (skipPx * 3)).coerceIn(0f, 0.6f) }
-                    .pointerInput(p.id) {
-                        // Swipe left: not today (it goes to the back of the line), on to the next.
-                        detectHorizontalDragGestures(
-                            onDragEnd = {
-                                if (drag < -skipPx) {
-                                    c.postPlan.skip(p.id)
-                                    done = done + (p.id to "Skipped for today")
-                                    scope.launch { pager.animateScrollToPage((page + 1).coerceAtMost(list.lastIndex)) }
-                                }
-                                drag = 0f
-                            },
-                            onDragCancel = { drag = 0f },
-                        ) { ch, d -> ch.consume(); drag = (drag + d).coerceAtMost(0f) }
-                    },
-            ) {
-                val file = c.reels.video(p.id)
-                if (page == pager.settledPage && file.isFile) FullPlayer(file) else Thumb(c.reels.cover(p.id).takeIf { it.isFile }, Modifier.fillMaxSize().aspectRatio(9f / 16f).align(Alignment.Center), maxEdge = 1080)
+        // Top bar, then the video in its own space, then its words and buttons under it: nothing sits on the video.
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("‹", style = RtType.title, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = "Back", onClick = onBack).padding(horizontal = 12.dp, vertical = 4.dp))
+                val cur = list.getOrNull(pager.currentPage)?.let { l -> all.firstOrNull { it.id == l.id } ?: l }
+                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                    Text(
+                        listOfNotNull("${pager.currentPage + 1} of ${list.size}", cur?.rideId?.let { rideNames[it] }).joinToString(" · "),
+                        style = RtType.bodyStrong, color = Color.White, maxLines = 1,
+                    )
+                    cur?.let { Text("${madeByLine(it)} · ${com.ridetrack.app.ui.format.Format.clock(it.durationMs)}", style = RtType.caption, color = Color.White.copy(alpha = 0.8f), maxLines = 1) }
+                }
+                // Delete (asks first): it goes to Deleted for 30 days, and the next one shows.
+                if (cur != null && cur.deletedAt == null) androidx.compose.material3.Icon(
+                    androidx.compose.material.icons.Icons.Rounded.Delete, contentDescription = "Delete this Reel", tint = Color.White,
+                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { deleting = cur }.padding(10.dp),
+                )
+            }
+            VerticalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { list[it].id }) { page ->
+                val p = all.firstOrNull { it.id == list[page].id } ?: list[page]
+                val skipPx = with(LocalDensity.current) { 110.dp.toPx() }
+                var drag by remember { mutableStateOf(0f) }
                 Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
-                        .navigationBarsPadding().padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier.fillMaxSize()
+                        .graphicsLayer { translationX = drag; alpha = 1f - (-drag / (skipPx * 3)).coerceIn(0f, 0.6f) }
+                        .pointerInput(p.id) {
+                            // Swipe left: not today (it goes to the back of the line), on to the next.
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (drag < -skipPx) {
+                                        c.postPlan.skip(p.id)
+                                        done = done + (p.id to "Skipped for today")
+                                        scope.launch { pager.animateScrollToPage((page + 1).coerceAtMost(list.lastIndex)) }
+                                    }
+                                    drag = 0f
+                                },
+                                onDragCancel = { drag = 0f },
+                            ) { ch, d -> ch.consume(); drag = (drag + d).coerceAtMost(0f) }
+                        },
                 ) {
-                    if (p.seriesId != null) Text("${p.series} · Ep ${p.episode}", style = RtType.caption, color = RtColors.Primary)
-                    Text(p.title, style = RtType.headline, color = Color.White, maxLines = 2)
-                    if (p.postCaption.isNotBlank()) Text(p.postCaption, style = RtType.caption, color = Color.White.copy(alpha = 0.75f), maxLines = 2)
-                    done[p.id]?.let { Text(it, style = RtType.caption, color = RtColors.Primary) }
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val gone = p.deletedAt != null
-                        if (gone) {
-                            Button("Undo", primary = false, modifier = Modifier.weight(1f)) {
-                                scope.launch { c.reels.restore(p.id)?.let { c.reelsChanged(it) }; done = done - p.id }
-                            }
-                        } else {
-                            // Say what to change (it opens with the keyboard up); ✎ edits it yourself.
-                            Row(
-                                Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp)).background(Color.White.copy(alpha = 0.12f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(26.dp))
-                                    .clickable(role = Role.Button, onClickLabel = "Open chat") { onChange(p) }.padding(start = 16.dp, end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("Open chat · ask Keppo to change anything…", style = RtType.body, color = Color.White.copy(alpha = 0.75f), maxLines = 1, modifier = Modifier.weight(1f))
-                                androidx.compose.material3.Icon(
-                                    androidx.compose.material.icons.Icons.Rounded.Edit, contentDescription = "Edit it yourself", tint = Color.White,
-                                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { onEdit(p) }.padding(11.dp),
-                                )
-                            }
-                            Button(if (p.posted) "Post again" else "Post", primary = true, modifier = Modifier.width(110.dp)) {
-                                if (postToInstagram(context, c, p) != null) {
-                                    posting = p.id
-                                    done = done + (p.id to if (p.postCaption.isNotBlank()) "Caption copied" else "Opened")
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        val file = c.reels.video(p.id)
+                        Box(Modifier.fillMaxHeight().aspectRatio(9f / 16f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(14.dp)).background(Color.Black)) {
+                            if (page == pager.settledPage && file.isFile) FullPlayer(file) else Thumb(c.reels.cover(p.id).takeIf { it.isFile }, Modifier.fillMaxSize(), maxEdge = 1080)
+                        }
+                    }
+                    Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (p.seriesId != null) Text("${p.series} · Ep ${p.episode}", style = RtType.caption, color = RtColors.Primary)
+                        Text(p.title, style = RtType.title, color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        if (p.postCaption.isNotBlank()) Text(p.postCaption, style = RtType.caption, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        done[p.id]?.let { Text(it, style = RtType.caption, color = RtColors.Primary) }
+                        Spacer(Modifier.height(2.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (p.deletedAt != null) {
+                                Button("Undo", primary = false, modifier = Modifier.weight(1f)) {
+                                    scope.launch { c.reels.restore(p.id)?.let { c.reelsChanged(it) }; done = done - p.id }
+                                }
+                            } else {
+                                // To change it: its Reel page (shots, chat, and Edit from there).
+                                Row(
+                                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp)).background(Color.White.copy(alpha = 0.12f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(26.dp))
+                                        .clickable(role = Role.Button, onClickLabel = "Change it") { onChange(p) }.padding(start = 16.dp, end = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Ask Keppo to change it…", style = RtType.body, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text("Change it ›", style = RtType.button, color = Color.White, maxLines = 1)
+                                }
+                                Button(if (p.posted) "Post again" else "Post", primary = true, modifier = Modifier.width(110.dp)) {
+                                    if (postToInstagram(context, c, p) != null) {
+                                        posting = p.id
+                                        done = done + (p.id to if (p.postCaption.isNotBlank()) "Caption copied" else "Opened")
+                                    }
                                 }
                             }
                         }
-                    }
-                    Text(
-                        if (page < list.lastIndex) "Swipe up for the next · swipe left to skip it today" else "That's all that's waiting",
-                        style = RtType.caption,
-                        color = Color.White.copy(alpha = 0.55f),
-                    )
-                    if (!p.posted && p.deletedAt == null) {
-                        Text("No Instagram on this phone? Post opens Save to phone and the other apps.", style = RtType.caption, color = Color.White.copy(alpha = 0.4f))
+                        Text(
+                            if (page < list.lastIndex) "Swipe up for the next · swipe left to skip it today" else "That's all that's waiting",
+                            style = RtType.caption,
+                            color = Color.White.copy(alpha = 0.5f),
+                        )
+                        if (!p.posted && p.deletedAt == null) {
+                            Text("No Instagram on this phone? Post opens Save to phone and the other apps.", style = RtType.caption, color = Color.White.copy(alpha = 0.4f))
+                        }
                     }
                 }
             }
-        }
-        Row(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("‹", style = RtType.title, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = "Back", onClick = onBack).padding(horizontal = 12.dp, vertical = 4.dp))
-            val cur = list.getOrNull(pager.currentPage)?.let { l -> all.firstOrNull { it.id == l.id } ?: l }
-            Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(
-                    listOfNotNull("${pager.currentPage + 1} of ${list.size}", cur?.rideId?.let { rideNames[it] }).joinToString(" · "),
-                    style = RtType.bodyStrong, color = Color.White, maxLines = 1,
-                )
-                cur?.let { Text("${madeByLine(it)} · ${com.ridetrack.app.ui.format.Format.clock(it.durationMs)}", style = RtType.caption, color = Color.White.copy(alpha = 0.8f), maxLines = 1) }
-            }
-            // Delete (asks first): it goes to Deleted for 30 days, and the next one shows.
-            if (cur != null && cur.deletedAt == null) androidx.compose.material3.Icon(
-                androidx.compose.material.icons.Icons.Rounded.Delete, contentDescription = "Delete this Reel", tint = Color.White,
-                modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { deleting = cur }.padding(10.dp),
-            )
         }
         deleting?.let { d ->
             androidx.compose.material3.AlertDialog(
