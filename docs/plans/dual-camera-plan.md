@@ -66,8 +66,16 @@ Also used for dual cam's front stream.
 - Layout controls: prototype at https://claude.ai/artifact/JxHND7QJtDr29AMs7RsMdv (half and half
   with a draggable line and per-half reframing; pop-up that snaps to corners, S/M/L; swap).
 
+## Decided 14 Dec 2026
+- Layout prototype approved.
+- Front clips: both look fine → hold the front camera at 30 fps.
+- Pop-up default: **back camera full screen**, front in the pop-up.
+- HUD: **stays as it is today**; no layout button. With "Both cameras" on, both are recorded;
+  off, recording is as today.
+- "Both cameras", once on, stays on for every ride.
+
 ## Open
-- The rider's verdict on the layout prototype and the front clips.
 - The check again after Nothing OS 5.
-- Pop-up mode default (back full screen?), the HUD layout button while moving, and whether "Both
-  cameras" stays on or is chosen per ride.
+- Switching "Both cameras" on/off during a ride (asked 14 Dec; proposal: allowed, takes effect at
+  once unless a video is being filmed, then when it ends; the cameras restart, so ~1–2 s of
+  buffer is lost at the switch).
