@@ -72,6 +72,8 @@ data class HudData(
     val micFallback: String? = null,
     /** The phone's own mic is recording (no DJI / external mic): the camera label turns blue. */
     val phoneMic: Boolean = false,
+    /** The phone is hot, so video is filmed small until it cools: the idle camera label says "cam · hot". */
+    val lowQuality: Boolean = false,
     /** "Start filming when I speak" is on: show the mic level above the background against [voiceMarginDb]. */
     val voiceOn: Boolean = false,
     /** dB above the background noise. */
@@ -150,6 +152,7 @@ data class HudData(
                 photoTakenAtMillis = moments?.photoTakenAtMillis,
                 micFallback = moments?.micFallback,
                 phoneMic = moments?.micType == com.ridetrack.app.moments.MicType.PHONE,
+                lowQuality = moments?.lowQuality == true,
                 nowMillis = nowMillis,
             )
         }

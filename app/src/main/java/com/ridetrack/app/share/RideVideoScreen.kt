@@ -234,7 +234,8 @@ class RideVideoViewModel(private val c: AppContainer, private val rideId: String
         _state.update { it.copy(progress = 0, startedAt = System.currentTimeMillis(), exported = null, error = null) }
         job = viewModelScope.launch {
             val out = File(ShareImages.sharesDir(c.appContext), "keppo-ride-${data.startMillis}.mp4")
-            val files = s.moments.associate { it.id to it.file }
+            // Both cameras: each such moment as laid out in the viewer (made now if needed).
+            val files = s.moments.associate { it.id to com.ridetrack.app.studio.DualRender.mediaFor(c.appContext, it) }
             val pins = s.moments.filter { it.id !in s.off && it.latitude != null && it.longitude != null && it.timeMillis in s.fromRide..s.toRide }
                 .map { RideVideoRenderer.Pin(it.latitude!!, it.longitude!!, pinColor(it)) }
             val result = withContext(Dispatchers.Default) {

@@ -119,18 +119,37 @@ fun ShootModeScreen(reelId: String, shotIds: List<String>, onBack: () -> Unit) {
     LaunchedEffect(Unit) { if (!granted) ask.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) }
     val controller = remember { LifecycleCameraController(context).apply { setEnabledUseCases(CameraController.VIDEO_CAPTURE) } }
     var front by remember(id) { mutableStateOf(b?.let { FramingGuide.front(it) } ?: false) }
-    LaunchedEffect(front, granted) {
-        if (!granted) return@LaunchedEffect
-        controller.cameraSelector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-        runCatching { controller.bindToLifecycle(lifecycle) }
-    }
-    DisposableEffect(Unit) { onDispose { runCatching { controller.unbind() } } }
+    val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    // "Both cameras" (Moments): each take films the other camera too, picture only, laid out in Studio.
+    val settings by c.settings.settings.collectAsStateWithLifecycle(null)
+    val bothSupported = remember { com.ridetrack.app.moments.DualSupport.supported(context) }
+    val bothWanted = settings?.moments?.bothCameras == true && bothSupported
+    val dual = remember { DualShootCamera(context) }
+    var dualOn by remember { mutableStateOf(false) }
     var countdown by remember { mutableIntStateOf(0) }
     var progress by remember { mutableFloatStateOf(0f) }
     var recording by remember { mutableStateOf<Recording?>(null) }
+    var dualRecording by remember { mutableStateOf(false) }
     var take by remember(id) { mutableStateOf<File?>(null) }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(front, granted, bothWanted) {
+        if (!granted) return@LaunchedEffect
+        if (bothWanted) {
+            runCatching { controller.unbind() }
+            previewView.controller = null
+            dualOn = dual.bind(lifecycle, front, previewView.surfaceProvider)
+            if (dualOn) return@LaunchedEffect
+            note = "This phone can't film with both cameras here: filming with one."
+        } else {
+            dual.unbind()
+            dualOn = false
+        }
+        previewView.controller = controller
+        controller.cameraSelector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        runCatching { controller.bindToLifecycle(lifecycle) }
+    }
+    DisposableEffect(Unit) { onDispose { runCatching { controller.unbind() }; dual.unbind() } }
 
     fun record() {
         val shot = b ?: return
@@ -139,6 +158,26 @@ fun ShootModeScreen(reelId: String, shotIds: List<String>, onBack: () -> Unit) {
         scope.launch {
             for (n in 3 downTo 1) { countdown = n; delay(1_000) }
             countdown = 0
+            if (dualOn) {
+                dualRecording = dual.start(file) { f, why ->
+                    dualRecording = false
+                    if (f != null) take = f else note = why ?: "Couldn't save the take. Try again."
+                }
+                if (!dualRecording) {
+                    note = "The camera isn't free. If a ride is recording, stop it first."
+                    return@launch
+                }
+                val len = FramingGuide.filmMs(shot)
+                val start = System.currentTimeMillis()
+                while (dualRecording) {
+                    val t = System.currentTimeMillis() - start
+                    progress = (t.toFloat() / len).coerceIn(0f, 1f)
+                    if (t >= len) { dual.stop(); break }
+                    delay(50)
+                }
+                progress = 0f
+                return@launch
+            }
             val rec = runCatching {
                 controller.startRecording(FileOutputOptions.Builder(file).build(), AudioConfig.create(true), ContextCompat.getMainExecutor(context)) { e ->
                     if (e is VideoRecordEvent.Finalize) {
@@ -166,7 +205,9 @@ fun ShootModeScreen(reelId: String, shotIds: List<String>, onBack: () -> Unit) {
         val sid = id ?: return
         busy = true
         scope.launch {
-            val clip = withContext(Dispatchers.IO) { PhoneVideos.read(context, Uri.fromFile(f)) }
+            // Both cameras: the take as laid out (half and half, back on top; change it in Studio's viewer later).
+            val made = com.ridetrack.app.studio.DualRender.mediaFor(context, f)
+            val clip = withContext(Dispatchers.IO) { PhoneVideos.read(context, Uri.fromFile(made)) }
             if (clip != null) TemplateFill.apply(c, reelId, sid, TemplateFill.phoneSegment(clip, shot))
             ToFilmList.sync(c)
             busy = false
@@ -176,7 +217,7 @@ fun ShootModeScreen(reelId: String, shotIds: List<String>, onBack: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (granted) AndroidView({ ctx -> PreviewView(ctx).apply { this.controller = controller; scaleType = PreviewView.ScaleType.FILL_CENTER } }, Modifier.fillMaxSize())
+        if (granted) AndroidView({ previewView }, Modifier.fillMaxSize())
         // The framing guide: thirds, and the box the subject should fill.
         b?.let { shot ->
             Canvas(Modifier.fillMaxSize()) {
@@ -197,13 +238,13 @@ fun ShootModeScreen(reelId: String, shotIds: List<String>, onBack: () -> Unit) {
         }
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().background(Color(0x99000000)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { recording?.stop(); onBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
+                IconButton(onClick = { recording?.stop(); dual.stop(); onBack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
                 Column(Modifier.weight(1f)) {
                     Text("Shot ${id?.let { Placeholders.number(script, it).trimStart('0') } ?: ""} · ${at + 1} of ${shotIds.size}", style = RtType.caption, color = RtColors.TextSecondary)
                     Text(b?.action ?: "All filmed", style = RtType.bodyStrong, color = Color.White, maxLines = 2)
                     b?.let { Text("${it.framingKind.label} · ${it.camera} · ${it.mount} · ${seconds(it.durationMs)} s", style = RtType.caption, color = RtColors.TextSecondary) }
                 }
-                IconButton(onClick = { front = !front }, enabled = recording == null) { Icon(Icons.Rounded.Cameraswitch, "Switch camera", tint = Color.White) }
+                IconButton(onClick = { front = !front }, enabled = recording == null && !dualRecording) { Icon(Icons.Rounded.Cameraswitch, "Switch camera", tint = Color.White) }
             }
             // The teleprompter: the line to say, big, near the lens.
             b?.say?.let { say ->
@@ -221,21 +262,26 @@ fun ShootModeScreen(reelId: String, shotIds: List<String>, onBack: () -> Unit) {
                 when {
                     busy -> CircularProgressIndicator(color = RtColors.Primary)
                     take != null -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SecondaryButton("Retake", { take?.delete(); take = null; record() }, Modifier.width(140.dp))
+                        SecondaryButton("Retake", {
+                            take?.let { t -> t.delete(); com.ridetrack.app.moments.DualPair.file(t, clip = true).delete(); com.ridetrack.app.moments.DualPair.infoFile(t).delete() }
+                            take = null
+                            record()
+                        }, Modifier.width(140.dp))
                         PrimaryButton(if (at < shotIds.lastIndex) "Keep · next" else "Keep · done", ::keep, Modifier.width(160.dp))
                     }
                     b == null -> PrimaryButton("Done", onBack)
                     else -> Box(
                         Modifier.size(84.dp).clip(CircleShape).border(4.dp, Color.White, CircleShape)
-                            .clickable(role = Role.Button, enabled = granted && recording == null && countdown == 0, onClickLabel = "Film this shot") { record() },
+                            .clickable(role = Role.Button, enabled = granted && recording == null && !dualRecording && countdown == 0, onClickLabel = "Film this shot") { record() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (recording != null) CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(76.dp), color = RtColors.Recording, strokeWidth = 6.dp)
-                        Box(Modifier.size(if (recording != null) 28.dp else 64.dp).clip(if (recording != null) RoundedCornerShape(6.dp) else CircleShape).background(RtColors.Recording))
+                        val filming = recording != null || dualRecording
+                        if (filming) CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(76.dp), color = RtColors.Recording, strokeWidth = 6.dp)
+                        Box(Modifier.size(if (filming) 28.dp else 64.dp).clip(if (filming) RoundedCornerShape(6.dp) else CircleShape).background(RtColors.Recording))
                     }
                 }
             }
-            if (b != null && take == null && recording == null) Text(
+            if (b != null && take == null && recording == null && !dualRecording) Text(
                 "3-2-1, then it films ${seconds(FramingGuide.filmMs(b))} s: a second more each side for Studio to trim.",
                 style = RtType.caption, color = RtColors.TextSecondary, textAlign = TextAlign.Center, fontWeight = FontWeight.Normal,
                 modifier = Modifier.fillMaxWidth().background(Color(0x99000000)).padding(bottom = 12.dp),

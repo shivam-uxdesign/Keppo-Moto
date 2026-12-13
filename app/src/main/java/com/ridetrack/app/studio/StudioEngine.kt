@@ -18,6 +18,7 @@ import com.ridetrack.telemetry.model.TelemetrySample
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -95,6 +96,10 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             leans.map { (it.startMs..it.endMs) to it.text } + runs.map { (it.startMs..it.endMs) to it.text }
         }.getOrDefault(emptyList())
         refreshBits()
+        // Both cameras: each such clip made into one picture in its layout, ready for the preview.
+        clips.filter { DualRender.hasPair(it.file) && !DualRender.isFresh(it.file) }.takeIf { it.isNotEmpty() }?.let { duals ->
+            c.appScope.launch { duals.forEach { m -> runCatching { DualRender.make(c.appContext, m.file) } } }
+        }
         return null
     }
 
@@ -167,7 +172,8 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
 
     /** Every clip's video by moment id: moments' files and gallery videos. */
     fun files(): Map<String, Uri> =
-        (clips + borrowed.values).associate { it.id to Uri.fromFile(it.file) } + phone.values.associate { it.id to it.uri }
+        // Both cameras: the clip as laid out, once made (the made video uses it either way).
+        (clips + borrowed.values).associate { it.id to Uri.fromFile(DualRender.readyOr(it.file)) } + phone.values.associate { it.id to it.uri }
 
     /** km/h at [wall]; -1 when there's no speed for that moment (a gap in GPS): no badge then. */
     fun speedAt(wall: Long): Int = StudioNumbers.speedAt(samples, wall)

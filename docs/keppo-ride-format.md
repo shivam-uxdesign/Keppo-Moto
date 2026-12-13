@@ -244,3 +244,26 @@ A ride's clips stay in Keppo Moto. The journal gets the ride's **notes** instead
 
 **A `ride.json` that has `notes` (even empty) is read the new way**: the entry gets the notes and only photos and sent clips. Clips already in an entry from before are taken out, unless the person sent them. A `ride.json` without `notes` (an older Keppo Moto, or Drive's copy) is read as before.
 
+
+## Both cameras (Keppo Moto, December 2026)
+
+With "Both cameras" on, every clip and photo is filmed from the back and the front camera at
+once. The moment's own file is unchanged (the camera it always used, with the sound); the other
+camera sits beside it, picture only:
+
+| File | What it is |
+| --- | --- |
+| `<clip>.pair.mp4` / `<photo>.pair.jpg` | The other camera (no sound) |
+| `<clip>.pair.json` | `{"camera": "back" or "front", "offsetMs": n}`: the pair's frame at clip time t is at t − offsetMs |
+| `<clip>.layout.json` | The layout chosen in the viewer (below) |
+| `<clip>.dual.mp4` / `<photo>.dual.jpg` | Both cameras made into one 9:16 picture in that layout (made when first shared or used; may be missing) |
+
+In the journal's `ride.json` (the phone's live copy), such a moment has `moments[].pair`:
+`{"file", "camera", "offsetMs", "layout", "made"}` (`made`: the `.dual` file's name, or `null`).
+Sent clips and photos offer their `.pair` and `.dual` files beside them.
+
+`layout`: `mode` (`"split"`: half and half; `"pop"`: one full screen, the other in a pop-up),
+`swapped` (split: front on top; pop: front full screen; default back), `divider` (split: where the
+line is, 0.25–0.75 from the top), `backX`/`backY`/`frontX`/`frontY` (reframing in each half,
+−1..1), `corner` (`top_left`, `top_right`, `bottom_left`, `bottom_right`) and `size` (`S`, `M`, `L`:
+the pop-up is 28 %, 36 % or 46 % of the width, 9:16).

@@ -300,7 +300,8 @@ class CameraCheck(private val context: Context) {
 
     /** Both cameras at once, each into its own encoder. Returns true if both filmed. */
     private suspend fun both(p: ProcessCameraProvider, owner: TestOwner, size: Size, wide: Boolean, tryZoom: Boolean): Boolean {
-        val tag = (if (size.height >= 1080) "1080p" else "720p") + if (wide) " 16:9" else " 4:3"
+        // 16:9 is how Moments films both: the front camera held at 30 fps, as it will be.
+        val tag = (if (size.height >= 1080) "1080p" else "720p") + if (wide) " 16:9, front held at 30" else " 4:3"
         out.appendLine("TEST: both cameras together ($tag each)")
         val pairs = runCatching { p.availableConcurrentCameraInfos }.getOrDefault(emptyList())
         val pair = pairs.firstOrNull { pr -> pr.any { facingOf(it) == "back" } && pr.any { facingOf(it) == "front" } }
@@ -318,7 +319,7 @@ class CameraCheck(private val context: Context) {
             val cc: ConcurrentCamera = p.bindToLifecycle(
                 listOf(
                     ConcurrentCamera.SingleCameraConfig(backInfo.cameraSelector, UseCaseGroup.Builder().addUseCase(back.preview(size, wide)).build(), owner),
-                    ConcurrentCamera.SingleCameraConfig(frontInfo.cameraSelector, UseCaseGroup.Builder().addUseCase(front.preview(size, wide)).build(), owner),
+                    ConcurrentCamera.SingleCameraConfig(frontInfo.cameraSelector, UseCaseGroup.Builder().addUseCase(front.preview(size, wide, fps = if (wide) Range(30, 30) else null)).build(), owner),
                 ),
             )
             val b = back.awaitFirstFrame()

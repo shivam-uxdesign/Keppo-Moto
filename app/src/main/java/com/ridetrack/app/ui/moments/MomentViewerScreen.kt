@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -212,6 +213,10 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
     val enginePlayer = remember { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE } }
     DisposableEffect(enginePlayer) { onDispose { enginePlayer.release() } }
     var hasEngine by remember { mutableStateOf(false) }
+    // Both cameras: the other camera's video plays alongside, silent, kept in step.
+    val pairPlayer = remember { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE; volume = 0f } }
+    DisposableEffect(pairPlayer) { onDispose { pairPlayer.release() } }
+    var pairInfo by remember { mutableStateOf<com.ridetrack.app.moments.DualPair.Info?>(null) }
     var listen by remember { mutableStateOf(Listen.BOTH) }
     // What you said: cleaned (fillers and false starts out) or word for word.
     var asSaid by remember { mutableStateOf(false) }
@@ -229,6 +234,11 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                 if (enginePlayer.playWhenReady != player.playWhenReady) enginePlayer.playWhenReady = player.playWhenReady
                 if (kotlin.math.abs(enginePlayer.currentPosition - positionMs) > 120) enginePlayer.seekTo(positionMs)
             }
+            pairInfo?.let { info ->
+                if (pairPlayer.playWhenReady != player.playWhenReady) pairPlayer.playWhenReady = player.playWhenReady
+                val want = info.pairAt(positionMs)
+                if (kotlin.math.abs(pairPlayer.currentPosition - want) > 120) pairPlayer.seekTo(want)
+            }
             delay(POSITION_TICK_MS)
         }
     }
@@ -244,7 +254,26 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
         val current = s.moments.getOrNull(pager.currentPage) ?: return@Box
         val clip = current.kind == MomentKind.CLIP
         // One player, loaded with whichever clip is on screen.
+        // Both cameras: the moment's layout, saved as it's changed.
+        var dualLayout by remember(current.id) { mutableStateOf<com.ridetrack.app.moments.DualLayout?>(null) }
         LaunchedEffect(current.id) {
+            dualLayout = withContext(Dispatchers.IO) { if (current.hasPair) com.ridetrack.app.moments.DualLayout.read(current.file) else null }
+        }
+        LaunchedEffect(dualLayout) {
+            val l = dualLayout ?: return@LaunchedEffect
+            delay(400)
+            withContext(Dispatchers.IO) { runCatching { com.ridetrack.app.moments.DualLayout.write(current.file, l) } }
+        }
+        LaunchedEffect(current.id) {
+            val pair = if (clip && current.hasPair) withContext(Dispatchers.IO) { com.ridetrack.app.moments.DualPair.read(current.file, current.camera) } else null
+            pairInfo = pair
+            if (pair != null) {
+                pairPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(current.pairFile)))
+                pairPlayer.prepare()
+            } else {
+                pairPlayer.stop()
+                pairPlayer.clearMediaItems()
+            }
             hasEngine = clip && current.engineFile.isFile
             if (hasEngine) {
                 enginePlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(current.engineFile)))
@@ -286,7 +315,11 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 // The clip, in a card: swipe for the next moment, tap to play or pause.
-                Box(Modifier.fillMaxWidth().aspectRatio(4f / 3.4f).clip(RoundedCornerShape(20.dp)).background(Color.Black)) {
+                val dual = dualLayout
+                Box(
+                    (if (dual != null) Modifier.align(Alignment.CenterHorizontally).heightIn(max = 600.dp).aspectRatio(9f / 16f, matchHeightConstraintsFirst = true)
+                    else Modifier.fillMaxWidth().aspectRatio(4f / 3.4f)).clip(RoundedCornerShape(20.dp)).background(Color.Black),
+                ) {
                     HorizontalPager(pager, Modifier.fillMaxSize(), key = { s.moments[it].id }) { page ->
                         val m = s.moments[page]
                         Box(
@@ -297,7 +330,21 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (m.kind == MomentKind.CLIP && page == pager.currentPage) {
+                            if (page == pager.currentPage && dual != null && m.id == current.id) {
+                                // Both cameras, as laid out: drag the line, reframe a half, move the pop-up.
+                                val mainCam = if (m.camera == "back") "back" else "front"
+                                val pairCam = if (mainCam == "back") "front" else "back"
+                                val sources = if (m.kind == MomentKind.CLIP) {
+                                    mapOf(mainCam to DualSource.Video(player), pairCam to DualSource.Video(pairPlayer))
+                                } else {
+                                    mapOf(mainCam to DualSource.Still(m.file), pairCam to DualSource.Still(m.pairFile))
+                                }
+                                DualFrame(
+                                    dual, sources, Modifier.fillMaxSize(),
+                                    onChange = { dualLayout = it },
+                                    onTap = { if (m.kind == MomentKind.CLIP) player.playWhenReady = !player.playWhenReady },
+                                )
+                            } else if (m.kind == MomentKind.CLIP && page == pager.currentPage) {
                                 AndroidView(
                                     factory = { ctx -> PlayerView(ctx).apply { useController = false } },
                                     update = { it.player = player },
@@ -336,6 +383,8 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                         }
                     }
                 }
+
+                dual?.let { l -> DualControls(l, { dualLayout = it }) }
 
                 // Which mic to hear: your voice (the helmet), the engine (the back seat), or both.
                 if (clip && hasEngine) {

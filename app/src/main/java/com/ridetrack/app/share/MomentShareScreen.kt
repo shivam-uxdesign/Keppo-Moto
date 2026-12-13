@@ -165,11 +165,13 @@ class MomentShareViewModel(private val c: AppContainer, private val rideId: Stri
     init {
         viewModelScope.launch {
             c.moments.fillTopSpeeds(rideId, c.rides.track(rideId).samples)
-            val moment = c.moments.forRide(rideId).firstOrNull { it.id == momentId }
-            if (moment == null) {
+            val saved = c.moments.forRide(rideId).firstOrNull { it.id == momentId }
+            if (saved == null) {
                 _state.update { it.copy(loading = false) }
                 return@launch
             }
+            // Both cameras: shared as laid out in the viewer, one 9:16 picture (made now if needed).
+            val moment = if (saved.hasPair) saved.copy(file = com.ridetrack.app.studio.DualRender.mediaFor(c.appContext, saved)) else saved
             val ride = c.rides.get(rideId)
             rideName = ride?.name
             demo = ride?.source == DataSourceKind.DEMO

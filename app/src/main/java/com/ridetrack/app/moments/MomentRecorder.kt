@@ -20,10 +20,14 @@ import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
+import androidx.camera.core.ConcurrentCamera
+import androidx.camera.core.UseCase
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -130,7 +134,7 @@ class MomentRecorder(
 
     private val reasons = linkedSetOf<PauseReason>()
     private var videoBound = false
-    /** Thermal SEVERE: keep filming, but smaller and lighter. */
+    /** Hot ([HeatRule]): keep filming, but smaller and lighter. */
     private var lowPower = false
     private var boundLowPower = false
     private var bindAtMillis = 0L
@@ -141,8 +145,23 @@ class MomentRecorder(
     private var retryJob: Job? = null
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
 
+    // ---- Both cameras: the other camera films beside the main one, picture only ----------------
+    private val pairBuffer = RollingBuffer()
+    @Volatile private var pairEncoder: VideoEncoder? = null
+    @Volatile private var pairFormat: MediaFormat? = null
+    @Volatile private var pairRotation = 0
+    private var pairCapture: ImageCapture? = null
+    /** The pair camera takes its own photos; false = its photo is the newest frame of its video. */
+    @Volatile private var pairPhotos = false
+    /** "Both cameras" is on; it can be switched during the ride ([setBothCameras]). */
+    @Volatile private var bothWanted = settings.bothCameras
+    /** The phone couldn't run both cameras this ride: one camera until the setting is switched again. */
+    private var bothFailed = false
+    /** The other camera filming now ("back" or "front"); null = one camera. */
+    @Volatile private var pairBound: String? = null
+
     /** A long video being filmed (yours, or GPS lost); event clips wait until it stops. */
-    private class Live(val rec: LiveRecording, val request: MomentRequest.StartLive) {
+    private class Live(val rec: LiveRecording, val request: MomentRequest.StartLive, val pair: LiveRecording? = null) {
         /** Events filmed in a chain video; more join while it runs. */
         val types = request.types.toMutableSet()
         var peakValue = request.peakValue
@@ -181,7 +200,7 @@ class MomentRecorder(
         log.log(
             "start: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}); " +
                 "quality=${settings.quality} photos=${settings.photos} braking=${settings.braking} accel=${settings.acceleration} " +
-                "lean=${settings.lean}; camera=${granted(Manifest.permission.CAMERA)} mic=${granted(Manifest.permission.RECORD_AUDIO)}; " +
+                "lean=${settings.lean} bothCameras=${settings.bothCameras}; camera=${granted(Manifest.permission.CAMERA)} mic=${granted(Manifest.permission.RECORD_AUDIO)}; " +
                 "free=${freeBytes() / 1_000_000}MB",
         )
         if (!granted(Manifest.permission.CAMERA)) {
@@ -201,8 +220,11 @@ class MomentRecorder(
                 // A missed "connected" signal, or a mic waiting out its stability hold.
                 withContext(Dispatchers.Main) { if (audio != null) micsChanged(settleMillis = 0) }
                 if (live != null && lowStorage()) liveLock.withLock { stopLive("storage almost full") }
-                withContext(Dispatchers.Main) { watchdog() }
-                if (tick % 6 == 0) log.log("status: ${hub.state.value.status} reasons=$reasons encoder=${encoderInfo()} ${buffer.describe()} thermal=${thermal()}")
+                withContext(Dispatchers.Main) {
+                    checkHeat("tick")
+                    watchdog()
+                }
+                if (tick % 6 == 0) log.log("status: ${hub.state.value.status} reasons=$reasons encoder=${encoderInfo()} ${buffer.describe()}${pairBound?.let { " pair=$it ${pairEncoder?.frames ?: 0} frames ${pairBuffer.describe()}" }.orEmpty()} thermal=${thermal()} heat=${lastHeatWhy}${if (lowPower) " low power" else ""}")
                 log.flush()
             }
         }
@@ -295,6 +317,9 @@ class MomentRecorder(
         encoder?.release()
         encoder = null
         buffer.clear()
+        pairEncoder?.release()
+        pairEncoder = null
+        pairBuffer.clear()
         hub.reset()
         log.log("finished")
         log.flush()
@@ -310,7 +335,8 @@ class MomentRecorder(
         val p = provider ?: return
         val hasBack = p.hasCameraSafe(CameraSelector.DEFAULT_BACK_CAMERA)
         if (wantBack && !hasBack) wantBack = false
-        val front = p.hasCameraSafe(CameraSelector.DEFAULT_FRONT_CAMERA) && !(wantBack && hasBack)
+        val hasFront = p.hasCameraSafe(CameraSelector.DEFAULT_FRONT_CAMERA)
+        val front = hasFront && !(wantBack && hasBack)
         val selector = when {
             front -> CameraSelector.DEFAULT_FRONT_CAMERA
             hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
@@ -337,7 +363,9 @@ class MomentRecorder(
         try {
             p.unbindAll()
             var withFinder = withViewfinder
-            val cam = try {
+            // Both cameras: the other one films beside it (not when hot: it's the first thing dropped).
+            val both = if (withVideo && pairWanted && hasBack && hasFront) bindBoth(p, front, useCases, withViewfinder) else null
+            val cam = both?.first ?: try {
                 p.bindToLifecycle(owner, selector, *useCases.toTypedArray())
             } catch (e: Exception) {
                 if (!withViewfinder) throw e
@@ -347,12 +375,18 @@ class MomentRecorder(
                 p.unbindAll()
                 p.bindToLifecycle(owner, selector, *useCases.dropLast(1).toTypedArray())
             }
+            if (both != null) withFinder = both.second
+            pairBound = if (both != null) (if (front) "back" else "front") else null
+            if (both == null) dropPair()
             viewfinderBound = withFinder
             camera = cam
             videoBound = withVideo
             boundLowPower = lowPower
             bindAtMillis = System.currentTimeMillis()
-            log.log("bound ${if (front) "front" else "back"} camera: photo${if (withVideo) " + video" + (if (lowPower) " (low power)" else "") else " only"}")
+            log.log(
+                "bound ${if (front) "front" else "back"} camera: photo${if (withVideo) " + video" + (if (lowPower) " (low power)" else "") else " only"}" +
+                    pairBound?.let { " + $it camera video${if (pairPhotos) " and photo" else ""} (both cameras)" }.orEmpty(),
+            )
             cam.cameraInfo.cameraState.removeObservers(owner)
             cam.cameraInfo.cameraState.observe(owner) { st -> onCameraState(st) }
             if (withVideo) {
@@ -373,20 +407,25 @@ class MomentRecorder(
     }
 
     private fun buildPreview(): Preview {
+        // 16:9 (it was the camera's own 4:3, 1440×1080): full frame for a 9:16 video and for dual cam.
         val size = when {
-            lowPower -> Size(640, 480)
+            lowPower -> Size(640, 360)
             settings.quality.height >= 1080 -> Size(1920, 1080)
             else -> Size(1280, 720)
         }
         val bitrate = if (lowPower) LOW_POWER_BITRATE else settings.quality.bitrate
-        val pv = Preview.Builder()
+        val builder = Preview.Builder()
             .setTargetRotation(targetRotation)
             .setResolutionSelector(
                 ResolutionSelector.Builder()
                     .setResolutionStrategy(ResolutionStrategy(size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                     .build(),
             )
-            .build()
+        // The selfie camera slows to 16–22 fps in dim light when left free; held at 30 it stays smooth
+        // (a little darker at night: the rider compared both clips on 14 Dec 2026 and chose 30).
+        if (usingFront) CameraFps.steady30(context, front = true)?.let { CameraFps.apply(builder, it) }
+        val pv = builder.build()
         pv.setSurfaceProvider(main) { request ->
             log.log("surface requested: ${request.resolution.width}x${request.resolution.height}")
             val enc = try {
@@ -422,6 +461,196 @@ class MomentRecorder(
             refreshStatus()
         }
         return pv
+    }
+
+    /** Both cameras should film now: on, the phone managed it, and not hot. */
+    private val pairWanted: Boolean get() = bothWanted && !bothFailed && !lowPower
+
+    /**
+     * "Both cameras" switched on or off during the ride: the cameras restart at once (about a
+     * second of look-back is lost), or, while a video is filmed, when it ends.
+     */
+    fun setBothCameras(on: Boolean) {
+        scope.launch(Dispatchers.Main) {
+            if (bothWanted == on) return@launch
+            bothWanted = on
+            bothFailed = false
+            hub.setBothCamerasFailed(false)
+            log.log("both cameras switched ${if (on) "on" else "off"} during the ride" + if (live != null || liveStarting) "; from when this video ends" else "")
+            rebindIfNeeded()
+        }
+    }
+
+    /**
+     * Binds the main camera's use cases and the other camera (its video, and its own photos if
+     * the phone allows) together. Returns the main camera and whether the viewfinder is on, or
+     * null (nothing bound) when the phone can't: one camera then, for the rest of the ride.
+     */
+    private fun bindBoth(p: ProcessCameraProvider, mainFront: Boolean, mainCases: List<UseCase>, withViewfinder: Boolean): Pair<Camera, Boolean>? {
+        val front = CameraSelector.LENS_FACING_FRONT
+        val back = CameraSelector.LENS_FACING_BACK
+        val pairs = runCatching { p.availableConcurrentCameraInfos }.getOrDefault(emptyList())
+        val pair = pairs.firstOrNull { l -> l.any { it.lensFacing == back } && l.any { it.lensFacing == front } }
+        if (pair == null) {
+            log.log("both cameras: this phone can't film with the back and front cameras together; filming with one")
+            bothFailed = true
+            hub.setBothCamerasFailed(true)
+            return null
+        }
+        val mainInfo = pair.first { it.lensFacing == if (mainFront) front else back }
+        val otherInfo = pair.first { it.lensFacing == if (mainFront) back else front }
+        val pairPreview = buildPairPreview(otherFront = !mainFront)
+        val pairCap = pairCapture ?: ImageCapture.Builder()
+            .setTargetRotation(targetRotation)
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .build()
+            .also { pairCapture = it }
+        val noFinder = if (withViewfinder) mainCases.dropLast(1) else mainCases
+        // Most to least: viewfinder and photos from both; no viewfinder; the other camera's photo from its video.
+        val tries = buildList {
+            if (withViewfinder) add(Triple(mainCases, listOf(pairCap, pairPreview), true))
+            add(Triple(noFinder, listOf(pairCap, pairPreview), false))
+            add(Triple(noFinder, listOf<UseCase>(pairPreview), false))
+        }
+        var last: Exception? = null
+        for ((main, other, finder) in tries) {
+            try {
+                p.unbindAll()
+                val cc: ConcurrentCamera = p.bindToLifecycle(
+                    listOf(
+                        ConcurrentCamera.SingleCameraConfig(mainInfo.cameraSelector, UseCaseGroup.Builder().apply { main.forEach { addUseCase(it) } }.build(), owner),
+                        ConcurrentCamera.SingleCameraConfig(otherInfo.cameraSelector, UseCaseGroup.Builder().apply { other.forEach { addUseCase(it) } }.build(), owner),
+                    ),
+                )
+                val cam = cc.cameras.firstOrNull { it.cameraInfo.lensFacing == mainInfo.lensFacing } ?: cc.cameras.first()
+                pairPhotos = pairCap in other
+                if (withViewfinder && !finder) log.log("both cameras: no viewfinder with both filming")
+                if (!pairPhotos) log.log("both cameras: the ${if (mainFront) "back" else "front"} camera's photos come from its video")
+                return cam to finder
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        log.error("both cameras couldn't start together; filming with one camera for this ride", last)
+        bothFailed = true
+        hub.setBothCamerasFailed(true)
+        runCatching { p.unbindAll() }
+        return null
+    }
+
+    /** The other camera's stream: its own encoder into [pairBuffer], picture only. */
+    private fun buildPairPreview(otherFront: Boolean): Preview {
+        val size = if (settings.quality.height >= 1080) Size(1920, 1080) else Size(1280, 720)
+        val bitrate = if (settings.quality.height >= 1080) PAIR_BITRATE_1080 else PAIR_BITRATE_720
+        val builder = Preview.Builder()
+            .setTargetRotation(targetRotation)
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setResolutionStrategy(ResolutionStrategy(size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                    .build(),
+            )
+        if (otherFront) CameraFps.steady30(context, front = true)?.let { CameraFps.apply(builder, it) }
+        val pv = builder.build()
+        pv.setSurfaceProvider(main) { request ->
+            log.log("pair surface requested: ${request.resolution.width}x${request.resolution.height}")
+            val enc = try {
+                VideoEncoder(
+                    request.resolution, bitrate, pairBuffer,
+                    onFormat = { f ->
+                        pairFormat = f
+                        log.log("pair video format: ${f.getInteger(MediaFormat.KEY_WIDTH)}x${f.getInteger(MediaFormat.KEY_HEIGHT)}")
+                    },
+                    onFirstFrame = { log.log("first pair frame encoded") },
+                )
+            } catch (e: Exception) {
+                log.error("pair video encoder unavailable; one camera", e)
+                request.willNotProvideSurface()
+                return@setSurfaceProvider
+            }
+            // A new stream: what's buffered came from another one.
+            pairBuffer.stopTap()
+            pairBuffer.clear()
+            pairEncoder = enc
+            request.setTransformationInfoListener(main) { pairRotation = it.rotationDegrees }
+            request.provideSurface(enc.inputSurface, main) { result ->
+                log.log("pair surface released (result ${result.resultCode}) after ${enc.frames} frames")
+                enc.release()
+                if (pairEncoder === enc) pairEncoder = null
+            }
+        }
+        return pv
+    }
+
+    /** One camera again: the other camera's stream is let go (its encoder goes with its surface). */
+    private fun dropPair() {
+        pairBound = null
+        pairPhotos = false
+        pairBuffer.stopTap()
+        pairBuffer.clear()
+        pairFormat = null
+    }
+
+    /** The other camera's stream, if it covers [fromMicros]..[toMicros] (wall clock). */
+    private fun pairSamples(fromMicros: Long, toMicros: Long): List<com.ridetrack.telemetry.moments.EncodedSample>? {
+        if (pairBound == null || pairFormat == null) return null
+        val v = pairBuffer.extract(fromMicros, toMicros).first
+        if (v.isEmpty()) return null
+        // It has to cover the clip: started within a second or two and still filming at its end.
+        if (kotlin.math.abs(v.first().wallMicros - fromMicros) > PAIR_SLACK_MICROS || v.last().wallMicros < toMicros - PAIR_SLACK_MICROS) return null
+        return v
+    }
+
+    /** The other camera's picture for a clip whose first frame is at [baseMicros]: `<clip>.pair.mp4` and `.pair.json`. */
+    private fun writePairClip(clip: File, baseMicros: Long, endMicros: Long) {
+        val camera = pairBound ?: return
+        val format = pairFormat ?: return log.log("pair video skipped for ${clip.name}: no format yet")
+        val v = pairSamples(baseMicros, endMicros) ?: return log.log("pair video skipped for ${clip.name}: the other camera's stream doesn't cover it (${pairBuffer.describe()})")
+        runCatching {
+            val out = DualPair.file(clip, clip = true)
+            val length = ClipWriter.writeMp4(out, format, null, v, emptyList(), pairRotation) ?: return
+            val offset = (v.first().wallMicros - baseMicros) / 1000
+            DualPair.write(clip, DualPair.Info(camera, offset))
+            log.log("pair video kept: ${out.name} ($camera, ${length / 1000}s, ${out.length() / 1024}KB, offset ${offset}ms)")
+        }.onFailure { log.error("pair video couldn't be written", it) }
+    }
+
+    /** The other camera's photo, beside [photo]: its own capture, or the newest frame of its video. */
+    private suspend fun takePairPhoto(photo: File) {
+        val camera = pairBound ?: return
+        val out = DualPair.file(photo, clip = false)
+        val cap = pairCapture
+        val ok = if (pairPhotos && cap != null) {
+            capturePhoto(cap, out) && ClipWriter.uprightPhoto(out)
+        } else {
+            val format = pairFormat
+            val now = System.currentTimeMillis() * 1000
+            val v = pairBuffer.extract(now, Long.MAX_VALUE).first
+            format != null && ClipWriter.photoFromStream(out, format, v, pairRotation)
+        }
+        if (ok) {
+            DualPair.write(photo, DualPair.Info(camera, 0))
+            log.log("pair photo saved: ${out.name} ($camera${if (pairPhotos) "" else ", from its video"})")
+        } else {
+            out.delete()
+            log.log("pair photo not saved")
+        }
+    }
+
+    private suspend fun capturePhoto(cap: ImageCapture, file: File): Boolean = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { cont ->
+            cap.takePicture(
+                ImageCapture.OutputFileOptions.Builder(file).build(),
+                main,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(output: ImageCapture.OutputFileResults) = cont.resume(true)
+                    override fun onError(exception: ImageCaptureException) {
+                        log.error("photo failed", exception)
+                        cont.resume(false)
+                    }
+                },
+            )
+        }
     }
 
     /** Small frames for the HUD's viewfinder, upright (and mirrored for the selfie camera). */
@@ -464,6 +693,17 @@ class MomentRecorder(
     private fun watchdog() {
         if (!videoBound || provider == null || PauseReason.FAILED in reasons || PauseReason.CAMERA_BUSY in reasons) return
         val now = System.currentTimeMillis()
+        // The other camera stopped giving frames: carry on with one (the main stream matters more).
+        if (pairBound != null && live == null && now - bindAtMillis > STALL_MILLIS) {
+            val pe = pairEncoder
+            if (pe == null || pe.frames == 0L || now - pe.lastFrameMillis > STALL_MILLIS) {
+                log.error("both cameras: no frames from the ${pairBound} camera (${pe?.frames ?: 0} frames); filming with one for this ride")
+                bothFailed = true
+                hub.setBothCamerasFailed(true)
+                bindCamera()
+                return
+            }
+        }
         val enc = encoder
         val stalled = when {
             enc == null -> now - bindAtMillis > STALL_MILLIS
@@ -783,7 +1023,9 @@ class MomentRecorder(
 
     private fun rebindIfNeeded() {
         if (provider == null || PauseReason.FAILED in reasons) return
-        if (videoWanted != videoBound || (videoBound && lowPower != boundLowPower) || (videoBound && viewfinderWanted != viewfinderBound) || boundBack != wantBack) bindCamera()
+        // "Both cameras" switched during a video: it changes when the video ends (a restart would end it).
+        val pairChange = videoBound && live == null && !liveStarting && (pairBound != null) != pairWanted
+        if (videoWanted != videoBound || (videoBound && lowPower != boundLowPower) || (videoBound && viewfinderWanted != viewfinderBound) || boundBack != wantBack || pairChange) bindCamera()
     }
 
     private fun refreshStatus() {
@@ -795,22 +1037,54 @@ class MomentRecorder(
         }
     }
 
-    /** SEVERE: film smaller (640×480, low bitrate). CRITICAL: stop filming. Photos continue. */
+    /**
+     * Heat ([HeatRule]): low power films smaller (640×360, low bitrate); CRITICAL stops filming.
+     * Photos continue. Checked when the status changes and every 10 s.
+     */
     private fun watchThermal() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            checkHeat("start")
+            return
+        }
         val pm = context.getSystemService<PowerManager>() ?: return
         val l = PowerManager.OnThermalStatusChangedListener { status ->
             log.log("thermal status $status")
-            val wasLow = lowPower
-            lowPower = status >= PowerManager.THERMAL_STATUS_SEVERE
-            setReason(PauseReason.HOT, status >= PowerManager.THERMAL_STATUS_CRITICAL)
-            if (wasLow != lowPower) {
-                log.log(if (lowPower) "phone hot: filming at low power" else "phone cooled: filming at full quality")
-                rebindIfNeeded()
-            }
+            checkHeat("status")
         }
         thermalListener = l
         pm.addThermalStatusListener(main, l)
+        checkHeat("start")
+    }
+
+    private var lastHeatWhy: String? = null
+
+    /** Reads the heat and applies [HeatRule]. Main thread. */
+    private fun checkHeat(source: String) {
+        val d = HeatRule.decide(heatReading(), lowPower)
+        val wasLow = lowPower
+        lowPower = d.lowPower
+        setReason(PauseReason.HOT, d.stopVideo)
+        hub.setLowQuality(lowPower)
+        if (wasLow != lowPower) {
+            log.log(if (lowPower) "phone hot (${d.why}): filming at low power" else "phone cooled (${d.why}): filming at full quality")
+            rebindIfNeeded()
+        } else if (source == "start") {
+            log.log("heat at start: ${d.why}${if (lowPower) ", low power" else ""}")
+        }
+        lastHeatWhy = d.why
+    }
+
+    private fun heatReading(): HeatRule.Reading {
+        val pm = context.getSystemService<PowerManager>()
+        val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) pm?.currentThermalStatus else null
+        val headroom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { pm?.getThermalHeadroom(10) }.getOrNull()?.takeUnless { it.isNaN() }
+        } else {
+            null
+        }
+        val t = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+            ?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+        return HeatRule.Reading(status, headroom, if (t == Int.MIN_VALUE) null else t / 10.0)
     }
 
     private fun thermal(): String =
@@ -879,6 +1153,7 @@ class MomentRecorder(
         val clipStartMillis = video.first().wallMicros / 1000
         writeEngine(file, video.first().wallMicros, w.endMillis * 1000)
         writeLevels(file, video.first().wallMicros / 1000, w.endMillis)
+        writePairClip(file, video.first().wallMicros, video.last().wallMicros)
         val thumb = File(dir, file.nameWithoutExtension + ".jpg")
         val hasThumb = ClipWriter.videoThumbnail(file, (w.anchorMillis - clipStartMillis).coerceAtLeast(0), thumb)
         val saved = (
@@ -941,24 +1216,11 @@ class MomentRecorder(
         val dir = repo.dir(r.rideId)
         val id = UUID.randomUUID().toString()
         val file = File(dir, "photo-${r.timeMillis}-${id.take(6)}.jpg")
-        val ok = withContext(Dispatchers.Main) {
-            suspendCancellableCoroutine { cont ->
-                capture.takePicture(
-                    ImageCapture.OutputFileOptions.Builder(file).build(),
-                    main,
-                    object : ImageCapture.OnImageSavedCallback {
-                        override fun onImageSaved(output: ImageCapture.OutputFileResults) = cont.resume(true)
-                        override fun onError(exception: ImageCaptureException) {
-                            log.error("photo failed", exception)
-                            cont.resume(false)
-                        }
-                    },
-                )
-            }
-        }
+        val ok = capturePhoto(capture, file)
         if (!ok) return
         val thumb = File(dir, "photo-${r.timeMillis}-${id.take(6)}-t.jpg")
         val hasThumb = ClipWriter.finishPhoto(file, thumb)
+        takePairPhoto(file)
         repo.add(
             Moment(
                 id = id,
@@ -995,6 +1257,7 @@ class MomentRecorder(
                 is MomentRequest.LiveControl -> when (r.action) {
                     LiveAction.PAUSE -> live?.let { l ->
                         l.rec.pause()
+                        l.pair?.pause()
                         hub.live.value?.let { st ->
                             if (!st.paused) hub.setLive(st.copy(paused = true, recordedMillis = st.elapsedMillis(System.currentTimeMillis()), segmentStartMillis = null))
                         }
@@ -1002,6 +1265,7 @@ class MomentRecorder(
                     }
                     LiveAction.RESUME -> live?.let { l ->
                         l.rec.resume()
+                        l.pair?.resume()
                         hub.live.value?.let { st -> if (st.paused) hub.setLive(st.copy(paused = false, segmentStartMillis = System.currentTimeMillis())) }
                         log.log("video resumed")
                     }
@@ -1078,7 +1342,7 @@ class MomentRecorder(
             withContext(Dispatchers.Main) { rebindIfNeeded() }
             return
         }
-        live = Live(recording, r)
+        live = Live(recording, r, startPairLive(recording))
         // A chain of events counts from the clip's start, look-back included (the HUD's "cam 00:10");
         // one that continues the last clip counts on from that clip's start (0:23 → 0:30 …).
         val prev = lastClip
@@ -1089,6 +1353,22 @@ class MomentRecorder(
         }
         hub.setLive(LiveState(r.source, segmentStartMillis = countFrom, back = boundBack))
         log.log("video filming: ${recording.file.name}")
+    }
+
+    /** The other camera's video beside [main], from the same moment (both cameras); null with one camera. */
+    private fun startPairLive(main: LiveRecording): LiveRecording? {
+        val camera = pairBound ?: return null
+        val format = pairFormat ?: return null.also { log.log("pair video not started: the other camera isn't ready") }
+        val from = (main.firstFrameMillis ?: System.currentTimeMillis()) * 1000
+        val rec = runCatching { LiveRecording(DualPair.file(main.file, clip = true), format, null, pairRotation) }
+            .onFailure { log.error("pair video not started", it) }.getOrNull() ?: return null
+        if (!pairBuffer.startTap(from, seed = rec::seed, onSample = rec::write)) {
+            rec.finish()
+            log.log("pair video not started: no frames from the $camera camera yet")
+            return null
+        }
+        log.log("pair video filming: ${rec.file.name} ($camera)")
+        return rec
     }
 
     /**
@@ -1109,10 +1389,22 @@ class MomentRecorder(
     private suspend fun stopLive(reason: String, rebind: Boolean = true) {
         val l = live ?: return
         buffer.stopTap()
+        pairBuffer.stopTap()
         live = null
         val length = l.rec.finish()
+        val pairLength = l.pair?.finish()
+        if (l.pair != null) {
+            val mainFirst = l.rec.firstFrameMillis
+            val pairFirst = l.pair.firstFrameMillis
+            if (length != null && pairLength != null && mainFirst != null && pairFirst != null) {
+                val camera = if (boundBack) "front" else "back"
+                DualPair.write(l.rec.file, DualPair.Info(camera, pairFirst - mainFirst))
+                log.log("pair video kept: ${l.pair.file.name} ($camera, ${pairLength / 1000}s, offset ${pairFirst - mainFirst}ms)")
+            } else {
+                l.pair.file.delete()
+            }
+        }
         val camera = if (boundBack) "back" else null
-        val hadViewfinder = viewfinderWanted
         if (rebind) {
             viewfinderWanted = false
             // Event and voice clips always use the selfie camera.
@@ -1121,7 +1413,8 @@ class MomentRecorder(
             hub.setLive(null)
         }
         l.rec.failed?.let { log.error("video write failed", it) }
-        if (rebind && (hadViewfinder || boundBack)) withContext(Dispatchers.Main) { rebindIfNeeded() }
+        // Also "Both cameras", if it was switched while the video ran.
+        if (rebind) withContext(Dispatchers.Main) { rebindIfNeeded() }
         if (length == null) {
             log.log("video not saved ($reason): no frames")
             return
@@ -1186,6 +1479,10 @@ class MomentRecorder(
         private const val MIN_FREE_BYTES = 1_000_000_000L
         private const val STALL_MILLIS = 10_000L
         private const val LOW_POWER_BITRATE = 1_500_000
+        /** The other camera (both cameras): a little lighter than the main stream, for the phone's memory and heat. */
+        private const val PAIR_BITRATE_1080 = 5_000_000
+        private const val PAIR_BITRATE_720 = 3_500_000
+        private const val PAIR_SLACK_MICROS = 2_000_000L
         private const val LIVE_START_TIMEOUT_MILLIS = 6_000L
         private const val VIEWFINDER_FRAME_MILLIS = 100L
         private const val AUDIO_WAIT_MILLIS = 2_000L

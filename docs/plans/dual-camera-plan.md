@@ -1,7 +1,7 @@
 # Dual camera and the wide lens (0.5×)
 
 Two optional features, discussed with the rider on 13 Dec 2026. Step 0 (the camera check) ran on
-14 Dec; its results are below. Nothing beyond step 0 is built.
+14 Dec; its results are below. Steps 1–5 are built (see Built, at the end).
 
 ## Agreed so far
 - **Both cameras:** optional, on/off. Recording is vertical (9:16).
@@ -79,3 +79,39 @@ Also used for dual cam's front stream.
 - Switching "Both cameras" on/off during a ride (asked 14 Dec; proposal: allowed, takes effect at
   once unless a video is being filmed, then when it ends; the cameras restart, so ~1–2 s of
   buffer is lost at the switch).
+
+## Built (14 Dec 2026, on the rider's "start building everything, step by step")
+1. **Heat rule** (`HeatRule`): low power from thermal headroom (≥ 0.95 on, < 0.85 off) or battery
+   (≥ 45 °C on, < 42 °C off); status only stops video at CRITICAL; where there's no headroom, the
+   old status rule. Checked on every status change and every 10 s, logged. The HUD says "cam · hot"
+   while filming small (idle only, never over a timer).
+2. **Front camera held at 30 fps** where the phone offers [30,30] (`CameraFps`); Moments films
+   **16:9** (1920×1080, low power 640×360).
+3. **Both cameras in Moments** (Profile › Moments › More › "Both cameras", shown only on phones that
+   can run back+front together; can be switched during a ride: the cameras restart at once, or when
+   a video being filmed ends). The main file is as before (picture + sound); the other camera is
+   `<clip>.pair.mp4` (picture only, 5 Mbps at 1080p) with `<clip>.pair.json` (camera, offset).
+   Photos: `<photo>.pair.jpg` (its own photo, or the newest frame of its video if the phone can't
+   take two at once). Long videos (yours, GPS lost, chains) record the pair alongside; joins
+   join the pairs too. Bind falls back: no viewfinder → pair photo from video → one camera for the
+   ride. Low power (hot) drops the pair first; a pair that stops giving frames is dropped too.
+4. **Viewer**: a moment from both cameras shows as 9:16 in its layout: half and half (drag the
+   line, drag a half up/down to reframe) or pop-up (drag it, it snaps to a corner; S/M/L), Swap,
+   Reset. Saved per moment as `<clip>.layout.json`. Default: half and half, back on top.
+5. **Everywhere**: `DualRender` makes `<clip>.dual.mp4` / `<photo>.dual.jpg` (one 9:16 picture in the
+   layout, the clip's own sound) when first needed and again after the layout changes. Used by
+   sharing, Studio and Reels (preview once made; the made Reel always), the 3D ride video, and the
+   Journal (`moments[].pair`, files offered beside sent moments; `docs/keppo-ride-format.md`).
+   **Storyboard Shoot mode**: with "Both cameras" on, each take films the shot's camera with sound
+   and the other camera beside it (CameraX concurrent, two recorders); Keep puts the take into the
+   template as one 9:16 video in the default layout. Falls back to one camera with a note.
+
+## Check again, after Nothing OS 5 (14 Dec 2026, 2:38 AM, Android 17, pitch dark)
+- Status now **MODERATE** at rest (was SEVERE), but **headroom 0.95–0.97** on a cool phone (battery
+  39 °C, not charging). Headroom can't decide low power on this phone either: the heat rule now
+  follows the **battery temperature** (≥ 45 °C small, back below 42 °C); status and headroom are
+  logged; CRITICAL still stops video.
+- Front in the dark: free 16.6 fps, held 30 → 28.8 fps. Holding 30 confirmed.
+- Both cameras: still YES at 1920×1080 16:9 (back 30 fps; front 17 fps there because the check
+  left it free). The check's 16:9 both-cameras test now holds the front at 30, as Moments does.
+- 0.5×: still not offered.

@@ -55,7 +55,7 @@ class JournalSource(
      */
     suspend fun momentFiles(rideId: String): List<File> {
         val dir = momentsDir(rideId)
-        return db.momentDao().forRide(rideId).filter { it.kind != "CLIP" || picks.has(it.id) }.flatMap { listOfNotNull(it.file, it.thumbFile) }
+        return db.momentDao().forRide(rideId).filter { it.kind != "CLIP" || picks.has(it.id) }.flatMap { listOfNotNull(it.file, it.thumbFile) + dualFiles(it.file) }
             .map { File(dir, it) }.filter { it.isFile } +
             journalReels(rideId).flatMap { listOf(reels.video(it.id), reels.cover(it.id)) }.filter { it.isFile }
     }
@@ -128,7 +128,10 @@ class JournalSource(
         o.put("notes", JSONArray().apply { saved.notes.forEach { put(RideNotes.json(it)) } })
         o.put("notesBy", saved.by)
         o.optJSONArray("moments")?.let { arr ->
-            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { m -> if (picks.has(m.optString("id"))) m.put("journal", true) }
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { m ->
+                if (picks.has(m.optString("id"))) m.put("journal", true)
+                dualJson(ride.id, m)?.let { m.put("pair", it) }
+            }
         }
         return o.toString(1)
     }
@@ -203,6 +206,32 @@ class JournalSource(
     fun onSharingChanged() {
         context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(authority(context)), null)
         context.contentResolver.notifyChange(DocumentsContract.buildChildDocumentsUri(authority(context), JournalTree.ROOT), null)
+    }
+
+    /** Both cameras: the other camera's file and the picture made in its layout, beside a moment's [file]. */
+    private fun dualFiles(file: String): List<String> {
+        val stem = file.substringBeforeLast('.')
+        val clip = file.endsWith(".mp4")
+        return listOf(stem + if (clip) ".pair.mp4" else ".pair.jpg", stem + if (clip) ".dual.mp4" else ".dual.jpg")
+    }
+
+    /**
+     * `moments[].pair` for a moment filmed from both cameras: the other camera's file, which camera
+     * it is, how it lines up, the layout chosen in the viewer, and the picture made in it (if made).
+     */
+    private fun dualJson(rideId: String, m: JSONObject): JSONObject? {
+        val main = File(momentsDir(rideId), m.optString("file").ifEmpty { return null })
+        val clip = main.extension == "mp4"
+        val pair = com.ridetrack.app.moments.DualPair.file(main, clip)
+        if (!pair.isFile) return null
+        val info = com.ridetrack.app.moments.DualPair.read(main, if (m.optString("camera") == "back") "back" else null) ?: return null
+        val made = File(main.parentFile, main.nameWithoutExtension + if (clip) ".dual.mp4" else ".dual.jpg")
+        return JSONObject()
+            .put("file", pair.name)
+            .put("camera", info.camera)
+            .put("offsetMs", info.offsetMillis)
+            .put("layout", JSONObject(com.ridetrack.app.moments.DualLayout.encode(com.ridetrack.app.moments.DualLayout.read(main))))
+            .put("made", if (made.isFile) made.name else JSONObject.NULL)
     }
 
     private fun momentsDir(rideId: String) = File(File(context.filesDir, "moments"), rideId)

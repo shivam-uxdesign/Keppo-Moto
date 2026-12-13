@@ -135,6 +135,8 @@ object ExportShare {
             "\"name\": \"${json(m.exportName())}\", \"trigger\": \"${json(com.ridetrack.app.moments.MomentWhy.key(m))}\", " +
             "\"why\": ${com.ridetrack.app.moments.MomentWhy.line(m, null)?.let { "\"${json(it)}\"" } ?: "null"}, " +
             "\"numbers\": \"${json(com.ridetrack.app.moments.MomentWhy.of(m).numbers())}\", " +
-            "\"engineTrack\": ${m.engineFile.isFile}, \"oneMic\": ${m.why?.oneMic?.let { "\"${json(it)}\"" } ?: "null"}}"
+            "\"engineTrack\": ${m.engineFile.isFile}, \"oneMic\": ${m.why?.oneMic?.let { "\"${json(it)}\"" } ?: "null"}, " +
+            // Both cameras: the other camera's file and how it lines up (its frame at clip time t is at t - offset).
+            "\"pair\": ${if (m.hasPair) com.ridetrack.app.moments.DualPair.read(m.file, m.camera)?.let { "{\"camera\": \"${it.camera}\", \"file\": \"${m.pairFile.name}\", \"offsetMs\": ${it.offsetMillis}}" } ?: "null" else "null"}}"
     }
 }

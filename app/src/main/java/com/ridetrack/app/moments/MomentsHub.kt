@@ -96,6 +96,10 @@ data class MomentState(
     val micType: MicType? = null,
     /** What set off the recording now (voice, a rev, braking…); empty while nothing records. */
     val triggers: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet(),
+    /** The phone is hot, so video is filmed small (640×360) until it cools. */
+    val lowQuality: Boolean = false,
+    /** "Both cameras" is on but this phone couldn't film with both this ride (one camera instead). */
+    val bothCamerasFailed: Boolean = false,
 )
 
 /**
@@ -401,6 +405,14 @@ class MomentsHub {
     val speaking: StateFlow<Boolean> = _speaking.asStateFlow()
     fun setSpeaking(on: Boolean) {
         _speaking.value = on
+    }
+
+    fun setLowQuality(on: Boolean) {
+        if (_state.value.lowQuality != on) _state.value = _state.value.copy(lowQuality = on)
+    }
+
+    fun setBothCamerasFailed(on: Boolean) {
+        if (_state.value.bothCamerasFailed != on) _state.value = _state.value.copy(bothCamerasFailed = on)
     }
 
     fun setMicType(type: MicType?) {

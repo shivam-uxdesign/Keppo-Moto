@@ -48,7 +48,13 @@ data class Moment(
     val why: MomentWhy? = null,
 ) {
     /** The engine mic's sound for this clip (two-mic recording), next to it; may not exist. */
-    val engineFile: File get() = File(file.parentFile, file.nameWithoutExtension + ".engine.m4a")
+    val engineFile: File get() = File(file.parentFile, file.nameWithoutExtension.removeSuffix(".dual") + ".engine.m4a")
+
+    /** Both cameras: the other camera's picture (video without sound, or a photo), next to it; may not exist. */
+    val pairFile: File get() = DualPair.file(file, kind == MomentKind.CLIP)
+
+    /** Whether this moment was filmed from both cameras. */
+    val hasPair: Boolean get() = pairFile.isFile
 
     /** When the clip's first frame was filmed; estimated for clips saved before this was stored. */
     val videoStartMillis: Long get() = clipStartMillis ?: (timeMillis - 10_000)
@@ -119,7 +125,7 @@ class MomentRepository(private val context: Context, private val dao: MomentDao)
     suspend fun remove(m: Moment) {
         dao.delete(m.id)
         withContext(Dispatchers.IO) {
-            listOfNotNull(m.file, m.thumb, m.engineFile, File(m.file.parentFile, "${m.file.name}.lines.json"), File(m.file.parentFile, "${m.file.name}.seen.json")).forEach { it.delete() }
+            listOfNotNull(m.file, m.thumb, m.engineFile, m.pairFile, DualPair.infoFile(m.file), DualLayout.file(m.file), File(m.file.parentFile, m.file.nameWithoutExtension + ".dual.mp4"), File(m.file.parentFile, m.file.nameWithoutExtension + ".dual.jpg"), File(m.file.parentFile, "${m.file.name}.lines.json"), File(m.file.parentFile, "${m.file.name}.seen.json")).forEach { it.delete() }
         }
     }
 

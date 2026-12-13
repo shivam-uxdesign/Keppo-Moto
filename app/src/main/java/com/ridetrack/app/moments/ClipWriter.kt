@@ -89,16 +89,23 @@ object ClipWriter {
     }
 
     /** Frame at [atMillis] into the clip, upright and scaled down, saved as JPEG. */
-    fun videoThumbnail(video: File, atMillis: Long, out: File): Boolean {
+    fun videoThumbnail(video: File, atMillis: Long, out: File): Boolean = videoFrame(video, atMillis, out, THUMB_EDGE, exact = false)
+
+    /**
+     * Frame at [atMillis] into [video], upright, saved as JPEG; scaled to [maxEdge] when given.
+     * [exact]: that very frame (slower) rather than the keyframe before it.
+     */
+    fun videoFrame(video: File, atMillis: Long, out: File, maxEdge: Int? = null, exact: Boolean = true): Boolean {
         val r = MediaMetadataRetriever()
         return try {
             r.setDataSource(video.path)
-            val frame = r.getFrameAtTime(atMillis * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return false
+            val option = if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            val frame = r.getFrameAtTime(atMillis * 1000, option) ?: return false
             val rotation = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
             // Some devices already apply the rotation to the frame; only rotate if it's still sideways.
             val sideways = (rotation == 90 || rotation == 270) && frame.width > frame.height
             val upright = if (sideways) rotate(frame, rotation) else frame
-            saveJpeg(scale(upright, THUMB_EDGE), out, 85)
+            if (maxEdge != null) saveJpeg(scale(upright, maxEdge), out, 85) else saveJpeg(upright, out, 92)
             true
         } catch (e: Exception) {
             false
@@ -108,10 +115,30 @@ object ClipWriter {
     }
 
     /**
+     * A photo from a camera that's only filming (both cameras, on a phone that can't take two
+     * photos at once): the newest frame of [video] (from its last keyframe on), as JPEG.
+     */
+    fun photoFromStream(out: File, format: MediaFormat, video: List<EncodedSample>, rotationDegrees: Int): Boolean {
+        if (video.isEmpty()) return false
+        val tmp = File(out.parentFile, out.nameWithoutExtension + ".grab.mp4")
+        return try {
+            val length = writeMp4(tmp, format, null, video, emptyList(), rotationDegrees) ?: return false
+            videoFrame(tmp, length, out)
+        } catch (e: Exception) {
+            false
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** Bakes a captured JPEG's EXIF orientation into its pixels, with no thumbnail. */
+    fun uprightPhoto(photo: File): Boolean = finishPhoto(photo, null)
+
+    /**
      * Bakes the EXIF orientation of a captured JPEG into its pixels (so every viewer shows
      * it upright) and writes a small thumbnail next to it.
      */
-    fun finishPhoto(photo: File, thumb: File): Boolean = try {
+    fun finishPhoto(photo: File, thumb: File?): Boolean = try {
         val orientation = ExifInterface(photo.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         val degrees = when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> 90
@@ -125,7 +152,7 @@ object ClipWriter {
         var upright = if (degrees != 0) rotate(full, degrees) else full
         if (mirrored) upright = Bitmap.createBitmap(upright, 0, 0, upright.width, upright.height, Matrix().apply { preScale(-1f, 1f) }, true)
         if (degrees != 0 || mirrored) saveJpeg(upright, photo, 92)
-        saveJpeg(scale(upright, THUMB_EDGE), thumb, 85)
+        if (thumb != null) saveJpeg(scale(upright, THUMB_EDGE), thumb, 85)
         true
     } catch (e: Exception) {
         false

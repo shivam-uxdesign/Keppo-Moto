@@ -98,6 +98,8 @@ data class MomentSettings(
     val engineMoments: Boolean = true,
     /** Leans held through a bend ("Held lean · 15° for 4 s") shown on the ride and used by Studio. */
     val heldLean: Boolean = true,
+    /** Film from the back and the front camera together (phones that allow it); each clip gets both. */
+    val bothCameras: Boolean = false,
 ) {
     val anyTrigger: Boolean get() = braking || acceleration || lean
 
@@ -276,6 +278,7 @@ class SettingsRepository(private val context: Context) {
         val momentsHeadsetMic = booleanPreferencesKey("moments_headset_mic")
         val momentsEngine = booleanPreferencesKey("moments_engine")
         val momentsHeldLean = booleanPreferencesKey("moments_held_lean")
+        val momentsBothCameras = booleanPreferencesKey("moments_both_cameras")
         val momentShareFields = stringSetPreferencesKey("moment_share_fields")
         val momentShareLayout = stringPreferencesKey("moment_share_layout")
         val safetyCrash = booleanPreferencesKey("safety_crash")
@@ -358,6 +361,7 @@ class SettingsRepository(private val context: Context) {
                 headsetMic = p[Keys.momentsHeadsetMic] ?: false,
                 engineMoments = p[Keys.momentsEngine] ?: true,
                 heldLean = p[Keys.momentsHeldLean] ?: true,
+                bothCameras = p[Keys.momentsBothCameras] ?: false,
             ),
             momentShareFields = p[Keys.momentShareFields]
                 ?.mapNotNull { n -> MomentField.entries.firstOrNull { it.name == n } }
@@ -535,5 +539,6 @@ class SettingsRepository(private val context: Context) {
         it[Keys.momentsHeadsetMic] = m.headsetMic
         it[Keys.momentsEngine] = m.engineMoments
         it[Keys.momentsHeldLean] = m.heldLean
+        it[Keys.momentsBothCameras] = m.bothCameras
     }
 }

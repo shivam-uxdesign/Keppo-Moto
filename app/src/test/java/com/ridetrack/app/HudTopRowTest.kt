@@ -35,6 +35,13 @@ class HudTopRowTest {
     }
 
     @Test
+    fun `a hot phone filming small says cam hot when idle, never over a timer`() {
+        val hot = data().copy(lowQuality = true)
+        assertEquals(HudTopRow.Label("cam · hot", Tone.WARNING), HudTopRow.right(hot))
+        assertEquals(HudTopRow.Label("cam 00:05", Tone.REC), HudTopRow.right(data(clipStart = 95_000).copy(lowQuality = true)))
+    }
+
+    @Test
     fun `idle camera is a plain cam, grey when off`() {
         assertEquals(HudTopRow.Label("cam", Tone.MUTED), HudTopRow.right(data()))
         assertEquals(HudTopRow.Label("cam", Tone.DIM), HudTopRow.right(data(camera = CameraIndicator.OFF)))

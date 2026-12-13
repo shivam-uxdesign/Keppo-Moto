@@ -23,6 +23,17 @@ object MomentMerge {
     data class Part(val id: String, val fromMillis: Long, val toMillis: Long)
 
     /**
+     * The part of a clip's other-camera video (both cameras) that goes with [part] of the clip:
+     * the pair's frame at clip time t is at t - [offsetMillis]; cut to the pair's [pairLength].
+     * Null when nothing of it falls in the part.
+     */
+    fun pairSpan(part: Part, offsetMillis: Long, pairLength: Long): Pair<Long, Long>? {
+        val from = (part.fromMillis - offsetMillis).coerceIn(0, pairLength)
+        val to = (part.toMillis - offsetMillis).coerceIn(from, pairLength)
+        return if (to - from > 100) from to to else null
+    }
+
+    /**
      * Groups of two or more clips to join, each as its parts in order: footage two clips both
      * have is kept once (the later clip starts where the earlier ends).
      */
@@ -98,11 +109,21 @@ class MomentMerger(private val context: Context, private val moments: MomentRepo
                 silent = missing,
             )
         }.isSuccess
+        val outPair = File(dir, first.file.nameWithoutExtension + ".joining.pair.mp4")
+        val pairInfo = runCatching { joinPairs(pieces, outPair) }.getOrNull()
         withContext(Dispatchers.IO) {
             val length = ClipMedia.lengthMs(outVideo) ?: error("joined clip unreadable")
             // The first clip's file becomes the joined one.
             if (!outVideo.renameTo(first.file)) { outVideo.copyTo(first.file, overwrite = true); outVideo.delete() }
             if (engineOk) { outEngine.renameTo(first.engineFile) } else { outEngine.delete(); first.engineFile.delete() }
+            // Both cameras: the other camera's video joins the same way; if a piece had none, the joined clip has none.
+            if (pairInfo != null && outPair.renameTo(first.pairFile)) {
+                DualPair.write(first.file, pairInfo)
+            } else {
+                outPair.delete()
+                first.pairFile.delete()
+                DualPair.infoFile(first.file).delete()
+            }
             sidecars(first.file).forEach { it.delete() }
             val joined = first.copy(
                 types = ms.flatMap { it.types }.toSet(),
@@ -128,6 +149,23 @@ class MomentMerger(private val context: Context, private val moments: MomentRepo
                 flush()
             }
         }
+    }
+
+    /**
+     * The other camera's videos of [pieces], cut to the same moments and joined into [out]. Null
+     * (nothing written) unless every piece has one.
+     */
+    private suspend fun joinPairs(pieces: List<Pair<MomentMerge.Part, Moment>>, out: File): DualPair.Info? {
+        if (pieces.isEmpty() || pieces.any { (_, m) -> !m.pairFile.isFile }) return null
+        val infos = pieces.map { (_, m) -> DualPair.read(m.file, m.camera) ?: return null }
+        val cuts = pieces.mapIndexed { i, (p, m) ->
+            val len = withContext(Dispatchers.IO) { ClipMedia.lengthMs(m.pairFile) } ?: return null
+            val span = MomentMerge.pairSpan(p, infos[i].offsetMillis, len) ?: return null
+            Triple(m.pairFile, span.first, span.second)
+        }
+        ClipMedia.join(context, cuts, out)
+        // The first piece's pair starts where the main clip does, or later if it started later.
+        return DualPair.Info(infos.first().camera, infos.first().offsetMillis.coerceAtLeast(0))
     }
 
     private fun clock(millis: Long) = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.ofEpochMilli(millis))

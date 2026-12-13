@@ -125,6 +125,10 @@ class RideRecordingService : LifecycleService() {
                 (st is RideState.Paused) to cause
             }.distinctUntilChanged().collectLatest { (paused, cause) -> r.setRidePaused(paused, cause) }
         }
+        // "Both cameras" can be switched during the ride (Profile › Moments).
+        lifecycleScope.launch {
+            c.settings.settings.map { it.moments.bothCameras }.distinctUntilChanged().drop(1).collect { r.setBothCameras(it) }
+        }
     }
 
     /** Lets Moments write its last clips (bounded) before leaving the foreground. */

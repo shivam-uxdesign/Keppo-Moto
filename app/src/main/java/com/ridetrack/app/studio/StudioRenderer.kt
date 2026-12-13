@@ -102,7 +102,21 @@ class StudioRenderer(private val context: Context) {
      * Tries Media3's own muxer first (it copes with odd timestamps), then the phone's, then
      * without the song and voice-over tracks, then without sound. Fails with every error's reason.
      */
-    suspend fun render(input: RenderInput, output: File, onProgress: (Int) -> Unit): Result<Rendered> {
+    suspend fun render(input: RenderInput, output: File, onProgress: (Int) -> Unit): Result<Rendered> =
+        renderReady(withDuals(input), output, onProgress)
+
+    /** Clips filmed from both cameras are used as laid out in the viewer (made now if needed). */
+    private suspend fun withDuals(input: RenderInput): RenderInput {
+        val files = input.files.mapValues { (_, uri) ->
+            val f = uri.takeIf { it.scheme == "file" }?.path?.let(::File)
+            // A both-camera picture already chosen stands for its clip.
+            val main = f?.let { if (it.nameWithoutExtension.endsWith(".dual")) File(it.parentFile, it.nameWithoutExtension.removeSuffix(".dual") + ".mp4") else it }
+            if (main != null && DualRender.hasPair(main)) Uri.fromFile(DualRender.mediaFor(context, main)) else uri
+        }
+        return if (files == input.files) input else input.copy(files = files)
+    }
+
+    private suspend fun renderReady(input: RenderInput, output: File, onProgress: (Int) -> Unit): Result<Rendered> {
         val plan = input.plan
         // Cutouts: the rider found on each clip first (kept in the cache, so usually done already).
         masks = withContext(Dispatchers.IO) {

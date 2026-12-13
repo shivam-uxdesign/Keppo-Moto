@@ -223,6 +223,22 @@ internal fun MomentsSection(
             Text("Plus one photo at each stop longer than a minute.", style = RtType.caption, color = RtColors.TextTertiary)
             Divider()
             ValueMenu("Video quality", VideoQuality.entries, m.quality, { it.label }, editable) { vm.setMoments(m.copy(quality = it)) }
+            // Both cameras: only on phones that can film with the back and front cameras together.
+            // Switchable during a ride (the cameras restart; a video being filmed finishes first).
+            val context = androidx.compose.ui.platform.LocalContext.current
+            if (remember { com.ridetrack.app.moments.DualSupport.supported(context) }) {
+                Divider()
+                ToggleRow(
+                    "Both cameras",
+                    if (m.bothCameras) "Every clip and photo from the back and front cameras. Choose the layout when you watch." else "Film the road and you together",
+                    m.bothCameras,
+                    { vm.setMoments(m.copy(bothCameras = it)) },
+                )
+                val hub by com.ridetrack.app.ui.appContainer().momentsHub.state.collectAsStateWithLifecycle()
+                if (s.rideActive && m.bothCameras && hub.bothCamerasFailed) {
+                    Text("This ride films with one camera: the phone couldn't run both. Switch off and on to try again.", style = RtType.caption, color = RtColors.Warning)
+                }
+            }
             if (m.voice) {
                 Divider()
                 Spacer(Modifier.height(RtDimens.sm))

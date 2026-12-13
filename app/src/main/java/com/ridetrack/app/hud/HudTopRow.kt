@@ -9,7 +9,8 @@ import java.util.Locale
  * "GPS lost" while it is lost. Right is the camera: "cam" when idle, "cam 00:12" while filming
  * (an event clip counts from its look-back), "3", "2", "1" before a photo, then "photo".
  * With the phone's own mic recording, it's blue: "cam · phone" when idle and a blue timer while
- * filming, so it's clear the sound isn't from the DJI.
+ * filming, so it's clear the sound isn't from the DJI. When the phone is hot and video is filmed
+ * small, the idle label is amber "cam · hot".
  */
 object HudTopRow {
     enum class Tone { TEXT, MUTED, DIM, WARNING, PAUSED, REC, ACCENT, PHONE }
@@ -42,6 +43,7 @@ object HudTopRow {
             photoAt != null && now < photoAt -> Label(((photoAt - now + 999) / 1000).coerceIn(1, 3).toString(), Tone.ACCENT)
             photoTaken != null && now >= photoTaken && now - photoTaken < PHOTO_SHOWN_MILLIS -> Label("photo", Tone.ACCENT)
             data.camera == CameraIndicator.OFF -> Label("cam", Tone.DIM)
+            data.lowQuality -> Label("cam · hot", Tone.WARNING)
             data.phoneMic -> Label("cam · phone", Tone.PHONE)
             else -> Label("cam", Tone.MUTED)
         }
