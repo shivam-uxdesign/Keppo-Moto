@@ -50,7 +50,7 @@ class VoiceRecorder {
         fun takeWav(take: VoiceTake, out: File): File = mix(listOf(take.copy(startMs = 0)), take.durMs, out)
 
         /** All takes laid on one silent track as long as the Reel, each at its start; a later take wins where they overlap. */
-        fun mix(takes: List<VoiceTake>, totalMs: Long, out: File): File {
+        fun mix(takes: List<VoiceTake>, totalMs: Long, out: File, sound: Map<String, TakeSound> = emptyMap()): File {
             val n = (totalMs * RATE / 1000).toInt()
             val pcm = ShortArray(n)
             for (t in takes) {
@@ -58,7 +58,21 @@ class VoiceRecorder {
                 val sb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                 val at = (t.startMs * RATE / 1000).toInt()
                 val len = minOf(sb.remaining(), n - at)
-                for (i in 0 until len) pcm[at + i] = sb.get(i)
+                val ts = sound[t.file.name]
+                if (ts?.deleted == true) continue
+                if (ts == null) {
+                    for (i in 0 until len) pcm[at + i] = sb.get(i)
+                } else {
+                    // Its own level, line and fades, worked out every 10 ms.
+                    val block = RATE / 100
+                    var i = 0
+                    while (i < len) {
+                        val g = SoundLines.take(ts, i * 1000L / RATE, t.durMs)
+                        val end = minOf(len, i + block)
+                        for (j in i until end) pcm[at + j] = (sb.get(j) * g).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                        i = end
+                    }
+                }
             }
             RandomAccessFile(out, "rw").use { f ->
                 f.setLength(0)

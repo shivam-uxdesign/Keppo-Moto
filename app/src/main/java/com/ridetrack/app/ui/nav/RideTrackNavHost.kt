@@ -27,12 +27,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.TwoWheeler
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -52,6 +53,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ridetrack.app.ui.appContainer
 import com.ridetrack.app.ui.bike.BikeEditScreen
 import com.ridetrack.app.ui.bike.BikeScreen
@@ -89,6 +91,15 @@ object Routes {
     const val RECENTLY_DELETED = "recently-deleted?rideId={rideId}"
     fun recentlyDeleted(rideId: String? = null) = if (rideId == null) "recently-deleted" else "recently-deleted?rideId=$rideId"
     const val RIDES_MAP = "rides-map"
+    /** Keep moving: plan the clearest route and start the ride (test builds). */
+    const val KEEP_MOVING = "keep-moving?auto={auto}&resume={resume}"
+    /** Where to? then the plan; [autoSeconds]: a hands-free start rides plain if nothing is tapped; [resume]: this ride's destination. */
+    fun keepMoving(autoSeconds: Int? = null, resume: Boolean = false) = "keep-moving?" +
+        listOfNotNull(autoSeconds?.let { "auto=$it" }, "resume=true".takeIf { resume }).joinToString("&")
+    /** Keep moving › Your roads: what your own rides taught it (step 4). */
+    const val YOUR_ROADS = "keep-moving-roads"
+    /** Keep moving's directions (Google's navigation) during a ride. */
+    const val KEEP_MOVING_NAV = "keep-moving-nav"
     const val SHARE = "share/{rideId}?mode={mode}&reel={reel}"
     fun share(id: String) = "share/$id"
     /** The Studio feed with this ride picked: where every "Studio" for a ride lands, as the tab does. */
@@ -102,7 +113,7 @@ object Routes {
     fun idea(rideId: String, title: String, make: Boolean = false) = "studio/$rideId?idea=${android.net.Uri.encode(title)}" + if (make) "&make=true" else ""
     /** A saved Reel, opened in its ride's Studio. */
     fun savedReel(rideId: String, reelId: String, edit: Boolean = false) = "studio/$rideId?reel=$reelId" + if (edit) "&edit=true" else ""
-    /** Studio › Your Reels. */
+    /** Studio › Library. */
     const val REELS = "reels"
     /** Studio › Your style. */
     const val STUDIO_STYLE = "studio-style"
@@ -115,10 +126,20 @@ object Routes {
     const val REVIEW = "studio-review?reel={reel}&ride={ride}"
     fun review(reel: String? = null, ride: String? = null) = "studio-review" + listOfNotNull(reel?.let { "reel=$it" }, ride?.let { "ride=$it" }).joinToString("&").let { if (it.isEmpty()) "" else "?$it" }
     const val SERIES = "studio-series/{id}"
+    /** Every series (Studio › ⋯ › Series). */
+    const val SERIES_LIST = "studio-series-list"
+    /** Change a Reel by saying what to change (its history, other ideas, Edit it yourself). */
+    const val CHANGE = "studio-change/{reel}"
+    fun change(reelId: String) = "studio-change/$reelId"
+    const val IDEA_CHAT = "studio-idea-chat/{ride}?title={title}"
+    fun ideaChat(rideId: String, title: String) = "studio-idea-chat/$rideId?title=${android.net.Uri.encode(title)}"
     const val NEW_SERIES = "new"
     fun series(id: String) = "studio-series/$id"
     /** Studio › Search: what was said or seen in every clip. */
     const val STUDIO_SEARCH = "studio-search"
+    /** One search for rides, moments, what was said and Reels; [scope] picks the kind shown first. */
+    const val SEARCH = "search?scope={scope}"
+    fun search(scope: com.ridetrack.app.search.Found? = null) = "search" + (scope?.let { "?scope=${it.name}" } ?: "")
     /** Keppo Moto Pro: the paywall. */
     const val PAYWALL = "pro"
     /** Studio with videos from the phone only (no ride). */
@@ -137,13 +158,17 @@ object Routes {
     fun storyboardFill(reelId: String, shotId: String) = "storyboard-fill/$reelId/$shotId"
     const val STORYBOARD_LINES = "storyboard-lines/{reelId}"
     fun storyboardLines(reelId: String) = "storyboard-lines/$reelId"
-    const val MOMENTS = "moments/{rideId}/{momentId}"
-    fun moments(rideId: String, momentId: String) = "moments/$rideId/$momentId"
+    const val MOMENTS = "moments/{rideId}/{momentId}?t={t}"
+    /** A ride's moments at [momentId]; [atMs] starts its clip there (a note in Keppo Journal). */
+    fun moments(rideId: String, momentId: String, atMs: Long? = null) = "moments/$rideId/$momentId" + (atMs?.let { "?t=$it" } ?: "")
     const val MOMENT_SHARE = "moment-share/{rideId}/{momentId}"
     fun momentShare(rideId: String, momentId: String) = "moment-share/$rideId/$momentId"
 
     fun summary(id: String) = "summary/$id"
     fun detail(id: String) = "ride/$id"
+    /** Make more from a ride, over Studio. */
+    const val MAKE_MORE = "make-more/{rideId}"
+    fun makeMore(rideId: String) = "make-more/$rideId"
     fun bikeEdit(id: String? = null) = if (id == null) "bike/edit" else "bike/edit?bikeId=$id"
     fun calibrate(bikeId: String) = "calibrate/$bikeId"
     /** A bike's fuel: fill-ups, mileage, stops to confirm. */
@@ -160,8 +185,8 @@ private val tabs = listOf(
     Tab(Routes.HOME, "Home", Icons.Outlined.Home),
     Tab(Routes.RIDES, "Rides", Icons.Outlined.History),
     Tab(Routes.STUDIO, "Studio", Icons.Outlined.Movie),
-    Tab(Routes.BIKE, "Bike", Icons.Outlined.TwoWheeler),
-    Tab(Routes.PROFILE, "Profile", Icons.Outlined.Person),
+    // You holds the bike, safety and settings (Bike and Profile were two tabs).
+    Tab(Routes.PROFILE, "You", Icons.Outlined.Person),
 )
 
 /** Opens a route from deep inside a screen (e.g. Studio › Your style). */
@@ -179,6 +204,9 @@ fun RideTrackNavHost(
 ) {
     val nav = rememberNavController()
     val container = appContainer()
+    // A made Reel opens on Watch; one with no video yet (being made) on its Reel page.
+    fun openReel(reel: String, ride: String?) =
+        nav.navigate(if (container.reels.video(reel).isFile) Routes.review(reel, ride) else Routes.change(reel))
     val session = container.session
     val context = LocalContext.current
     val backStack by nav.currentBackStackEntryAsState()
@@ -200,13 +228,23 @@ fun RideTrackNavHost(
             if (fresh.isNotEmpty()) {
                 seen.markShown(fresh)
                 val a = fresh.first()
-                Toast.makeText(context, "New badge: ${a.title}${a.tier?.let { " · ${it.label}" } ?: ""}${if (fresh.size > 1) " and ${fresh.size - 1} more" else ""} · Profile › Achievements", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "New badge: ${a.title}${a.tier?.let { " · ${it.label}" } ?: ""}${if (fresh.size > 1) " and ${fresh.size - 1} more" else ""} · Rides › Your riding", Toast.LENGTH_LONG).show()
             }
         }
     }
 
     // Start a ride from the widget, shortcut, tile or the Assistant: a 3 s countdown, then the live screen.
-    if (quickStart) {
+    // With Keep moving on, a quick start asks Where to? first, riding plain after 10 s untouched.
+    val keepMovingOn by container.keepMovingPrefs.enabled.collectAsStateWithLifecycle()
+    val keepMovingQuick = quickStart && keepMovingOn && com.ridetrack.app.BuildConfig.TEST_BUILD &&
+        container.trafficLog.available
+    LaunchedEffect(keepMovingQuick) {
+        if (keepMovingQuick && !session.state.value.isActive) {
+            onQuickStartHandled()
+            nav.navigate(Routes.keepMoving(autoSeconds = 10)) { launchSingleTop = true }
+        }
+    }
+    if (quickStart && !keepMovingQuick) {
         com.ridetrack.app.ui.home.QuickStartDialog(
             onStarted = {
                 onQuickStartHandled()
@@ -216,6 +254,11 @@ fun RideTrackNavHost(
         )
     }
 
+    // A video shared to Keppo Moto: Styles, making a style like it.
+    val shared by com.ridetrack.app.studio.SharedStyleVideo.uri.collectAsStateWithLifecycle()
+    LaunchedEffect(shared) {
+        if (shared != null && !session.state.value.isActive) nav.navigate(Routes.STYLES) { launchSingleTop = true }
+    }
     // OPEN_RIDE from Keppo Journal (or any app): the ride, Recently deleted, or the rides list.
     LaunchedEffect(openRideId) {
         val asked = openRideId ?: return@LaunchedEffect
@@ -233,11 +276,27 @@ fun RideTrackNavHost(
             if (container.rides.lookup(ride) == RideLookup.LIVE) nav.navigate(Routes.share(ride))
             return@LaunchedEffect
         }
+        // A note in Keppo Journal: that moment, from the second it was said.
+        if (asked.startsWith(com.ridetrack.app.MainActivity.MOMENT_PREFIX)) {
+            val rest = asked.removePrefix(com.ridetrack.app.MainActivity.MOMENT_PREFIX)
+            val ride = rest.substringBefore('#')
+            val moment = rest.substringAfter('#', "").substringBefore('.')
+            val at = rest.substringAfter('#', "").substringAfter('.', "").toLongOrNull()
+            when (container.rides.lookup(ride)) {
+                RideLookup.LIVE -> nav.navigate(if (moment.isNotEmpty()) Routes.moments(ride, moment, at) else Routes.detail(ride))
+                RideLookup.DELETED -> nav.navigate(Routes.recentlyDeleted(ride))
+                RideLookup.MISSING -> {
+                    nav.navigate(Routes.RIDES) { popUpTo(Routes.HOME); launchSingleTop = true }
+                    Toast.makeText(context, "That ride isn't on this phone", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return@LaunchedEffect
+        }
         val studio = asked.startsWith(com.ridetrack.app.MainActivity.STUDIO_PREFIX)
         val id = asked.removePrefix(com.ridetrack.app.MainActivity.STUDIO_PREFIX).substringBefore('#')
         // A Reel (from "How did it do?"): open it.
         asked.substringAfter('#', "").takeIf { studio && it.isNotEmpty() }?.let { reel ->
-            nav.navigate(if (id.isEmpty()) Routes.studioPhone(reel) else Routes.savedReel(id, reel))
+            openReel(reel, id.ifEmpty { null })
             return@LaunchedEffect
         }
         when (container.rides.lookup(id)) {
@@ -250,14 +309,25 @@ fun RideTrackNavHost(
         }
     }
 
+    // Keep moving guiding: the bar to get back to the directions, on every screen but them.
+    val guiding by container.keepMoving.active.collectAsStateWithLifecycle()
+    val showGuideBar = guiding && route != Routes.KEEP_MOVING_NAV
     Scaffold(
         containerColor = RtColors.Background,
+        topBar = {
+            if (showGuideBar) com.ridetrack.app.ui.keepmoving.KeepMovingTopBar(onOpen = { nav.navigate(Routes.KEEP_MOVING_NAV) { launchSingleTop = true } })
+        },
         bottomBar = { if (showBottomBar) BottomBar(nav, route) },
     ) { padding ->
         Box(
             Modifier
                 .fillMaxSize()
-                .padding(bottom = padding.calculateBottomPadding()),
+                .padding(bottom = padding.calculateBottomPadding())
+                // Under the bar, screens don't add the status bar's space again.
+                .then(
+                    if (showGuideBar) Modifier.padding(top = padding.calculateTopPadding()).consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                    else Modifier,
+                ),
         ) {
             androidx.compose.runtime.CompositionLocalProvider(LocalNavigate provides { r -> nav.navigate(r) }) {
             NavHost(
@@ -271,6 +341,7 @@ fun RideTrackNavHost(
                 composable(Routes.HOME) {
                     HomeScreen(
                         onRideStarted = { nav.navigate(Routes.LIVE) { launchSingleTop = true } },
+                        onKeepMoving = { nav.navigate(Routes.keepMoving()) { launchSingleTop = true } },
                         onReturnToRide = { nav.navigate(Routes.LIVE) { launchSingleTop = true } },
                         onOpenProfile = { nav.switchTab(Routes.PROFILE) },
                         onOpenSafety = { nav.navigate(Routes.profilePage(com.ridetrack.app.ui.profile.ProfilePage.SAFETY)) },
@@ -280,7 +351,7 @@ fun RideTrackNavHost(
                         onOpenRide = { nav.navigate(Routes.detail(it)) },
                         onShareRide = { nav.navigate(Routes.share(it)) },
                         onMakeReel = { nav.navigate(Routes.studioFor(it)) },
-                        onOpenBike = { nav.switchTab(Routes.BIKE) },
+                        onOpenBike = { nav.navigate(Routes.BIKE) { launchSingleTop = true } },
                     )
                 }
                 composable(Routes.RIDES) {
@@ -288,6 +359,8 @@ fun RideTrackNavHost(
                         onOpenRide = { nav.navigate(Routes.detail(it)) },
                         onStartRide = { nav.switchTab(Routes.HOME) },
                         onOpenMap = { nav.navigate(Routes.RIDES_MAP) },
+                        onOpenYourRiding = { nav.navigate(Routes.profilePage(ProfilePage.STATISTICS)) },
+                        onSearch = { nav.navigate(Routes.search(com.ridetrack.app.search.Found.RIDE)) },
                     )
                 }
                 composable(Routes.STUDIO) {
@@ -303,6 +376,7 @@ fun RideTrackNavHost(
                         onOpenSettings = { nav.navigate(Routes.STUDIO_SETTINGS) },
                         onOpenPaywall = { nav.navigate(Routes.PAYWALL) },
                         onOpenStoryboard = { nav.navigate(Routes.STORYBOARD) },
+                        onOpenReview = { reel, ride -> openReel(reel, ride) },
                     ) }
                 }
                 composable(Routes.STUDIO_FOR, arguments = listOf(navArgument("rideId") { type = NavType.StringType })) { entry ->
@@ -319,13 +393,40 @@ fun RideTrackNavHost(
                         startRide = entry.arguments?.getString("rideId"),
                         onBack = { nav.popBackStack() },
                         onOpenStoryboard = { nav.navigate(Routes.STORYBOARD) },
+                        onOpenReview = { reel, ride -> openReel(reel, ride) },
                     ) }
                 }
                 composable(Routes.RIDES_MAP) {
                     RidesMapScreen(onBack = { nav.popBackStack() }, onOpenRide = { nav.navigate(Routes.detail(it)) })
                 }
+                composable(
+                    Routes.KEEP_MOVING,
+                    arguments = listOf(
+                        navArgument("auto") { type = NavType.StringType; nullable = true; defaultValue = null },
+                        navArgument("resume") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    ),
+                ) { entry ->
+                    // Dark like the other riding screens, whatever the phone's theme (its map is dark too).
+                    DarkRoute { com.ridetrack.app.ui.keepmoving.KeepMovingScreen(
+                        autoStartSeconds = entry.arguments?.getString("auto")?.toIntOrNull(),
+                        resume = entry.arguments?.getString("resume") == "true",
+                        onBack = { nav.popBackStack() },
+                        onStarted = { nav.navigate(Routes.LIVE) { popUpTo(Routes.KEEP_MOVING) { inclusive = true }; launchSingleTop = true } },
+                        onGuiding = { nav.navigate(Routes.KEEP_MOVING_NAV) { popUpTo(Routes.KEEP_MOVING) { inclusive = true }; launchSingleTop = true } },
+                    ) }
+                }
+                composable(Routes.YOUR_ROADS) {
+                    DarkRoute { com.ridetrack.app.ui.keepmoving.YourRoadsScreen(onBack = { nav.popBackStack() }) }
+                }
+                composable(Routes.KEEP_MOVING_NAV) {
+                    DarkRoute { com.ridetrack.app.ui.keepmoving.KeepMovingNavScreen(
+                        onRideScreen = { nav.navigate(Routes.LIVE) { launchSingleTop = true } },
+                        onEnded = { nav.navigate(Routes.LIVE) { popUpTo(Routes.KEEP_MOVING_NAV) { inclusive = true }; launchSingleTop = true } },
+                    ) }
+                }
                 composable(Routes.BIKE) {
                     BikeScreen(
+                        onBack = { nav.popBackStack() },
                         onAddBike = { nav.navigate(Routes.bikeEdit()) },
                         onEditBike = { nav.navigate(Routes.bikeEdit(it)) },
                         onCalibrate = { nav.navigate(Routes.calibrate(it)) },
@@ -334,9 +435,7 @@ fun RideTrackNavHost(
                 composable(Routes.PROFILE) {
                     ProfileScreen(
                         onOpenPage = { nav.navigate(Routes.profilePage(it)) },
-                        onOpenHudSettings = { nav.navigate(Routes.HUD_SETTINGS) },
-                        onOpenRecentlyDeleted = { nav.navigate(Routes.recentlyDeleted()) },
-                        onOpenPaywall = { nav.navigate(Routes.PAYWALL) },
+                        onOpenBike = { nav.navigate(Routes.BIKE) { launchSingleTop = true } },
                     )
                 }
                 composable(Routes.PAYWALL) {
@@ -354,7 +453,14 @@ fun RideTrackNavHost(
                     if (page == null) {
                         LaunchedEffect(Unit) { nav.popBackStack() }
                     } else {
-                        ProfilePageScreen(page, onBack = { nav.popBackStack() })
+                        ProfilePageScreen(
+                            page,
+                            onBack = { nav.popBackStack() },
+                            onOpenPage = { nav.navigate(Routes.profilePage(it)) },
+                            onOpenHudSettings = { nav.navigate(Routes.HUD_SETTINGS) },
+                            onOpenRecentlyDeleted = { nav.navigate(Routes.recentlyDeleted()) },
+                            onOpenPaywall = { nav.navigate(Routes.PAYWALL) },
+                        )
                     }
                 }
                 composable(
@@ -370,6 +476,14 @@ fun RideTrackNavHost(
                             nav.navigate(Routes.summary(id)) { popUpTo(Routes.HOME) }
                         },
                         onExit = { nav.navigate(Routes.HOME) { popUpTo(Routes.HOME) { inclusive = true } } },
+                        onDirections = if (com.ridetrack.app.BuildConfig.TEST_BUILD && container.trafficLog.available) ({
+                            when {
+                                container.keepMoving.active.value -> nav.navigate(Routes.KEEP_MOVING_NAV) { launchSingleTop = true }
+                                // Directions stopped this ride: straight back to this ride's destination.
+                                container.keepMoving.resumeTo != null -> nav.navigate(Routes.keepMoving(resume = true)) { launchSingleTop = true }
+                                else -> nav.navigate(Routes.keepMoving()) { launchSingleTop = true }
+                            }
+                        }) else null,
                     ) }
                 }
                 composable(
@@ -403,6 +517,7 @@ fun RideTrackNavHost(
                     arguments = listOf(
                         navArgument("rideId") { type = NavType.StringType },
                         navArgument("momentId") { type = NavType.StringType },
+                        navArgument("t") { type = NavType.LongType; defaultValue = -1L },
                     ),
                 ) { entry ->
                     val rideId = entry.arguments?.getString("rideId").orEmpty()
@@ -410,6 +525,7 @@ fun RideTrackNavHost(
                         MomentViewerScreen(
                             rideId = rideId,
                             startId = entry.arguments?.getString("momentId"),
+                            startAtMs = entry.arguments?.getLong("t")?.takeIf { it >= 0 },
                             onBack = { nav.popBackStack() },
                             onShareMoment = { nav.navigate(Routes.momentShare(rideId, it)) },
                         )
@@ -434,15 +550,24 @@ fun RideTrackNavHost(
                     DarkRoute {
                         com.ridetrack.app.studio.ReelsScreen(
                             onBack = { nav.popBackStack() },
-                            onOpenReel = { ride, reel, edit -> nav.navigate(Routes.savedReel(ride, reel, edit)) },
-                            onOpenPhone = { reel, edit -> nav.navigate(Routes.studioPhone(reel, edit)) },
+                            onOpenReel = { ride, reel, edit -> if (edit) nav.navigate(Routes.savedReel(ride, reel, true)) else openReel(reel, ride) },
+                            onOpenPhone = { reel, edit -> if (edit) nav.navigate(Routes.studioPhone(reel, true)) else openReel(reel, null) },
                             onStyle = { nav.navigate(Routes.STUDIO_STYLE) },
                             onSeries = { nav.navigate(Routes.series(it)) },
+                            onSearch = { nav.navigate(Routes.search(com.ridetrack.app.search.Found.REEL)) },
                         )
                     }
                 }
+                composable(Routes.MAKE_MORE, arguments = listOf(navArgument("rideId") { type = NavType.StringType })) { entry ->
+                    DarkRoute { com.ridetrack.app.studio.MakeMoreScreen(rideId = entry.arguments?.getString("rideId").orEmpty(), onBack = { nav.popBackStack() }) }
+                }
+                // Studio's "Search your clips" is the one search, on what was said.
                 composable(Routes.STUDIO_SEARCH) {
-                    DarkRoute { com.ridetrack.app.studio.StudioSearchScreen(onBack = { nav.popBackStack() }, onOpenRide = { nav.navigate(Routes.detail(it)) }, onOpenStudio = { nav.navigate(Routes.studioFor(it)) }) }
+                    DarkRoute { SearchRoute(nav, com.ridetrack.app.search.Found.SAID) }
+                }
+                composable(Routes.SEARCH, arguments = listOf(navArgument("scope") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                    val scope = entry.arguments?.getString("scope")?.let { n -> com.ridetrack.app.search.Found.entries.firstOrNull { it.name == n } }
+                    SearchRoute(nav, scope)
                 }
                 composable(
                     Routes.REVIEW,
@@ -456,7 +581,10 @@ fun RideTrackNavHost(
                             start = entry.arguments?.getString("reel"),
                             rideId = entry.arguments?.getString("ride"),
                             onBack = { nav.popBackStack() },
-                            onEdit = { p -> if (p.rideId != null) nav.navigate(Routes.savedReel(p.rideId, p.id, edit = true)) else nav.navigate(Routes.studioPhone(p.id, edit = true)) },
+                            onChange = { p ->
+                                val back = nav.previousBackStackEntry
+                                if (back?.destination?.route == Routes.CHANGE && back.arguments?.getString("reel") == p.id) nav.popBackStack() else nav.navigate(Routes.change(p.id))
+                            },
                         )
                     }
                 }
@@ -465,8 +593,8 @@ fun RideTrackNavHost(
                         com.ridetrack.app.studio.SeriesScreen(
                             id = entry.arguments?.getString("id").orEmpty(),
                             onBack = { nav.popBackStack() },
-                            onOpenReel = { ride, reel -> nav.navigate(Routes.savedReel(ride, reel)) },
-                            onOpenPhone = { reel -> nav.navigate(Routes.studioPhone(reel)) },
+                            onOpenReel = { ride, reel -> openReel(reel, ride) },
+                            onOpenPhone = { reel -> openReel(reel, null) },
                         )
                     }
                 }
@@ -510,8 +638,35 @@ fun RideTrackNavHost(
                 composable(Routes.STUDIO_SETTINGS) {
                     DarkRoute { com.ridetrack.app.studio.StudioSettingsScreen(onBack = { nav.popBackStack() }) }
                 }
+                composable(Routes.IDEA_CHAT, arguments = listOf(navArgument("ride") { type = NavType.StringType }, navArgument("title") { type = NavType.StringType; defaultValue = "" })) { entry ->
+                    DarkRoute {
+                        com.ridetrack.app.studio.IdeaChatScreen(
+                            rideId = entry.arguments?.getString("ride").orEmpty(),
+                            title = entry.arguments?.getString("title").orEmpty(),
+                            onBack = { nav.popBackStack() },
+                            onEdit = { nav.navigate(Routes.idea(entry.arguments?.getString("ride").orEmpty(), entry.arguments?.getString("title").orEmpty(), false)) },
+                            onWatch = { reel -> nav.navigate(Routes.review(reel, entry.arguments?.getString("ride"))) { popUpTo(Routes.IDEA_CHAT) { inclusive = true } } },
+                        )
+                    }
+                }
+                composable(Routes.CHANGE, arguments = listOf(navArgument("reel") { type = NavType.StringType })) { entry ->
+                    DarkRoute {
+                        com.ridetrack.app.studio.ChangeScreen(
+                            reelId = entry.arguments?.getString("reel").orEmpty(),
+                            onBack = { nav.popBackStack() },
+                            onEdit = { p -> nav.navigate(p.rideId?.let { Routes.savedReel(it, p.id, edit = true) } ?: Routes.studioPhone(p.id, edit = true)) },
+                            // Came here from Watch: go back to it, rather than stacking Watch, Reel page, Watch…
+                            onWatch = { p -> if (nav.previousBackStackEntry?.destination?.route == Routes.REVIEW) nav.popBackStack() else nav.navigate(Routes.review(p.id, p.rideId)) },
+                            onExport = { p -> nav.navigate(p.rideId?.let { Routes.savedReel(it, p.id) } ?: Routes.studioPhone(p.id)) },
+                        )
+                    }
+                }
+                composable(Routes.SERIES_LIST) {
+                    DarkRoute { com.ridetrack.app.studio.SeriesListScreen(onBack = { nav.popBackStack() }, onOpen = { nav.navigate(Routes.series(it)) }) }
+                }
                 composable(Routes.STYLES) {
-                    DarkRoute { com.ridetrack.app.studio.StylesScreen(onBack = { nav.popBackStack() }) }
+                    val video = androidx.compose.runtime.remember { com.ridetrack.app.studio.SharedStyleVideo.take() }
+                    DarkRoute { com.ridetrack.app.studio.StylesScreen(onBack = { nav.popBackStack() }, sharedVideo = video) }
                 }
                 composable(Routes.STUDIO_STYLE) {
                     DarkRoute { com.ridetrack.app.studio.StyleScreen(onBack = { nav.popBackStack() }) }
@@ -590,6 +745,17 @@ fun RideTrackNavHost(
             }
         }
     }
+}
+
+@Composable
+private fun SearchRoute(nav: NavHostController, scope: com.ridetrack.app.search.Found?) {
+    com.ridetrack.app.search.SearchScreen(
+        scope = scope,
+        onBack = { nav.popBackStack() },
+        onOpenRide = { nav.navigate(Routes.detail(it)) },
+        onOpenMoment = { ride, moment, at -> nav.navigate(Routes.moments(ride, moment, at)) },
+        onOpenReel = { reel, ride -> nav.navigate(Routes.review(reel, ride)) },
+    )
 }
 
 private fun NavHostController.switchTab(route: String) {

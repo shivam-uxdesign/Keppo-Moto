@@ -57,7 +57,7 @@ private fun mmss(ms: Long): String = String.format(Locale.US, "%d:%02d", ms / 60
  * Solo under each. Then the dip under your voice and the voice clean-up.
  */
 @Composable
-internal fun MixerSheet(vm: StudioViewModel, s: StudioState, plan: StudioPlan, visible: Boolean, onDismiss: () -> Unit) {
+internal fun MixerSheet(vm: StudioViewModel, s: StudioState, plan: StudioPlan, visible: Boolean, onMusic: () -> Unit = {}, onVoice: () -> Unit = {}, onDismiss: () -> Unit) {
     val tracks = buildList {
         add(TrackKind.CLIPS)
         if (plan.audio.any { it.kind == TrackKind.DETACHED }) add(TrackKind.DETACHED)
@@ -67,6 +67,16 @@ internal fun MixerSheet(vm: StudioViewModel, s: StudioState, plan: StudioPlan, v
         if (s.musicUri != null || plan.audio.any { it.kind == TrackKind.MUSIC }) add(TrackKind.MUSIC)
     }
     StudioSheet(visible, onDismiss, "Sound") {
+        // Every sound starts here: the music, a voice-over, then the levels.
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val hasMusic = s.musicUri != null || plan.audio.any { it.kind == TrackKind.MUSIC }
+            listOf((if (hasMusic) "Change music" else "+ Music") to onMusic, (if (s.takes.isEmpty()) "+ Voice-over" else "Voice-over") to onVoice).forEach { (label, go) ->
+                Text(
+                    label, style = RtType.button, color = RtColors.TextPrimary, textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).border(1.dp, RtColors.Outline, RoundedCornerShape(50)).clickable(onClick = go).padding(vertical = 10.dp),
+                )
+            }
+        }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             tracks.forEach { k ->
                 val v = plan.mix.volume(k)
@@ -130,6 +140,7 @@ internal fun VoicePanel(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onDelete: (VoiceTake) -> Unit,
+    header: Boolean = true,
     onBack: () -> Unit,
 ) {
     val rec by rememberUpdatedState(recordingAt != null)
@@ -138,7 +149,7 @@ internal fun VoicePanel(
     val stop by rememberUpdatedState(onStop)
     val ask by rememberUpdatedState(onAsk)
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (header) Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClickLabel = "Back to the tools", onClick = onBack), contentAlignment = Alignment.Center) {
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Back", tint = RtColors.TextPrimary)
             }
@@ -241,8 +252,21 @@ internal fun HistorySheet(
     onDeleteMark: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var marks by remember(visible) { mutableStateOf(false) }
-    StudioSheet(visible, onDismiss) {
+    StudioSheet(visible, onDismiss) { HistoryBody(steps, markers, onUndoTo, onSeek, onDeleteMark, onDismiss) }
+}
+
+/** History's Changes and Marks, in a sheet or a card. */
+@Composable
+internal fun HistoryBody(
+    steps: List<String>,
+    markers: List<Marker>,
+    onUndoTo: (Int) -> Unit,
+    onSeek: (Long) -> Unit,
+    onDeleteMark: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var marks by remember { mutableStateOf(false) }
+    Column {
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised).padding(3.dp)) {
             listOf(false to "Changes", true to "Marks").forEach { (m, label) ->
                 Text(
@@ -254,7 +278,7 @@ internal fun HistorySheet(
                 )
             }
         }
-        Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+        Column {
             if (!marks) {
                 Text("Tap a change to go back to just before it. Nothing is lost: Redo brings later changes back. Two fingers tap to undo, three to redo.", style = RtType.caption, color = RtColors.TextTertiary)
                 HistoryRow("Now", null, RtColors.Primary) { onDismiss() }

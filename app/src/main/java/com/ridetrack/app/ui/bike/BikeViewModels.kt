@@ -148,10 +148,10 @@ class BikesViewModel(private val c: AppContainer) : ViewModel() {
     fun deleteCare(id: String) = editCare { list -> list.filterNot { it.id == id } }
 
     /** Done today, at the bike's current odometer: the countdown starts again. */
-    fun markCareDone(item: CareItem) = editCare { list ->
-        val odo = state.value.odometers[item.bikeId]
-        list.map { if (it.id == item.id) it.copy(doneAtKm = odo, doneAtMillis = System.currentTimeMillis()) else it }
-    }
+    fun markCareDone(item: CareItem) = editCare { list -> BikeCare.markDone(list, item.id, state.value.odometers[item.bikeId], System.currentTimeMillis()) }
+
+    /** The last "done" taken back. */
+    fun undoCare(item: CareItem) = editCare { list -> BikeCare.undo(list, item.id) }
 
     private fun editCare(change: (List<CareItem>) -> List<CareItem>) {
         viewModelScope.launch {

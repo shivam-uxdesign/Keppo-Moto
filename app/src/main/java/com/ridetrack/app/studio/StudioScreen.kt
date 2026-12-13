@@ -283,10 +283,15 @@ private fun Working(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
 /** Where the video is going; it decides its shape. */
 private val PLACE_NAMES = mapOf(ExportPreset.INSTAGRAM to "Reel", ExportPreset.SHORTS to "Short", ExportPreset.STORY to "Story", ExportPreset.WHATSAPP to "WhatsApp")
 
+/** Where each one goes: under the place's name, and on the Share button. */
+private val PLACE_APPS = mapOf(ExportPreset.INSTAGRAM to "Instagram", ExportPreset.SHORTS to "YouTube", ExportPreset.STORY to "Instagram", ExportPreset.WHATSAPP to "WhatsApp")
+private val PLACE_UNDER = mapOf(ExportPreset.INSTAGRAM to "Instagram", ExportPreset.SHORTS to "YouTube", ExportPreset.STORY to "Instagram", ExportPreset.WHATSAPP to "Status")
+
 /**
- * Share: the video, where it's going (Reel, Short, Story in parts, WhatsApp), the cover, the
- * caption (copied when you tap Share), subtitles, the hook check and Keppo Journal; Share and Save
- * at the bottom. ‹ Edit goes back to the editor; everything else is under ⋯. Once posted: how it did.
+ * Post: the video, where it's going (Reel, Short, Story in parts, WhatsApp), the cover and the
+ * caption (yours to change; copied when you post), Keppo Journal; Post and Save at the bottom.
+ * Back from Instagram it asks "Did it go up?". Subtitles, the hook check, YouTube text, quality and
+ * the rest are under ⋯. Once posted: how it did.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -295,6 +300,8 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     var toast by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var savedUri by remember { mutableStateOf<android.net.Uri?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2_200); toast = null } }
     val video = s.video ?: return
     var seek by remember { mutableStateOf<Pair<Long, Long>?>(null) }
@@ -303,6 +310,13 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
     var moreOpen by remember { mutableStateOf(false) }
     var place by rememberSaveable { mutableStateOf(ExportPreset.INSTAGRAM) }
     var copied by remember { mutableStateOf(false) }
+    var captionEdit by remember { mutableStateOf<String?>(null) }
+    // Posted to Instagram, not confirmed yet: back here, "Did it go up?".
+    var posting by remember { mutableStateOf(false) }
+    var away by remember { mutableStateOf(false) }
+    var askPosted by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (posting) away = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (away) { askPosted = true; posting = false; away = false } }
     val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
     val c = com.ridetrack.app.ui.appContainer()
     val all by c.reels.reels.collectAsStateWithLifecycle()
@@ -310,7 +324,7 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
     if (styleOpen) StylePicker(vm, s, onAll = { nav(com.ridetrack.app.ui.nav.Routes.STYLES) }) { styleOpen = false }
     if (exportOpen) ExportSheet(vm, s) { exportOpen = false }
     var saveStyle by remember { mutableStateOf(false) }
-    if (saveStyle) SaveStyleDialog(vm, s) { saveStyle = false }
+    if (saveStyle) SaveLookDialog(vm, s) { saveStyle = false }
     // An export made for a place: hand it to the share sheet.
     LaunchedEffect(s.exported) {
         s.exported?.let { files ->
@@ -329,22 +343,11 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("‹ Edit", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { vm.edit() }.padding(vertical = 8.dp, horizontal = 4.dp))
-                Text("Share", style = RtType.bodyStrong, color = RtColors.TextPrimary, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                Text("Post", style = RtType.bodyStrong, color = RtColors.TextPrimary, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
                 RoundIcon(Icons.Outlined.MoreHoriz, "More") { moreOpen = true }
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Player(android.net.Uri.fromFile(video), Modifier.align(Alignment.CenterHorizontally), seek = seek, height = 380.dp)
-                Text(
-                    listOfNotNull(
-                        s.exporting?.let { "Making it for ${PLACE_NAMES[place]} · $it%" } ?: "Ready",
-                        Format.clock(total),
-                        "${place.spec.height.coerceAtMost(place.spec.width.coerceAtLeast(place.spec.height)).let { if (place.spec.width >= 1080) "1080p" else "720p" }}",
-                        s.musicName?.let { "♪ $it" },
-                    ).joinToString(" · "),
-                    style = RtType.caption,
-                    color = RtColors.TextSecondary,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
+                Player(android.net.Uri.fromFile(video), Modifier.align(Alignment.CenterHorizontally), seek = seek, height = 320.dp)
                 // The title, tap to change it
                 var naming by remember { mutableStateOf(false) }
                 if (naming) {
@@ -369,70 +372,101 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
                         modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Change the title") { naming = true },
                     )
                 }
+                // Where it's from, then how it's made.
+                var from by remember(me?.rideId) { mutableStateOf<String?>(null) }
+                LaunchedEffect(me?.rideId) {
+                    val r = me?.rideId?.let { id -> c.rides.get(id) }
+                    from = r?.let { "From ${com.ridetrack.app.ride.RidePlaceNames.listTitle(it.name, it.startTimeMillis)} · ${com.ridetrack.app.ui.common.rideMeta(it.startTimeMillis, null, null).substringBefore(" · ")}" }
+                }
+                Text(
+                    listOfNotNull(
+                        from,
+                        s.exporting?.let { "Making it for ${PLACE_NAMES[place]} · $it%" },
+                        Format.clock(total),
+                        if (place.spec.width >= 1080) "1080p" else "720p",
+                        s.musicName?.let { "♪ $it" },
+                    ).joinToString(" · "),
+                    style = RtType.caption,
+                    color = RtColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 // Where it's going
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ExportPreset.entries.forEach { p ->
                         val on = p == place
                         val parts = p.splitSec?.let { sec -> Exports.parts(total, sec * 1000L).size.takeIf { it > 1 } }
-                        Text(
-                            (PLACE_NAMES[p] ?: p.label) + (parts?.let { " · $it parts" } ?: ""),
-                            style = RtType.button,
-                            color = if (on) RtColors.OnPrimary else RtColors.TextPrimary,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) RtColors.Primary else RtColors.SurfaceRaised)
-                                .clickable(role = Role.RadioButton) { place = p }.padding(horizontal = 16.dp, vertical = 10.dp),
-                        )
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                                .background(if (on) RtColors.Primary.copy(alpha = 0.16f) else RtColors.Surface)
+                                .border(1.dp, if (on) RtColors.Primary else Color.Transparent, RoundedCornerShape(14.dp))
+                                .clickable(role = Role.RadioButton) { place = p }.padding(vertical = 10.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(PLACE_NAMES[p] ?: p.label, style = RtType.button, color = if (on) RtColors.Primary else RtColors.TextPrimary, maxLines = 1)
+                            Text(parts?.let { "$it parts" } ?: PLACE_UNDER[p].orEmpty(), style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1)
+                        }
                     }
                 }
-                // Cover
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).clickable(role = Role.Button, onClickLabel = "Change the cover") { vm.cover() }.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    me?.let { p -> androidx.compose.runtime.key(p.updatedAt) { Thumb(c.reels.cover(p.id).takeIf { it.isFile }, Modifier.size(width = 44.dp, height = 78.dp).clip(RoundedCornerShape(8.dp)), maxEdge = 240) } }
+                // Say what to change: Studio changes it in place (history to go back to).
+                val navTo = com.ridetrack.app.ui.nav.LocalNavigate.current
+                me?.let { cur ->
+                    LaunchedEffect(cur.updatedAt) { vm.followSaved() }
+                    Row(
+                        Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp)).background(RtColors.Surface).border(1.dp, RtColors.Outline, RoundedCornerShape(26.dp))
+                            .clickable(role = Role.Button, onClickLabel = "Open chat", enabled = s.exporting == null) { navTo(com.ridetrack.app.ui.nav.Routes.change(cur.id)) }.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Open chat · ask Keppo to change anything…", style = RtType.body, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+                        Text("History", style = RtType.caption, color = RtColors.Primary)
+                    }
+                }
+                // The cover (tap to change it) beside the caption (copied when you share).
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(10.dp), verticalAlignment = Alignment.Top) {
+                    Column(
+                        Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = "Change the cover") { vm.cover() },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        me?.let { p -> androidx.compose.runtime.key(p.updatedAt) { Thumb(c.reels.cover(p.id).takeIf { it.isFile }, Modifier.size(width = 52.dp, height = 92.dp).clip(RoundedCornerShape(8.dp)), maxEdge = 240) } }
+                        Text("Cover", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.padding(top = 4.dp))
+                    }
                     Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("COVER", style = RtType.label, color = RtColors.TextSecondary)
-                        Text("Any frame, with or without the title ›", style = RtType.body, color = RtColors.TextPrimary)
-                    }
-                }
-                // Caption, copied when you share
-                if (s.postCaption.isNotBlank()) {
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row {
                             Text("CAPTION", style = RtType.label, color = RtColors.TextSecondary, modifier = Modifier.weight(1f))
-                            Text(if (copied) "Copied ✓" else "Copy", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { copyCaption() })
+                            if (captionEdit == null) {
+                                Text("Edit", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { captionEdit = s.postCaption }.padding(horizontal = 6.dp))
+                                if (s.postCaption.isNotBlank()) Text(if (copied) "Copied ✓" else "Copy", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { copyCaption() })
+                            } else {
+                                Text("Done", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { vm.setPostCaption(captionEdit.orEmpty()); captionEdit = null; copied = false })
+                            }
                         }
-                        Text(s.postCaption, style = RtType.body, color = RtColors.TextPrimary)
-                        Text("Copied for you when you tap Share: just paste it in Instagram.", style = RtType.caption, color = RtColors.TextTertiary)
+                        val editing = captionEdit
+                        if (editing != null) {
+                            OutlinedTextField(
+                                value = editing, onValueChange = { captionEdit = it.take(2_200) },
+                                textStyle = RtType.body.copy(color = RtColors.TextPrimary), minLines = 3,
+                                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else if (s.postCaption.isNotBlank()) {
+                            Text(s.postCaption, style = RtType.body, color = RtColors.TextPrimary)
+                            Text("Copied for you when you post: paste it in ${PLACE_APPS[place]}.", style = RtType.caption, color = RtColors.TextTertiary)
+                        } else {
+                            Text("No caption yet. Tap Edit to write one.", style = RtType.body, color = RtColors.TextSecondary)
+                        }
+                    }
+                }
+                // What Gemini is doing for the post (subtitles, the hook, YouTube text), and its answer.
+                s.posting?.let { Text(it, style = RtType.caption, color = RtColors.TextSecondary) }
+                s.hook?.let { h ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(if (h.stops) "The hook stops the scroll ✓" else "The hook might not stop the scroll", style = RtType.bodyStrong, color = RtColors.TextPrimary)
+                        Text(h.why, style = RtType.caption, color = RtColors.TextSecondary)
+                        h.fix?.let { Text("Try: $it", style = RtType.caption, color = RtColors.TextSecondary) }
                     }
                 }
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RtColors.Surface)) {
-                    if (s.gemini) {
-                        val busy = s.posting != null
-                        ShareRow("Subtitles", if (busy) s.posting else "As said") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Choice("English", false) { if (!busy) vm.translateCaptions("English") }
-                                Choice("Hindi", false) { if (!busy) vm.translateCaptions("Hindi") }
-                            }
-                        }
-                        ShareRow("Check the hook", s.hook?.let { if (it.stops) "Stops the scroll ✓" else "Might not stop the scroll" } ?: "Gemini looks at the first 2 s", onClick = { if (!busy) vm.checkHook() }) {
-                            s.hook?.let { h ->
-                                Text(h.why, style = RtType.caption, color = RtColors.TextSecondary)
-                                h.fix?.let { Text("Try: $it", style = RtType.caption, color = RtColors.TextSecondary) }
-                            }
-                        }
-                        if (place == ExportPreset.SHORTS) {
-                            ShareRow("Title and description for YouTube", if (s.youtubeTitle.isBlank()) "Gemini writes them" else "Copy", onClick = {
-                                if (s.youtubeTitle.isBlank()) { if (!busy) vm.writeYouTube() } else {
-                                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("YouTube", (s.youtubeTitle + "\n\n" + s.youtubeDescription).trim()))
-                                    toast = "YouTube text copied"
-                                }
-                            }) {
-                                if (s.youtubeTitle.isNotBlank()) Text(s.youtubeTitle, style = RtType.bodyStrong, color = RtColors.TextPrimary)
-                            }
-                        }
-                    }
                     if (!s.phoneOnly && me != null) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Add to Keppo Journal", style = RtType.body, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
@@ -446,57 +480,89 @@ private fun Ready(vm: StudioViewModel, s: StudioState, modifier: Modifier) {
                 if (s.notes.isNotEmpty() && s.gemini) com.ridetrack.app.transcribe.rememberGeminiWait().line?.let { Text(it, style = RtType.caption, color = RtColors.Warning) }
                 if (s.notes.isNotEmpty()) ErrorActions(vm)
                 Coach(s.tips) { vm.act(it) }
-                toast?.let { Text(it, style = RtType.caption, color = RtColors.TextPrimary, modifier = Modifier.align(Alignment.CenterHorizontally)) }
+                toast?.let { t ->
+                    Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t, style = RtType.caption, color = RtColors.TextPrimary)
+                        val u = savedUri
+                        if (u != null && t.startsWith("Saved")) Text(
+                            " · Open", style = RtType.caption, color = RtColors.Primary,
+                            modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open the saved video") {
+                                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(u, "video/mp4").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                            },
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(if (s.exporting != null) "Making… ${s.exporting}%" else "Share", primary = s.exporting == null, icon = Icons.Outlined.IosShare, modifier = Modifier.weight(2f)) {
+                Button(if (s.exporting != null) "Making… ${s.exporting}%" else "Post to ${PLACE_APPS[place]}", primary = s.exporting == null, icon = Icons.Outlined.IosShare, modifier = Modifier.weight(1f)) {
                     if (s.exporting != null) return@Button
                     copyCaption()
                     if (place == ExportPreset.INSTAGRAM) {
-                        vm.posted()
-                        ShareImages.share(context, ShareImages.uriFor(context, video), "video/mp4")
+                        // Straight to Instagram (the share sheet when it isn't on the phone); "Did it go up?" when back.
+                        posting = true
+                        ShareImages.shareTo(context, ShareImages.uriFor(context, video), "video/mp4", "com.instagram.android")
                     } else {
                         vm.export(place, vm.specFor(place), share = true)
                     }
                 }
-                Button("Save", primary = false, icon = Icons.Outlined.Download, modifier = Modifier.weight(1f)) {
-                    if (place != ExportPreset.INSTAGRAM) { vm.export(place, vm.specFor(place)); return@Button }
-                    scope.launch {
-                        val ok = ShareImages.saveVideo(context, video, "Keppo Reel ${System.currentTimeMillis() / 1000}")
-                        if (ok) { haptics.confirm(); vm.posted() }
-                        toast = if (ok) "Saved to Movies/Keppo Moto" else "Couldn't save here. Use Share instead."
-                    }
+                // Save to the phone: an icon beside Share, as in the design.
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).border(1.dp, RtColors.Hairline, CircleShape).background(RtColors.Surface)
+                        .clickable(role = Role.Button, onClickLabel = "Save to the phone", enabled = !saving && s.exporting == null) {
+                            if (place != ExportPreset.INSTAGRAM) { vm.export(place, vm.specFor(place)); return@clickable }
+                            saving = true
+                            scope.launch {
+                                // Its own file each time, so a second save never overwrites the first.
+                                val uri = runCatching { ShareImages.saveVideoUri(context, video, "Keppo Reel ${System.currentTimeMillis()}") }
+                                    .onFailure { android.util.Log.w("Studio", "Save to the phone failed", it) }.getOrNull()
+                                saving = false
+                                if (uri != null) { haptics.confirm(); vm.posted(); savedUri = uri } else android.util.Log.w("Studio", "Save to the phone: no file written")
+                                toast = if (uri != null) "Saved to Movies/Keppo Moto" else "Couldn't save here. Use Share instead."
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (saving) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = RtColors.Primary)
+                    else Icon(Icons.Outlined.Download, contentDescription = "Save", tint = RtColors.TextPrimary)
                 }
             }
             Spacer(Modifier.height(12.dp))
         }
+        // Back from Instagram: did it go up? Only then is it marked posted.
+        StudioSheet(askPosted, { askPosted = false }, title = "Back from Instagram. Did it go up?") {
+            Text("Marking it posted takes it out of what's waiting, and Studio asks tomorrow how it did.", style = RtType.caption, color = RtColors.TextSecondary)
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button("Not yet", primary = false, modifier = Modifier.weight(1f)) { askPosted = false }
+                Button("Yes, posted", primary = true, modifier = Modifier.weight(1.3f)) { askPosted = false; haptics.confirm(); vm.posted(); toast = "Marked posted" }
+            }
+        }
         StudioSheet(moreOpen, { moreOpen = false }) {
-            SheetRow("The story", "Read it and change any line") { moreOpen = false; vm.scriptView() }
+            if (s.gemini && s.posting == null) {
+                SheetRow("Check the hook", "Gemini looks at the first 2 s") { moreOpen = false; vm.checkHook() }
+                SheetRow("Subtitles in English") { moreOpen = false; vm.translateCaptions("English") }
+                SheetRow("Subtitles in Hindi") { moreOpen = false; vm.translateCaptions("Hindi") }
+                SheetRow(if (s.youtubeTitle.isBlank()) "Title and description for YouTube" else "Copy the YouTube title and description", if (s.youtubeTitle.isBlank()) "Gemini writes them" else s.youtubeTitle) {
+                    moreOpen = false
+                    if (s.youtubeTitle.isBlank()) vm.writeYouTube() else {
+                        context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("YouTube", (s.youtubeTitle + "\n\n" + s.youtubeDescription).trim()))
+                        toast = "YouTube text copied"
+                    }
+                }
+            }
             SheetRow("Make it again, differently", "Remix") { moreOpen = false; vm.remix() }
             SheetRow("Voice-over") { moreOpen = false; vm.voice() }
             SheetRow("Another style") { moreOpen = false; styleOpen = true }
-            SheetRow("Save this style") { moreOpen = false; saveStyle = true }
+            SheetRow("Save this look", "As a new style, or update its style") { moreOpen = false; saveStyle = true }
+            // A style update changed this Reel: it can go back to how it was.
+            if (s.reelId?.let { com.ridetrack.app.ui.appContainer().reels.get(it) }?.lookBefore != null) {
+                SheetRow("Put back its look", "As it was before its style was updated") { moreOpen = false; vm.putBackLook() }
+            }
             SheetRow("Quality, 4K and 60 fps") { moreOpen = false; exportOpen = true }
             SheetRow("Duplicate") { moreOpen = false; vm.duplicate() }
             SheetRow("Back to the ideas") { moreOpen = false; vm.back() }
             SheetRow("Delete", danger = true) { moreOpen = false; vm.delete() }
         }
-    }
-}
-
-/** A row in the Share page's list: its name and state, tap for its action, details under it. */
-@Composable
-private fun ShareRow(label: String, value: String?, onClick: (() -> Unit)? = null, below: @Composable () -> Unit = {}) {
-    Column(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = RtType.body, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
-            value?.let { Text(it, style = RtType.caption, color = RtColors.TextSecondary) }
-        }
-        below()
     }
 }
 
@@ -746,13 +812,7 @@ private fun ScriptView(vm: StudioViewModel, s: StudioState, modifier: Modifier) 
                     color = RtColors.TextTertiary,
                 )
             }
-            if (s.versions.isNotEmpty()) {
-                Section("Earlier versions") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        s.versions.forEach { (n, at) -> Choice("v$n · ${Format.timeOfDay(at)}", false) { vm.restoreVersion(n) } }
-                    }
-                }
-            }
+            // Earlier versions are in the Reel's history (Change it › History).
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 if (!s.scriptFromEditor) Text("Edit on the timeline", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) { vm.edit() }.padding(vertical = 6.dp))
                 val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
@@ -847,7 +907,9 @@ private fun ScriptAddClip(vm: StudioViewModel, s: StudioState, onPick: (Bit) -> 
 
 /** A saved Reel as a cover tile with its length and vibe. */
 @Composable
-internal fun ReelTile(p: ReelProject, modifier: Modifier, clickable: Boolean = true, onClick: () -> Unit) {
+internal fun ReelTile(p: ReelProject, modifier: Modifier, clickable: Boolean = true, isNew: Boolean? = null, onClick: () -> Unit) {
+    // isNew set: the Library's tile (who made it, Posted or a new dot); null: the plain tile.
+    val library = isNew != null
     val store = com.ridetrack.app.ui.appContainer().reels
     Column(modifier.then(if (clickable) Modifier.clickable(role = Role.Button, onClickLabel = "Open Reel", onClick = onClick) else Modifier)) {
         Box(Modifier.fillMaxWidth().aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)).background(RtColors.Surface)) {
@@ -865,17 +927,21 @@ internal fun ReelTile(p: ReelProject, modifier: Modifier, clickable: Boolean = t
             p.views?.let { v ->
                 Text("▶ ${shortCount(v.toLong())}", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.BottomStart).padding(start = 4.dp, bottom = 22.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 4.dp))
             }
-            if (!p.posted) {
+            if (library) {
+                if (p.posted) Text("Posted", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 4.dp))
+                else if (isNew == true) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(RtColors.Primary))
+                SourceTag(p.source, Modifier.align(Alignment.TopStart).padding(4.dp), p.fromRides)
+            } else if (!p.posted) {
                 Text("Draft", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 4.dp))
             }
-            if (p.seriesId != null) {
+            if (library) Unit else if (p.seriesId != null) {
                 Text("Ep ${p.episode}", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(RtColors.Primary.copy(alpha = 0.85f)).padding(horizontal = 4.dp))
             } else if (p.inJournal) {
                 Text("Journal", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 4.dp))
             }
         }
         Text(p.title, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
-        Text(listOfNotNull(p.vibe.label, p.views?.let { "%,d views".format(it) }).joinToString(" · "), style = RtType.caption, color = RtColors.TextTertiary, maxLines = 1)
+        Text(listOfNotNull(if (library && p.seriesId != null) "Ep ${p.episode}" else null, p.vibe.label, p.views?.let { "%,d views".format(it) }).joinToString(" · "), style = RtType.caption, color = RtColors.TextTertiary, maxLines = 1)
     }
 }
 

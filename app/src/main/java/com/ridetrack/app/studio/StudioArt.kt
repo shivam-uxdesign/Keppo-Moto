@@ -28,6 +28,9 @@ data class RideCard(
     val subtitle: String,
     val route: List<Triple<Float, Float, Float>>,
     val stats: List<Pair<String, String>>,
+    /** Each fact (value, unit) and the day, for the cards to pick from; empty for phone videos. */
+    val facts: Map<CardFact, Pair<String, String>> = emptyMap(),
+    val day: String = "",
 )
 
 /** Where a frame is: the segment, ms into it, and its neighbours (for the transition over each cut). */
@@ -69,6 +72,9 @@ class StudioArt(
     /** The rider's colour for the style; null = the style's own. */
     private val accentOverride: Int? = null,
 ) {
+    /** The Share page's designs (live numbers, ride cards), made when a Reel first uses them. */
+    val share: ShareOnReel by lazy { ShareOnReel(context) }
+
     private val s = w / 540f
     private val W = w.toFloat()
     private val H = h.toFloat()
@@ -136,7 +142,17 @@ class StudioArt(
         else -> geistMed
     }
 
-    private fun accent(v: Vibe): Int = accentOverride ?: v.spec.accent ?: Tok.WHITE
+    private fun accent(v: Vibe): Int = overlayAccent ?: accentOverride ?: v.spec.accent ?: Tok.WHITE
+
+    /** While an overlay draws in another look's design: the style's colour (else the design's own). */
+    private var overlayAccent: Int? = null
+
+    /** Runs [block] with overlays coloured by [style] (the Reel's look) while drawn in [design]'s layout. */
+    private inline fun <T> inAccentOf(style: Vibe, design: Vibe, block: () -> T): T {
+        val before = overlayAccent
+        overlayAccent = accentOverride ?: style.spec.accent ?: design.spec.accent
+        try { return block() } finally { overlayAccent = before }
+    }
 
     /** The style's colour, or null for Native's none (unless the rider picked one). */
     private fun accentOrNull(v: Vibe): Int? = accentOverride ?: v.spec.accent
@@ -238,7 +254,7 @@ class StudioArt(
      * A clip's graphics. [lines] are the captions in ms from the segment start (the clip's words and
      * any voice-over); [opener] shows on the Reel's first clip: the title label and the hook line.
      */
-    fun drawClip(c: Canvas, f: FrameAt, lines: List<CaptionLine>, kmh: Int, clock: String, captions: Boolean, opener: Opener? = null, look: CaptionLook = CaptionLook(), redline: Float = 0f, rev: Float? = null) {
+    fun drawClip(c: Canvas, f: FrameAt, lines: List<CaptionLine>, kmh: Int, clock: String, captions: Boolean, opener: Opener? = null, look: CaptionLook = CaptionLook(), redline: Float = 0f, rev: Float? = null, speedDash: Boolean = false) {
         val t = tq(f.vibe, f.localMs.toFloat())
         vignette(c, f.vibe)
         grain(c, f.vibe, f.localMs.toFloat())
@@ -246,12 +262,25 @@ class StudioArt(
             p.reset(); p.color = Tok.INK
             c.drawRect(0f, 0f, W, H * LETTERBOX, p); c.drawRect(0f, H * (1 - LETTERBOX), W, H, p)
         }
-        // The redline light sits on the video, under the text.
-        if (f.vibe.spec.redline && redline > 0f) redline(c, redline, redlineStroke, accent(f.vibe))
-        speedBadge(c, f.vibe, kmh, clock, rev)
+        // The redline light (an overlay: 0 when off) sits on the video, under the text.
+        if (redline > 0f) inAccentOf(f.vibe, Vibe.SPEEDTRAP) { redline(c, redline, redlineStroke, accent(Vibe.SPEEDTRAP)) }
+        // The speed: the clean badge, or the bike's dash with its rev bar, in the style's colour.
+        val design = if (speedDash) Vibe.SPEEDTRAP else Vibe.VLOG
+        inAccentOf(f.vibe, design) { speedBadge(c, design, kmh, clock, rev) }
         opener?.let { opening(c, f, it, t) }
         if (captions) caption(c, f.vibe, lines, t, look)
         edge(f)?.let { transition(c, f, it) }
+    }
+
+    /** The speed badge (or the dash with its rev bar) on its own: the Live row draws it in the stack. */
+    fun drawSpeed(c: Canvas, f: FrameAt, kmh: Int, clock: String, rev: Float?, speedDash: Boolean) {
+        val design = if (speedDash) Vibe.SPEEDTRAP else Vibe.VLOG
+        inAccentOf(f.vibe, design) { speedBadge(c, design, kmh, clock, rev) }
+    }
+
+    /** The captions on their own, in front of everything else. */
+    fun drawCaptions(c: Canvas, f: FrameAt, lines: List<CaptionLine>, look: CaptionLook) {
+        caption(c, f.vibe, lines, tq(f.vibe, f.localMs.toFloat()), look)
     }
 
     /** What the first seconds say: a small title label (Film: the ride's date) and a hook line, readable with the sound off. */
@@ -1114,10 +1143,12 @@ class StudioArt(
         val (x, y) = Tok.place(t.x, t.y + f.dy)
         val px = W * x
         val py = H * y
-        c.save()
+        // See-through: the whole text (box and all) on a layer at its opacity.
+        if (t.opacity < 0.999f) c.saveLayerAlpha(0f, 0f, W, H, (t.opacity.coerceIn(0f, 1f) * 255).toInt()) else c.save()
         c.rotate(t.rotation, px, py)
         val k = t.size * f.scale
         c.scale(k, k, px, py)
+        textEffect = t.effect
         when (t.look) {
             TextLook.STYLE -> {
                 // The vibe's own entrance stands in for a plain fade in.
@@ -1139,13 +1170,27 @@ class StudioArt(
                 val bh = rows.size * lh + 2 * Tok.SP_M * s
                 val left = when (t.align) { TextAlignment.LEFT -> px; TextAlignment.CENTER -> px - bw / 2; TextAlignment.RIGHT -> px - bw }
                 fade = f.alpha
-                ink(bg, 1f); c.drawRoundRect(RectF(left, py - bh / 2, left + bw, py + bh / 2), Tok.R_MD * s, Tok.R_MD * s, p)
+                ink(bg, 1f); effectOn(bg, wide = true); c.drawRoundRect(RectF(left, py - bh / 2, left + bw, py + bh / 2), Tok.R_MD * s, Tok.R_MD * s, p); p.clearShadowLayer()
                 ink(ink, 1f)
                 rows.forEachIndexed { i, r -> c.drawText(words.slice(r).joinToString(" "), left + bw / 2, mid(py + (i - (rows.size - 1) / 2f) * lh), p) }
             }
         }
         c.restore()
+        textEffect = TextEffect.NONE
         fade = 1f
+    }
+
+    /** The effect round the letters of the text being drawn (shadow, neon, glow). */
+    private var textEffect = TextEffect.NONE
+
+    /** Sets [textEffect] on the paint for letters in [color]; neon is drawn twice (a wide glow, then a tight one). */
+    private fun effectOn(color: Int, wide: Boolean) {
+        when (textEffect) {
+            TextEffect.NONE -> Unit
+            TextEffect.SHADOW -> p.setShadowLayer(0.5f * s, 5f * s, 5f * s, Tok.alpha(Tok.INK, 0.85f))
+            TextEffect.NEON -> p.setShadowLayer((if (wide) 26f else 8f) * s, 0f, 0f, color)
+            TextEffect.GLOW -> p.setShadowLayer(30f * s, 0f, 0f, Tok.alpha(color, 0.9f))
+        }
     }
 
     /** Text in rows around ([x], [y]), aligned, with the soft shadow or an ink outline (8% of the size). */
@@ -1167,6 +1212,10 @@ class StudioArt(
             }
             if (shadow) soft()
             ink(color, 1f)
+            if (textEffect != TextEffect.NONE) {
+                effectOn(color, wide = true)
+                if (textEffect == TextEffect.NEON) { c.drawText(txt, x, by, p); effectOn(color, wide = false) }
+            }
             c.drawText(txt, x, by, p)
             p.clearShadowLayer()
         }
@@ -1244,6 +1293,8 @@ class StudioArt(
                 c.drawCircle(px, py, RING * s * pulse, p)
                 p.style = Paint.Style.FILL
             }
+            // Drawn whole-frame by [ShareOnReel.drawCard] (it needs the ride).
+            StickerKind.CARD -> Unit
         }
         c.restore()
         fade = 1f
@@ -1334,17 +1385,27 @@ class StudioArt(
     // ---- title and stats ---------------------------------------------------------------------
 
     /** The opening: the route draws itself under the title (or the title sits over the first clip). */
-    fun drawTitle(c: Canvas, f: FrameAt, card: RideCard, map: Boolean) {
+    fun drawTitle(c: Canvas, f: FrameAt, card: RideCard, back: TitleBack, design: Vibe = f.vibe, set: CardSet = CardSet()) {
+        inAccentOf(f.vibe, design) { titleCard(c, f.copy(vibe = design), card, back, set) }
+        // The cut out of the card is the style's.
+        edge(f)?.let { transition(c, f, it) }
+    }
+
+    private fun titleCard(c: Canvas, f: FrameAt, card: RideCard, back: TitleBack, set: CardSet) {
         fade = 1f
         val t = tq(f.vibe, f.localMs.toFloat())
         val dur = f.durMs.toFloat()
         val ex = Tok.exit(Tok.T_BASE)
         val out = 1 - Tok.inn(Tok.prog(t - (dur - ex), ex))
-        if (map) {
+        // Still: the words simply there (no entrance), fading out at the end like the rest.
+        val ms = if (set.entrance == CardIn.STILL) null else t
+        val y = H * (set.pos?.y ?: if (back == TitleBack.MAP) Tok.TITLE_Y else TITLE_MID)
+        if (back == TitleBack.MAP) {
             mapBackground(c)
             val q = Tok.inOut(min(1f, t / (dur * ROUTE_DRAW)))
             val upTo = max(2, (card.route.size * q).toInt())
-            c.save(); c.translate(0f, H * ROUTE_DY)
+            // The route never draws through the words.
+            c.save(); c.clipOutRect(0f, y - H * TEXT_BAND, W, y + H * TEXT_BAND); c.translate(0f, H * ROUTE_DY)
             val pt = drawRoute(c, card.route, upTo, ROUTE_ZOOM + ROUTE_ZOOM_IN * (1 - q), Tok.SP_S * s, ROUTE_PAD)
             if (pt != null) {
                 val acc = accent(f.vibe)
@@ -1354,16 +1415,20 @@ class StudioArt(
                 p.color = Tok.WHITE; c.drawCircle(pt.first, pt.second, Tok.SP_S * s, p)
             }
             c.restore()
-            headline(c, f.vibe, card.title, W / 2, H * Tok.TITLE_Y, titleSize(f.vibe), t, out, below = card.subtitle)
+            headline(c, f.vibe, card.title, W / 2, y, titleSize(f.vibe), ms, out, below = card.subtitle.takeIf { it.isNotBlank() })
         } else {
-            veil(c, Tok.INK, Tok.A_MID)
-            headline(c, f.vibe, card.title, W / 2, H * TITLE_MID, titleSize(f.vibe), t, out, below = card.subtitle)
+            if (back == TitleBack.PLAIN) { p.reset(); p.color = Tok.INK; c.drawRect(0f, 0f, W, H, p) } else veil(c, Tok.INK, Tok.A_MID * out)
+            headline(c, f.vibe, card.title, W / 2, y, titleSize(f.vibe), ms, out, below = card.subtitle.takeIf { it.isNotBlank() })
         }
-        edge(f)?.let { transition(c, f, it) }
     }
 
     /** The ending: the ride's numbers counting up in the vibe's type, the route faint behind them, the brand or the mark. */
-    fun drawStats(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, watermark: Boolean) {
+    fun drawStats(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, watermark: Boolean, design: Vibe = f.vibe, set: CardSet = CardSet()) {
+        inAccentOf(f.vibe, design) { statsCard(c, f.copy(vibe = design), card, map, watermark, set) }
+        edge(f)?.let { transition(c, f, it) }
+    }
+
+    private fun statsCard(c: Canvas, f: FrameAt, card: RideCard, map: Boolean, watermark: Boolean, set: CardSet = CardSet()) {
         fade = 1f
         val v = f.vibe
         val t = tq(v, f.localMs.toFloat())
@@ -1375,6 +1440,8 @@ class StudioArt(
         if (v == Vibe.FILM) grain(c, v, f.localMs.toFloat())
         if (map) {
             c.saveLayerAlpha(0f, 0f, W, H, (Tok.A_LOW * 255).toInt())
+            // The route stays out from behind the title and the numbers.
+            listOf(Tok.TITLE_Y, STATS_ROW_1, STATS_ROW_2).forEach { ry -> c.clipOutRect(0f, H * (ry - TEXT_BAND), W, H * (ry + TEXT_BAND)) }
             c.translate(0f, H * STATS_ROUTE_DY)
             drawRoute(c, card.route, card.route.size, 1f, Tok.SP_XS * s, ROUTE_PAD)
             c.restore()
@@ -1392,15 +1459,20 @@ class StudioArt(
             val wid = hgt * l.width / l.height.coerceAtLeast(1)
             c.drawBitmap(l, null, RectF(W / 2 - wid / 2, H * LOGO_Y - hgt / 2, W / 2 + wid / 2, H * LOGO_Y + hgt / 2), Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (fade * 255).toInt() })
         }
-        val handle = brand?.handle?.trim()?.takeIf { it.isNotEmpty() }?.let { if (it.startsWith("@")) it else "@$it" }
+        val handle = (set.handle ?: brand?.handle)?.trim()?.takeIf { it.isNotEmpty() }?.let { if (it.startsWith("@")) it else "@$it" }
         val mark = handle ?: if (watermark && l == null) "made with Keppo Moto" else null
+        set.signOff?.trim()?.takeIf { it.isNotEmpty() }?.let { line ->
+            type(labelFace(v), Tok.LABEL_L, fg, Paint.Align.CENTER); ink(fg, 1f)
+            c.drawText(line, W / 2, mid(H * (MARK_Y - SIGN_OFF_DY)), p)
+        }
         mark?.let {
-            type(labelFace(v), Tok.LABEL_L, fg, Paint.Align.CENTER)
-            ink(if (handle != null) brand?.color ?: fg else fg, if (handle != null) 1f else Tok.A_HIGH)
+            // Readable: the Keppo mark bigger and solid when the rider asks.
+            val big = handle == null && set.bigMark
+            type(labelFace(v), if (big) Tok.LABEL_L * BIG_MARK else Tok.LABEL_L, fg, Paint.Align.CENTER)
+            ink(if (handle != null) brand?.color ?: fg else fg, if (handle != null || big) 1f else Tok.A_HIGH)
             c.drawText(it, W / 2, mid(H * MARK_Y), p)
         }
         fade = 1f
-        edge(f)?.let { transition(c, f, it) }
     }
 
     /** The ride's numbers in a 2×2 grid, counting up, in the vibe's type. */
@@ -1581,7 +1653,8 @@ class StudioArt(
             p.reset(); type(orbitron, Tok.LABEL, Tok.WHITE, Paint.Align.LEFT, Tok.TRACK_CAPS); ink(Tok.WHITE, 1f)
             c.drawText(label.uppercase(), l + Tok.SP_M * s, mid(tt + tagH / 2 + Tok.RULE_S * s / 2), p)
         }
-        below?.let { smallLabel(c, Vibe.SPEEDTRAP, it, if (left) x else cx, top + blockH + Tok.SP_L * s, fade, align) }
+        // Its centre a full label's height below the block, so it never touches the last row.
+        below?.let { smallLabel(c, Vibe.SPEEDTRAP, it, if (left) x else cx, top + blockH + Tok.SP_L * s + Tok.LABEL * s / 2, fade, align) }
         fade = 1f
     }
 
@@ -1964,5 +2037,9 @@ class StudioArt(
         const val LOGO = 90f
         const val LOGO_Y = 0.70f
         const val MARK_Y = 0.76f
+        /** Half the height kept clear of the route round a line of card text (share of the height). */
+        const val TEXT_BAND = 0.075f
+        const val SIGN_OFF_DY = 0.06f
+        const val BIG_MARK = 1.5f
     }
 }

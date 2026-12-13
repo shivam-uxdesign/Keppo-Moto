@@ -157,12 +157,16 @@ class AppContainer(context: Context) {
         appScope.launch { journal.onRideSaved(ride) }
     }
 
+    /** Reels the rider has watched (the rest show as new in Studio). */
+    val reelsSeen by lazy { com.ridetrack.app.studio.ReelsSeen(appContext) }
+
     /** Studio's making: pieces made one after another in the background, with a notification. */
     val reelMaker: com.ridetrack.app.studio.ReelMaker by lazy {
         com.ridetrack.app.studio.ReelMaker(
             appContext, reels, errors,
             rebuild = { p -> com.ridetrack.app.studio.StudioEngine(this, p.rideId ?: com.ridetrack.app.studio.PHONE_STUDIO).inputFor(p) },
             alsoToGallery = { studio.alsoSaveToGallery },
+            riding = kotlinx.coroutines.flow.flow { session.state.collect { emit(it.isActive) } },
         ) { reelMade(); reelsChanged(it) }
     }
 
@@ -174,6 +178,8 @@ class AppContainer(context: Context) {
 
     /** How the rider wants stories written: their rules and every change they made to a script. */
     val style = com.ridetrack.app.studio.StyleStore(appContext)
+    /** 👍 / 👎 on Studio's ideas, as rules for what it asks Gemini. */
+    val ideaTaste = com.ridetrack.app.studio.IdeaTaste(appContext)
     /** Storyboard: chats, their scripts, and the rider's gear. */
     val storyboard = com.ridetrack.app.studio.storyboard.StoryboardStore(appContext)
 
@@ -193,15 +199,24 @@ class AppContainer(context: Context) {
     val obd = com.ridetrack.app.obd.ObdManager(appContext, settings, session, moments, errors, appScope)
     /** Keep moving, step 0: Google's traffic to a destination logged during rides (test builds). */
     val trafficLog = com.ridetrack.app.keepmoving.TrafficLogger(appContext, session, moments, appScope)
+    /** Keep moving's directions and rerouting (test builds). */
+    val keepMoving = com.ridetrack.app.keepmoving.KeepMovingGuide(appContext as android.app.Application, session, trafficLog, appScope) { trafficMemory.snapshot() }
+    val keepMovingPrefs = com.ridetrack.app.keepmoving.KeepMovingPrefs(appContext)
+    val savedPlaces = com.ridetrack.app.keepmoving.SavedPlaces(appContext)
+    /** Step 4: how you usually move on each road at each hour, learned from your rides (on the phone only). */
+    val trafficMemory = com.ridetrack.app.keepmoving.TrafficMemory(appContext, rides, moments, appScope)
+    val planner = com.ridetrack.app.keepmoving.Planner(appContext, trafficLog, trafficMemory::snapshot)
 
     /** The rider's routines: when a ride starts, ends or arrives somewhere, do these. */
-    val routines = com.ridetrack.app.routines.RoutineRunner(appContext, settings, session, errors)
+    val routines = com.ridetrack.app.routines.RoutineRunner(appContext, settings, session, errors, keepMovingDirections = { keepMoving.directionsThisRide }, note = { hud.showNote(it) })
 
     /** Unfinished rides: carry on, or save; and why the app last stopped. */
     val continuation = RideContinuation(appContext, rides, bikes, moments, session)
 
     val routeImages = RouteImages(appContext, database)
-    val journal = JournalSource(appContext, database, settings, routeImages, reels)
+    /** Moments the rider sent to Keppo Journal (their clips go in; the rest of a ride is its notes). */
+    val journalPicks = com.ridetrack.app.journal.JournalPicks(appContext)
+    val journal = JournalSource(appContext, database, settings, routeImages, reels, journalPicks) { transcripts.available && aiConsent.isGiven && entitlements.isPro }
     val backup = BackupRepository(appContext, database, settings, journal::routePng, onRidesRestored = { journal.onRideSaved(null) }, onStudioRestored = {
         storyboard.reload()
         style.reload()

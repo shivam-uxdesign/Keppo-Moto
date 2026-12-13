@@ -1,0 +1,474 @@
+package com.ridetrack.app.studio
+
+import com.ridetrack.app.ui.format.Units
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.TwoWheeler
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.ViewDay
+import androidx.compose.material.icons.rounded.Whatshot
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.BorderOuter
+import androidx.compose.material.icons.rounded.ClearAll
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.Gradient
+import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.LayersClear
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Moving
+import androidx.compose.material.icons.rounded.Opacity
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material.icons.rounded.RoundedCorner
+import androidx.compose.material.icons.rounded.SouthEast
+import androidx.compose.material.icons.rounded.SouthWest
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.ZoomOut
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Animation
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.FormatPaint
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.KeyboardDoubleArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
+import androidx.compose.material.icons.rounded.LibraryAddCheck
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PictureInPicture
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ridetrack.app.ui.appContainer
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.media3.common.Player
+import androidx.media3.ui.PlayerView
+import com.ridetrack.app.ui.moments.Thumb
+import com.ridetrack.app.ui.theme.RtColors
+import com.ridetrack.app.ui.theme.RtType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.asComposeRenderEffect
+
+/** Quick asks in the Ideas sheet; one ending in … is finished by the rider. */
+internal val QUICK_ASKS = listOf("Funnier", "15 s", "A caption clip", "Only my voice", "Slow and cinematic", "Fewer cuts", "Open with…")
+
+/** A picture for each layer layout. */
+internal val LAYER_ICON = mapOf(
+    LayerPreset.CORNER to Icons.Rounded.PictureInPicture,
+    LayerPreset.TOP to Icons.Rounded.VerticalAlignTop,
+    LayerPreset.BOTTOM to Icons.Rounded.VerticalAlignBottom,
+    LayerPreset.BOTTOM_LEFT to Icons.Rounded.SouthWest,
+    LayerPreset.BOTTOM_RIGHT to Icons.Rounded.SouthEast,
+    LayerPreset.FULL to Icons.Rounded.Fullscreen,
+)
+
+/** A small round icon button (the transport row). */
+@Composable
+internal fun SmallIcon(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = label, tint = if (enabled) RtColors.TextPrimary else RtColors.TextTertiary, modifier = Modifier.size(22.dp))
+    }
+}
+
+/** One tool in the bar under the timeline: an icon on a tile and its name. It rises in, the [n]th a little after the one before. */
+@Composable
+internal fun Tool(icon: ImageVector, label: String, n: Int = 0, danger: Boolean = false, on: Boolean = false, onClick: () -> Unit) {
+    val rise = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { delay(n * 30L); rise.animateTo(1f, tween(220)) }
+    Column(
+        Modifier.width(64.dp)
+            .graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 12.dp.toPx() }
+            .clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier.size(width = 56.dp, height = 44.dp).clip(RoundedCornerShape(12.dp)).background(if (on) RtColors.Primary.copy(alpha = 0.25f) else RtColors.SurfaceRaised),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = if (danger) RtColors.Error else if (on) RtColors.Primary else RtColors.TextPrimary, modifier = Modifier.size(22.dp))
+        }
+        Text(label, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
+}
+
+/** Back to the full set of tools. */
+@Composable
+internal fun BackTool(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(width = 36.dp, height = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = label, tint = RtColors.TextPrimary, modifier = Modifier.size(26.dp))
+    }
+}
+
+/** One tool in a selected item's row: an action ([danger]: Delete, pinned at the right end). */
+internal class TNode(
+    val icon: ImageVector,
+    val label: String,
+    val danger: Boolean = false,
+    val on: Boolean = false,
+    val enabled: Boolean = true,
+    val action: (() -> Unit)? = null,
+    /** Shown faded but still tappable: it says why it can't be used. */
+    val dim: Boolean = false,
+)
+
+/**
+ * A selected item's tools: ‹ on the left (deselects), then one flat row that scrolls (no
+ * sub-rows), and Delete pinned at the right end behind a thin line, so it's never reached by
+ * habit while scrolling. The item's name sits above.
+ */
+@Composable
+internal fun ToolBar(items: List<TNode>, label: String, onClose: () -> Unit) {
+    val del = items.lastOrNull()?.takeIf { it.danger }
+    val row = if (del != null) items.dropLast(1) else items
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp)) {
+        Text(
+            label, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 48.dp, bottom = 2.dp),
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Deselect", onClick = onClose), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Deselect", tint = RtColors.TextPrimary, modifier = Modifier.size(26.dp))
+            }
+            Row(
+                Modifier.weight(1f)
+                    // fades at the right edge, so it reads as a row that scrolls
+                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                    .drawWithContent { drawContent(); drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(0.9f to Color.Black, 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn) }
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                row.forEach { n -> TreeTool(n, Modifier.width(TOOL_W)) { n.action?.invoke() } }
+                Spacer(Modifier.width(12.dp))
+            }
+            if (del != null) {
+                Box(Modifier.width(1.dp).height(40.dp).background(RtColors.Hairline))
+                TreeTool(del, Modifier.width(64.dp)) { del.action?.invoke() }
+            }
+        }
+    }
+}
+
+/** A tool's width in the tray and in a selected item's row. */
+internal val TOOL_W = 56.dp
+
+/** The editor's tools; each opens its card. */
+internal enum class ToolTab(val label: String, val icon: ImageVector) {
+    ASK("Ask", Icons.Rounded.AutoAwesome),
+    STYLE("Style", Icons.Rounded.Palette),
+    TEXT("Text", Icons.Rounded.TextFields),
+    CAPTIONS("Captions", Icons.Rounded.ClosedCaption),
+    ONVIDEO("Overlays", Icons.Rounded.Layers),
+    SOUND("Sound", Icons.Rounded.GraphicEq),
+    VOICE("Voice", Icons.Rounded.Mic),
+    FILTERS("Filters", Icons.Rounded.Gradient),
+    ADJUST("Adjust", Icons.Rounded.Tune),
+    CUTOUT("Cutout", Icons.Rounded.Person),
+    ADD("Add", Icons.Rounded.Add),
+}
+
+/**
+ * The bar at the bottom while nothing is selected: five, never scrolling, Add first. A group
+ * opens its tools in the same place (‹ goes back); Add and Ask open straight away.
+ */
+internal enum class ToolGroup(val label: String, val icon: ImageVector, val tools: List<ToolTab>) {
+    ADD("Add", Icons.Rounded.Add, listOf(ToolTab.ADD)),
+    LOOK("Look", Icons.Rounded.Palette, listOf(ToolTab.STYLE, ToolTab.FILTERS, ToolTab.ADJUST)),
+    GRAPHICS("Graphics", Icons.Rounded.TextFields, listOf(ToolTab.TEXT, ToolTab.CAPTIONS, ToolTab.ONVIDEO, ToolTab.CUTOUT)),
+    SOUND("Sound", Icons.Rounded.GraphicEq, listOf(ToolTab.SOUND, ToolTab.VOICE)),
+    ASK("Ask", Icons.Rounded.AutoAwesome, listOf(ToolTab.ASK)),
+}
+
+@Composable
+internal fun ToolTabs(onGroup: (ToolGroup) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp).border(width = 0.5.dp, color = RtColors.Hairline, shape = RoundedCornerShape(0.dp)).padding(vertical = 4.dp),
+    ) {
+        ToolGroup.entries.forEach { g ->
+            Column(
+                Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = g.label) { onGroup(g) }.padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                val first = g == ToolGroup.ADD
+                Box(
+                    Modifier.size(if (first) 36.dp else 28.dp).clip(CircleShape).background(if (first) RtColors.TextPrimary else Color.Transparent),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(g.icon, contentDescription = null, tint = if (first) RtColors.Background else RtColors.TextSecondary, modifier = Modifier.size(22.dp)) }
+                Text(g.label, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TreeTool(n: TNode, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.alpha(if (n.enabled && !n.dim) 1f else 0.35f).clickable(enabled = n.enabled, role = Role.Button, onClick = onClick).padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            Modifier.size(44.dp, 40.dp).clip(RoundedCornerShape(12.dp))
+                .background(if (n.on) RtColors.Primary.copy(alpha = 0.25f) else RtColors.Surface),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(n.icon, contentDescription = null, tint = if (n.danger) RtColors.Error else RtColors.TextPrimary, modifier = Modifier.size(20.dp))
+        }
+        Text(n.label, style = RtType.caption, color = if (n.danger) RtColors.Error else RtColors.TextPrimary, maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Visible)
+    }
+}
+
+/**
+ * The editor's ask: the box (it opens with the keyboard), quick asks, Studio's last reply, and the
+ * ride's other ideas to switch the edit to (and Every story in this ride).
+ */
+@Composable
+internal fun EditorAsk(vm: StudioViewModel, s: StudioState, reply: String?, ideas: Boolean, onSend: (String) -> Unit, onIdea: (String) -> Unit, onClose: () -> Unit) {
+    var wish by remember { mutableStateOf("") }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    androidx.activity.compose.BackHandler(onBack = onClose)
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        (s.planning ?: reply)?.let { Text(it, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 2) }
+        if (ideas || s.pieces.size > 1) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                s.pieces.filter { it.key != s.piece?.key }.forEach { pc ->
+                    Text(pc.script.title.ifBlank { "Idea" }, style = RtType.caption, color = RtColors.TextPrimary, maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(RtColors.Surface).clickable(role = Role.Button, onClickLabel = "Switch to this idea") { onIdea(pc.key) }.padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                if (vm.canAsk && s.planning == null) Text("Every story in this ride ›", style = RtType.caption, color = RtColors.Primary,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, RtColors.Outline, RoundedCornerShape(10.dp)).clickable(role = Role.Button) { vm.suggestAll() }.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("One clip, no cuts", "Shorter", "No music", "Another style", "Dash speed", "No captions").forEach { chip ->
+                Text(chip, style = RtType.caption, color = RtColors.TextPrimary, modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, RtColors.Outline, RoundedCornerShape(50)).clickable(role = Role.Button) { onSend(chip) }.padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("✕", style = RtType.bodyStrong, color = RtColors.TextSecondary, modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Close", onClick = onClose).padding(10.dp))
+            OutlinedTextField(
+                value = wish, onValueChange = { wish = it.take(300) }, maxLines = 3, enabled = s.planning == null,
+                placeholder = { Text("e.g. One clip, no cuts", style = RtType.body, color = RtColors.TextTertiary) },
+                textStyle = RtType.body.copy(color = RtColors.TextPrimary),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
+                modifier = Modifier.weight(1f).focusRequester(focus),
+            )
+            Spacer(Modifier.width(8.dp))
+            RoundIcon(Icons.Rounded.ArrowUpward, "Change it", primary = wish.isNotBlank()) { if (wish.isNotBlank() && s.planning == null) { onSend(wish); wish = "" } }
+        }
+    }
+}
+
+/** A tool found by search: its tab, where it sits (indices, as the tool bar walks them), the node and its trail. */
+internal data class Found(val tab: ToolTab, val path: List<Int>, val node: TNode?, val crumb: String)
+
+/** Every tool by name: type a word ("fade", "speed", "marker") and tap one to go straight to it. */
+@Composable
+internal fun ToolSearch(index: List<Found>, onPick: (Found) -> Unit, onClose: () -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    HalfCard(title = "Find a tool", tabs = emptyList(), tab = "", onTab = {}, onDone = onClose) {
+    Column {
+        OutlinedTextField(
+            value = q, onValueChange = { q = it.take(40) }, singleLine = true,
+            placeholder = { Text("Fade, speed, font, marker…", style = RtType.body, color = RtColors.TextTertiary) },
+            textStyle = RtType.body.copy(color = RtColors.TextPrimary),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = RtColors.Primary, unfocusedBorderColor = RtColors.Hairline, cursorColor = RtColors.Primary),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        )
+        val words = q.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val hits = index.filter { f -> f.node?.enabled != false && words.all { w -> f.crumb.lowercase().contains(w) } }.take(30)
+        Column {
+            hits.forEach { f ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { onPick(f) }.padding(vertical = 10.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(f.node?.icon ?: f.tab.icon, contentDescription = null, tint = RtColors.TextSecondary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(f.node?.label ?: f.tab.label, style = RtType.body, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(f.crumb, style = RtType.caption, color = RtColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            if (hits.isEmpty()) Text("No tool by that name.", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(vertical = 10.dp))
+        }
+    }
+    }
+}

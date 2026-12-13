@@ -19,7 +19,8 @@ import com.ridetrack.app.ui.theme.RtColors
 @Composable
 fun KeppoWordmark(modifier: Modifier = Modifier, height: Dp = 16.dp) {
     val keppo = RtColors.TextPrimary.toArgb()
-    val moto = RtColors.Primary.toArgb()
+    // The logo is always Keppo teal, whatever bike colour the app follows.
+    val moto = if (com.ridetrack.app.ui.theme.LocalRtPalette.current.isDark) 0xFF69C8CB.toInt() else 0xFF0B7377.toInt()
     Canvas(
         modifier
             .width(height * (Mark.width(1f)))

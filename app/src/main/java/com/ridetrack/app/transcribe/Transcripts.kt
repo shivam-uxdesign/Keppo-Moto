@@ -1,6 +1,7 @@
 package com.ridetrack.app.transcribe
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -17,20 +18,37 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** Where transcription stands, for Profile. */
-data class TranscriptStatus(val waiting: Int = 0, val lastError: String? = null)
+data class TranscriptStatus(
+    val waiting: Int = 0,
+    val lastError: String? = null,
+    /** Clips Gemini kept leaving out, given up on (moment ids): Reels go ahead without their words. */
+    val gaveUp: Set<String> = emptySet(),
+    /** When the job tries the clips Gemini left out again; null when it isn't waiting to. */
+    val retryAt: Long? = null,
+)
 
 /**
  * "Write down what I say": talking clips are transcribed with Gemini through the app's Firebase
  * project after the ride, in the background (on Wi-Fi unless the rider allows mobile data).
  */
+/** The writing-down job: running now, waiting to run, or not queued. */
+enum class TranscribeRun { WRITING, WAITING, IDLE }
+
 class Transcripts(private val context: Context) {
     private val state = context.getSharedPreferences("transcripts", Context.MODE_PRIVATE)
-    private val _status = MutableStateFlow(TranscriptStatus(lastError = state.getString(ERROR, null)))
+    private val _status = MutableStateFlow(
+        TranscriptStatus(
+            lastError = state.getString(ERROR, null),
+            gaveUp = state.getStringSet(GAVE_UP, null).orEmpty().toSet(),
+            retryAt = state.getLong(RETRY_AT, 0L).takeIf { it > System.currentTimeMillis() },
+        ),
+    )
     val status: StateFlow<TranscriptStatus> = _status.asStateFlow()
 
     /** Built with the Firebase config (app/google-services.json); without it there's nothing to send to. */
@@ -45,8 +63,52 @@ class Transcripts(private val context: Context) {
         _status.value = _status.value.copy(waiting = n)
     }
 
+    fun setRetryAt(at: Long?) {
+        state.edit { putLong(RETRY_AT, at ?: 0L) }
+        _status.value = _status.value.copy(retryAt = at)
+    }
+
+    /** Gemini left [id] out once more: how many runs it has now been left out of. */
+    fun leftOut(id: String): Int {
+        val n = state.getInt(TRIES + id, 0) + 1
+        state.edit { putInt(TRIES + id, n) }
+        return n
+    }
+
+    /** Stop asking for [ids]: Reels go ahead without their words (Try again asks once more). */
+    fun giveUp(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val all = _status.value.gaveUp + ids
+        state.edit { putStringSet(GAVE_UP, all); ids.forEach { remove(TRIES + it) } }
+        _status.value = _status.value.copy(gaveUp = all)
+    }
+
+    /**
+     * Try [ids] again now (given up on, or still waiting): they're asked for afresh, straight away
+     * on any connection.
+     */
+    suspend fun tryAgain(ids: Collection<String>, moments: com.ridetrack.app.moments.MomentRepository) {
+        val all = _status.value.gaveUp - ids.toSet()
+        state.edit { putStringSet(GAVE_UP, all); ids.forEach { remove(TRIES + it) } }
+        _status.value = _status.value.copy(gaveUp = all)
+        moments.clearTranscripts(ids.toList())
+        setRetryAt(null)
+        setError(null)
+        schedule(wifiOnly = false, now = true)
+    }
+
+    /** What the background job is doing now: writing, waiting (for a connection or its retry), or nothing. */
+    val run: kotlinx.coroutines.flow.Flow<TranscribeRun>
+        get() = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(WORK).map { infos ->
+            when {
+                infos.any { it.state == androidx.work.WorkInfo.State.RUNNING } -> TranscribeRun.WRITING
+                infos.any { it.state == androidx.work.WorkInfo.State.ENQUEUED || it.state == androidx.work.WorkInfo.State.BLOCKED } -> TranscribeRun.WAITING
+                else -> TranscribeRun.IDLE
+            }
+        }
+
     /** Transcribe soon. */
-    fun schedule(wifiOnly: Boolean) {
+    fun schedule(wifiOnly: Boolean, now: Boolean = false) {
         if (!available) return
         val req = OneTimeWorkRequestBuilder<TranscribeWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED).build())
@@ -54,7 +116,9 @@ class Transcripts(private val context: Context) {
             .build()
         // KEEP: a job already waiting or running carries on (it picks up every waiting clip);
         // replacing it would cancel the one in progress.
-        WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.KEEP, req)
+        // Try again: a job waiting for its retry is replaced, so it runs now (a running one carries on).
+        val running = now && runCatching { WorkManager.getInstance(context).getWorkInfosForUniqueWork(WORK).get().any { it.state == androidx.work.WorkInfo.State.RUNNING } }.getOrDefault(false)
+        WorkManager.getInstance(context).enqueueUniqueWork(WORK, if (now && !running) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, req)
     }
 
     /**
@@ -74,6 +138,9 @@ class Transcripts(private val context: Context) {
         const val MODEL = "model"
         const val SINCE = "since"
         const val WORK = "keppo-transcribe"
+        const val GAVE_UP = "gave_up"
+        const val TRIES = "tries_"
+        const val RETRY_AT = "retry_at"
     }
 }
 
@@ -88,6 +155,11 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
         t.setWaiting(waiting.size)
         if (waiting.isEmpty()) return@withContext Result.success()
         val rides = HashSet<String>()
+        // Clips Gemini answered without (it sometimes leaves a few out of a batch).
+        val leftOut = ArrayList<com.ridetrack.app.moments.Moment>()
+        // Clips whose timings didn't fit the rider's voice: each read again with full Flash, after the batches.
+        val again = ArrayList<Pair<com.ridetrack.app.moments.Moment, com.ridetrack.app.studio.StudioGemini.Heard>>()
+        val tally = HashMap<String, CaptionCheck.Tally>()
         try {
             val g = com.ridetrack.app.studio.StudioGemini(preferred = { t.model }, onWorking = { t.model = it })
             // Clips Studio already captioned need no request: their words become the transcript.
@@ -112,8 +184,12 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     audios.filter { it !in usable }.forEach { (m, _) -> c.moments.setTranscript(m.id, ""); rides += m.rideId }
                     val results = if (usable.isEmpty()) emptyList() else g.hear(usable.map { it.second })
                     usable.forEachIndexed { i, (m, _) ->
-                        val heard = results.getOrNull(i) ?: return@forEachIndexed // skipped by Gemini: try next time
-                        val lines = heard.lines
+                        val heard = results.getOrNull(i) ?: run { leftOut += m; return@forEachIndexed } // left out by Gemini: asked again
+                        // Checked against the clip's voice: slid into place, or asked again with full Flash below.
+                        val fit = CaptionCheck.settle(applicationContext, m.file, null, m.durationMillis ?: 0, heard.lines)
+                        if (fit.result == CaptionFit.Result.POOR) { again += m to heard; return@forEachIndexed }
+                        CaptionCheck.save(m.file, CaptionCheck.Record(fit.result, fit.shiftMs, reread = false).also { tally.getOrPut(m.rideId) { CaptionCheck.Tally() }.add(it) })
+                        val lines = fit.lines
                         com.ridetrack.app.studio.StudioText.save(m.file, lines)
                         c.moments.setTranscript(m.id, lines.joinToString(" ") { it.text })
                         // Sound keywords: talking and its words, the sounds heard, a shout.
@@ -137,11 +213,41 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 t.setWaiting(left)
                 delay(BETWEEN_MILLIS)
             }
+            for ((m, first) in again) {
+                if (isStopped) break
+                val f = File(applicationContext.cacheDir, "transcribe-again-${m.id}.m4a")
+                try {
+                    val heard = (if (ClipAudio.extract(m.file, f)) runCatching { g.hear(listOf(f), com.ridetrack.app.studio.FULL_FLASH).firstOrNull() }
+                        .onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e; c.errors.warn("Transcripts", "Couldn't read a clip again with full Flash", e) }.getOrNull() else null) ?: first
+                    val fit = CaptionCheck.settle(applicationContext, m.file, null, m.durationMillis ?: 0, heard.lines)
+                    // Still off: the full model's reading is kept anyway.
+                    com.ridetrack.app.studio.StudioText.save(m.file, fit.lines)
+                    c.moments.setTranscript(m.id, fit.lines.joinToString(" ") { it.text })
+                    CaptionCheck.save(m.file, CaptionCheck.Record(fit.result, fit.shiftMs, reread = heard !== first).also { tally.getOrPut(m.rideId) { CaptionCheck.Tally() }.add(it) })
+                    rides += m.rideId
+                } finally {
+                    f.delete()
+                }
+            }
+            // Each ride's tally, as a note in the log (You › Error log; summed in You › Moments).
+            tally.forEach { (ride, t) -> if (t.any) c.errors.note("Captions", "${runCatching { c.rides.get(ride)?.name }.getOrNull() ?: "Ride"}: ${t.line()}") }
             (GeminiNet.drops.get() - drops).takeIf { it > 0 }?.let { n ->
                 c.errors.warn("Transcripts", "The connection dropped $n time${if (n > 1) "s" else ""} while sending clips; they were sent again when it came back")
             }
             t.setError(null)
-            Result.success()
+            // Left out: asked again on the next two runs (in about 5, then 10 minutes); after
+            // that, Reels go ahead without their words (Studio's card offers Try again).
+            val tooMany = leftOut.filter { t.leftOut(it.id) >= MAX_RUNS }
+            tooMany.forEach { m -> c.moments.setTranscript(m.id, ""); rides += m.rideId }
+            t.giveUp(tooMany.map { it.id })
+            if (tooMany.isNotEmpty()) c.errors.warn("Transcripts", "Gemini kept leaving out ${tooMany.size} clip${if (tooMany.size > 1) "s" else ""}: Reels go ahead without their words")
+            if (leftOut.size > tooMany.size) {
+                t.setRetryAt(System.currentTimeMillis() + RETRY_MS * (1L shl runAttemptCount.coerceAtMost(4)))
+                Result.retry()
+            } else {
+                t.setRetryAt(null)
+                Result.success()
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             // Stopped by the system (or a newer job): not an error, the clips wait for the next run.
             throw e
@@ -166,6 +272,18 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
             // Keppo Journal and the backup pick up the new transcripts.
             rides.forEach { c.journal.onRideSaved(it) }
             if (rides.isNotEmpty()) c.backUpSoon()
+            // A ride whose words are all in (or given up on) and has no ideas yet: on to its top 3.
+            runCatching { readyRides(c, rides) }
+        }
+    }
+
+    /** Rides in [rides] with every talking clip written down (or given up on) and no ideas yet: their top 3 are found and made. */
+    private suspend fun readyRides(c: com.ridetrack.app.AppContainer, rides: Set<String>) {
+        if (rides.isEmpty()) return
+        val open = c.moments.untranscribed().map { it.rideId }.toSet()
+        rides.filter { it !in open }.forEach { id ->
+            if (com.ridetrack.app.studio.AfterRideWorker.hasIdeas(applicationContext, id) || com.ridetrack.app.studio.AfterRideWorker.pending(applicationContext, id)) return@forEach
+            com.ridetrack.app.studio.AfterRideWorker.schedule(applicationContext, id)
         }
     }
 
@@ -187,10 +305,14 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
     private companion object {
         const val MAX_BATCH_BYTES = 9L * 1024 * 1024
+        /** Runs a clip Gemini leaves out is asked for, before Reels go ahead without its words. */
+        const val MAX_RUNS = 3
+        /** The first retry's wait (it doubles after). */
+        const val RETRY_MS = 5 * 60_000L
         const val BETWEEN_MILLIS = 5_000L
-        const val MAX_CLIPS = 8
+        const val MAX_CLIPS = 4
         /** On mobile data: about 1 MB of sound per request. */
-        const val METERED_CLIPS = 4
+        const val METERED_CLIPS = 3
         /** Gemini takes up to 20 MB inline; base64 adds a third. */
         const val MAX_BYTES = 14L * 1024 * 1024
     }

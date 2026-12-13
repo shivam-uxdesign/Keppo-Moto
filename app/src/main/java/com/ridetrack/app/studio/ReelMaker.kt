@@ -30,12 +30,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
+
+/** A piece being made or waiting: its title, its ride, and whether the rider asked for it in the chat. */
+data class PieceInfo(val title: String, val rideId: String?, val asked: Boolean, val episode: String? = null)
+
+/** A piece that couldn't be made: enough to show it in its ride's row and try it again. */
+data class FailedPiece(val id: String, val title: String, val rideId: String?, val idea: String?, val asked: Boolean, val why: String)
 
 /** One piece to make in the background: the project to save (its id set) and what the renderer needs. */
 data class MakeJob(val project: ReelProject, val input: RenderInput)
@@ -56,6 +63,10 @@ data class MakerState(
     val next: List<Pair<String, String>> = emptyList(),
     /** Made since the app started, newest first: (id, title). */
     val ready: List<Pair<String, String>> = emptyList(),
+    /** Each piece being made or waiting: id → its ride (null for phone videos) and whether it was asked for. */
+    val pieces: Map<String, PieceInfo> = emptyMap(),
+    /** Pieces that couldn't be made since the app started, newest first (a ride's row offers Try again). */
+    val failedPieces: List<FailedPiece> = emptyList(),
 ) {
     val idle: Boolean get() = current == null && queued == 0 && holding == 0
 }
@@ -71,7 +82,7 @@ sealed interface MakerEvent {
  * Makes pieces one after another, away from the Studio screen: a foreground service keeps the app
  * running while it works (switching apps or swiping it away doesn't stop it), the queue is kept on
  * disk so pieces left when the app was closed are made the next time it starts, and a
- * notification shows progress. Pieces land in Your Reels as they finish.
+ * notification shows progress. Pieces land in the Library as they finish.
  */
 @OptIn(UnstableApi::class)
 class ReelMaker(
@@ -82,8 +93,16 @@ class ReelMaker(
     private val rebuild: suspend (ReelProject) -> RenderInput?,
     /** New Reels also go to the phone's gallery. */
     private val alsoToGallery: () -> Boolean,
+    /**
+     * True while a ride records: making waits until it ends, and one being made stops and goes
+     * back first in the queue. The Moments camera needs the phone's video codecs and memory; both
+     * running at once was behind decoder failures and Android closing the app mid-ride.
+     */
+    private val riding: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false),
     private val onSaved: (ReelProject) -> Unit,
 ) {
+    /** A ride started while a piece was being made: it's put back and made after the ride. */
+    private class RideStarted : Exception("A ride started")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Mutex()
     private val pending = ArrayDeque<MakeJob>()
@@ -103,13 +122,13 @@ class ReelMaker(
         if (jobs.isEmpty()) return
         synchronized(pending) { pending.addAll(jobs) }
         save()
-        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting()) }
+        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting(), pieces = piecesOf()) }
         start(service)
     }
 
     /**
      * Makes saved Reels again as they are now (e.g. in a series' new look): each keeps its id, so
-     * it's replaced in Your Reels when done. How many could be queued (their clips still there).
+     * it's replaced in the Library when done. How many could be queued (their clips still there).
      */
     suspend fun remake(projects: List<ReelProject>): Int {
         val jobs = projects.mapNotNull { p ->
@@ -140,11 +159,17 @@ class ReelMaker(
             _state.update { it.copy(current = null, currentId = null, progress = null) }
             if (synchronized(pending) { pending.isNotEmpty() }) start()
         }
-        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting()) }
+        _state.update { it.copy(queued = synchronized(pending) { pending.size }, next = waiting(), pieces = piecesOf()) }
         save()
     }
 
     private fun waiting(): List<Pair<String, String>> = synchronized(pending) { pending.map { it.project.id to it.project.title } }
+
+    private fun piecesOf(): Map<String, PieceInfo> = (listOfNotNull(current) + synchronized(pending) { pending.toList() })
+        .associate { it.project.id to PieceInfo(it.project.title, it.project.rideId, it.project.asked, episodeLabel(it.project)) }
+
+    /** Takes a failed piece off the list (tried again, or dismissed). */
+    fun dismissFailed(id: String) = _state.update { s -> s.copy(failedPieces = s.failedPieces.filterNot { it.id == id }) }
 
     /** How many are waiting before [id]; null when it isn't waiting. */
     fun waitingBefore(id: String): Int? = synchronized(pending) { pending.indexOfFirst { it.project.id == id }.takeIf { it >= 0 } }
@@ -174,7 +199,7 @@ class ReelMaker(
         worker?.cancel()
         current = null
         save()
-        _state.update { MakerState(holding = it.holding) }
+        _state.update { MakerState(holding = it.holding, failedPieces = it.failedPieces) }
         NotificationManagerCompat.from(context).cancel(NOTIFICATION)
     }
 
@@ -190,26 +215,43 @@ class ReelMaker(
     private suspend fun drain() = lock.withLock {
         _state.update { it.copy(made = 0, failed = 0) }
         while (true) {
+            // Not during a ride: wait for it to end before taking the next piece.
+            if (riding.first()) {
+                _state.update { it.copy(current = null, currentId = null, progress = null) }
+                notifyWaiting()
+                riding.first { !it }
+            }
             val job = synchronized(pending) { pending.removeFirstOrNull() } ?: break
             current = job
-            _state.update { it.copy(current = job.project.title, currentId = job.project.id, progress = 0, queued = synchronized(pending) { pending.size }, next = waiting()) }
+            _state.update { it.copy(current = job.project.title, currentId = job.project.id, progress = 0, queued = synchronized(pending) { pending.size }, next = waiting(), pieces = piecesOf()) }
             notify(job.project.title, 0)
             try {
-                val saved = make(job)
+                val saved = kotlinx.coroutines.coroutineScope {
+                    // A ride starting stops this piece (it's made again after the ride).
+                    val watch = launch { riding.first { it }; throw RideStarted() }
+                    make(job).also { watch.cancel() }
+                }
                 _state.update { it.copy(made = it.made + 1, ready = (listOf(saved.id to saved.title) + it.ready).take(3)) }
                 _events.tryEmit(MakerEvent.Made(saved))
+            } catch (e: RideStarted) {
+                synchronized(pending) { pending.addFirst(job) }
+                current = null
+                save()
+                continue
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 errors.record("Studio making", "Couldn't make \"${job.project.title}\"", e)
-                _state.update { it.copy(failed = it.failed + 1) }
+                val p = job.project
+                val piece = FailedPiece(p.id, p.title, p.rideId, p.idea, p.asked, e.message ?: e.javaClass.simpleName)
+                _state.update { it.copy(failed = it.failed + 1, failedPieces = (listOf(piece) + it.failedPieces).take(10)) }
                 _events.tryEmit(MakerEvent.Failed(job.project.id, job.project.title, e.message ?: e.javaClass.simpleName))
             }
             current = null
             save()
         }
         val s = _state.value
-        _state.update { MakerState(made = s.made, failed = s.failed, holding = it.holding, ready = it.ready) }
+        _state.update { MakerState(made = s.made, failed = s.failed, holding = it.holding, ready = it.ready, failedPieces = it.failedPieces) }
         done(s.made, s.failed)
     }
 
@@ -225,7 +267,9 @@ class ReelMaker(
             val e = StudioRenderer.ExportFailed("Made on attempt ${done.failures.size + 1}").also { x -> done.failures.forEach { x.addSuppressed(it) } }
             errors.warn("Studio export", "Needed a fallback for \"${job.project.title}\": ${done.note ?: "a simpler method"}", e)
         }
-        val saved = reels.save(job.project.copy(note = note), done.file, emptyList())
+        // A Reel made again keeps its voice-over takes (they're already in its folder).
+        val takes = job.project.takes.map { t -> VoiceTake(t.startMs, t.durMs, java.io.File(reels.dir(job.project.id), t.file), t.lines) }.filter { it.file.isFile }
+        val saved = reels.save(job.project.copy(note = note), done.file, takes)
         if (alsoToGallery()) ShareImages.saveVideo(context, reels.video(saved.id), "Keppo Reel ${saved.id}")
         val withCover = drawReelCover(context, reels, saved, job.input.files, null)
         onSaved(withCover)
@@ -251,6 +295,22 @@ class ReelMaker(
             .setContentIntent(openApp())
     }
 
+    /** While a ride records: the queue waits, said in the notification. */
+    @SuppressLint("MissingPermission")
+    private fun notifyWaiting() {
+        if (!canNotify()) return
+        val left = synchronized(pending) { pending.size }
+        val n = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_ride)
+            .setContentTitle(if (left == 1) "1 piece waits for the ride to end" else "$left pieces wait for the ride to end")
+            .setContentText("Making them while you ride would slow the camera down")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openApp())
+            .build()
+        NotificationManagerCompat.from(context).notify(NOTIFICATION, n)
+    }
+
     private fun openApp(): PendingIntent? = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
         PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
@@ -269,8 +329,8 @@ class ReelMaker(
         if (made == 0 && failed == 0) return
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_ride)
-            .setContentTitle(if (made == 1) "1 piece ready in Your Reels" else "$made pieces ready in Your Reels")
-            .apply { if (failed > 0) setContentText("$failed couldn't be made: see Profile › Error log") }
+            .setContentTitle(if (made == 1) "1 piece ready in the Library" else "$made pieces ready in the Library")
+            .apply { if (failed > 0) setContentText("$failed couldn't be made: see You › About and diagnostics › Error log") }
             .setContentIntent(openApp())
             .setAutoCancel(true)
             .build()

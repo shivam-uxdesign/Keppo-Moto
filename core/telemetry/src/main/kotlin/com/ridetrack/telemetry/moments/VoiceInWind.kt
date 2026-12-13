@@ -17,6 +17,32 @@ object VoiceInWind {
     /** 0 (calm) .. 1 (heavy wind), from the background level. */
     fun wind(backgroundDb: Float): Float = ((backgroundDb - CALM_DB) / (WINDY_DB - CALM_DB)).coerceIn(0f, 1f)
 
+    /** At or below this speed (km/h), no wind from speed. */
+    const val CALM_KMH = 30f
+    /** At or above this, full wind from speed. */
+    const val WINDY_KMH = 80f
+
+    /**
+     * 0 .. 1 from speed alone: the wind is there the moment the bike is fast, while the background
+     * takes its 8 s to learn it. Unknown speed adds nothing.
+     */
+    fun windFromSpeed(speedKmh: Float?): Float =
+        if (speedKmh == null) 0f else ((speedKmh - CALM_KMH) / (WINDY_KMH - CALM_KMH)).coerceIn(0f, 1f)
+
+    /** The wind to use: whichever says windier, the background or the speed. */
+    fun wind(backgroundDb: Float, speedKmh: Float?): Float = maxOf(wind(backgroundDb), windFromSpeed(speedKmh))
+
+    /**
+     * At or above this speed two more rules apply (fit to the 4 Dec ride at 80–110 km/h, where
+     * wind filled both mics and most starts were wind): see [SpeechGate.rules].
+     */
+    const val FAST_KMH = 80f
+    /** Fast: the voice detector this sure counts with only [FAST_VOICE_DB] over the wind. */
+    const val FAST_VOICE = 0.7f
+    const val FAST_VOICE_DB = 3f
+    /** Fast: without the voice detector, the two-mic rules need the sound this far over the wind too. */
+    const val FAST_TWO_MIC_DB = 5f
+
     /** The margin above the background needed in this wind. */
     fun margin(baseDb: Float, wind: Float): Float {
         val lowest = maxOf(3f, baseDb * 0.35f).coerceAtMost(baseDb)

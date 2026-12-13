@@ -36,7 +36,7 @@ class ShareRidesActivity : ComponentActivity() {
             Text("Share your rides with Keppo Journal?", style = RtType.headline, color = RtColors.TextPrimary)
             Text(
                 "Your finished rides and their moments will appear in Keppo Journal on this phone. " +
-                    "It can read them, not change them. You can stop this anytime in Profile › Keppo Journal.",
+                    "It can read them, not change them. You can stop this anytime in You › Your data.",
                 style = RtType.body,
                 color = RtColors.TextSecondary,
             )

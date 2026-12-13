@@ -98,9 +98,10 @@ class MomentVideoExporter(private val context: Context) {
         }
         val composition = Composition.Builder(listOfNotNull(androidx.media3.transformer.EditedMediaItemSequence(listOf(item)), engine)).build()
 
-        return withContext(Dispatchers.Main) {
+        return withContext(com.ridetrack.app.studio.TransformerThread.dispatcher) {
             suspendCancellableCoroutine { cont ->
                 val transformer = Transformer.Builder(context)
+                    .setLooper(com.ridetrack.app.studio.TransformerThread.looper)
                     .setVideoMimeType(MimeTypes.VIDEO_H264)
                     .addListener(object : Transformer.Listener {
                         override fun onCompleted(composition: Composition, exportResult: ExportResult) {
@@ -114,17 +115,16 @@ class MomentVideoExporter(private val context: Context) {
                     })
                     .build()
                 transformer.start(composition, output.path)
-                val poll = kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+                val poll = kotlinx.coroutines.CoroutineScope(com.ridetrack.app.studio.TransformerThread.dispatcher).launch {
                     val holder = ProgressHolder()
                     while (cont.isActive) {
-                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) onProgress(holder.progress)
+                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) holder.progress.let { p -> com.ridetrack.app.studio.TransformerThread.onMain { onProgress(p) } }
                         delay(200)
                     }
                 }
                 cont.invokeOnCancellation {
                     poll.cancel()
-                    transformer.cancel()
-                    output.delete()
+                    com.ridetrack.app.studio.TransformerThread.cancel { transformer.cancel(); output.delete() }
                 }
             }
         }

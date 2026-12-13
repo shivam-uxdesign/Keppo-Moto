@@ -143,6 +143,7 @@ fun StoryboardProjectScreen(
     var askClips by remember { mutableStateOf<Script?>(null) }
     var making by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var boardMore by remember { mutableStateOf(false) }
     val template = reels.filter { it.id in chat.templateIds && it.deletedAt == null }.maxByOrNull { it.updatedAt }
     LaunchedEffect(snack?.at) { if (snack != null) { delay(6_000); snack = null } }
     LaunchedEffect(glow) { if (glow.isNotEmpty()) { delay(2_500); glow = emptySet() } }
@@ -202,35 +203,39 @@ fun StoryboardProjectScreen(
 
     Box(Modifier.fillMaxSize().background(RtColors.Background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            // Top bar: back, the Reel's name and length, Play.
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = RtColors.TextPrimary) }
-                Column(Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = "Rename") { renaming = true }) {
-                    Text(chat.title, style = RtType.bodyStrong, color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        s?.let { "${it.format.label} · ${seconds(it.totalMs)} of ${it.format.maxSec} s · ${Placeholders.shots(it).size} shots" } ?: "New Reel",
-                        style = RtType.caption, color = RtColors.TextSecondary,
-                    )
-                }
-                if (s != null) Row(
-                    Modifier.clip(RoundedCornerShape(50)).background(RtColors.SurfaceRaised).clickable(role = Role.Button, onClickLabel = "Play the animatic") { onPlay(chatId) }.padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = RtColors.TextPrimary, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Play", style = RtType.button, color = RtColors.TextPrimary)
-                }
-            }
-            // Stages.
+            // Top bar, as on every Reel page: back, name and length, ▶ the animatic, Make it (or Film), ⋯.
             val open0 = template?.let { TemplateBuilder.placeholders(it.plan).size }
             val total = s?.let { Placeholders.shots(it).size } ?: 0
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Write", "Shoot " + (if (open0 != null) "${total - open0}/$total" else "0/$total"), "Edit").forEachIndexed { i, label ->
+            val behind = template?.let { TemplateSync.behind(chat, it) }
+            com.ridetrack.app.studio.ReelPageTop(
+                title = chat.title,
+                sub = when {
+                    s == null -> "New Reel"
+                    making -> "Making the template…"
+                    behind != null -> behind
+                    else -> "${s.format.label} · ${seconds(s.totalMs)} of ${s.format.maxSec} s · $total shots"
+                },
+                onBack = onBack,
+                onPlay = if (s != null) ({ onPlay(chatId) }) else null,
+                action = when {
+                    s == null -> null
+                    template == null -> "Make it"
+                    (open0 ?: 0) > 0 -> "Film"
+                    else -> null
+                },
+                actionTeal = template == null,
+                actionEnabled = !making,
+                onAction = { if (template == null) startMake() else tab = 1 },
+                onMore = { boardMore = true },
+            )
+            // Two views of the board: the shots (write), and what's left to film.
+            if (s != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Shots", "Film " + (if (open0 != null) "${total - open0}/$total" else "0/$total")).forEachIndexed { i, label ->
                     val on = tab == i
                     Text(
                         label, style = RtType.button, color = if (on) RtColors.Primary else RtColors.TextSecondary,
                         modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) RtColors.PrimaryContainer else RtColors.Surface)
-                            .clickable(role = Role.Tab, enabled = s != null || i == 0) { tab = i }.padding(vertical = 10.dp),
+                            .clickable(role = Role.Tab) { tab = i }.padding(vertical = 10.dp),
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }
@@ -255,40 +260,45 @@ fun StoryboardProjectScreen(
                             }
                         },
                     )
-                    tab == 1 -> ShootStage(chat, s, template, making, onMake = ::startMake, onFill = onFill, onShoot = onShoot, onChangeClips = { askClips = s })
-                    else -> EditStage(chat, s, template, making, onMake = ::startMake, onOpen = onOpenTemplate, onReadLines = onReadLines)
+                    else -> ShootStage(chat, s, template, making, onMake = ::startMake, onFill = onFill, onShoot = onShoot, onChangeClips = { askClips = s })
                 }
             }
-            // Ask Keppo: always one tap away.
-            Row(
-                Modifier.fillMaxWidth().background(RtColors.Background).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+            // Keppo's last word, in the page; tap it for the whole conversation (voice, your own script).
+            val writing = busy ?: if (chatId in working) "Keppo is writing…" else null
+            val last = chat.messages.lastOrNull { !it.fromRider }
+            if (writing != null || last != null) Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(RtColors.Surface)
+                    .clickable(role = Role.Button, onClickLabel = "The whole conversation") { sheet = true }.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(50)).background(RtColors.Surface)
-                        .clickable(role = Role.Button, enabled = busy == null && chatId !in working) { sheet = true }.padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val writing = busy ?: if (chatId in working) "Keppo is writing…" else null
-                    if (writing != null) CircularProgressIndicator(Modifier.size(18.dp), color = RtColors.Primary, strokeWidth = 2.dp)
-                    else Icon(Icons.Rounded.AutoAwesome, null, tint = RtColors.Primary, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        writing ?: when {
-                            selected.isNotEmpty() -> "Ask about ${selectionLabel(s, selected).lowercase(Locale.US)}…"
-                            s == null -> "Tell Keppo your idea…"
-                            else -> "Ask Keppo to change anything…"
-                        },
-                        style = RtType.body, color = if (writing != null) RtColors.TextPrimary else RtColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                if (writing != null) { CircularProgressIndicator(Modifier.size(16.dp), color = RtColors.Primary, strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)) }
+                Text(writing ?: last?.text.orEmpty(), style = RtType.body, color = RtColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text("Chat ›", style = RtType.caption, color = RtColors.Primary, modifier = Modifier.padding(start = 8.dp))
             }
+            // Ask Keppo, and the Edit circle: the template in the editor (made first if it isn't yet).
+            var wish by remember { mutableStateOf("") }
+            com.ridetrack.app.studio.AskBox(
+                wish, { wish = it.take(600) },
+                onSend = { val t = wish; wish = ""; ask(t) },
+                placeholder = when {
+                    s == null -> "Tell Keppo your idea…"
+                    selected.isNotEmpty() -> "Ask about ${selectionLabel(s, selected).lowercase(Locale.US)}…"
+                    else -> "Ask Keppo to change anything…"
+                },
+                enabled = writing == null,
+                chip = if (selected.isNotEmpty()) selectionLabel(s, selected) else null,
+                onClearChip = { selected = emptyList() },
+                onEdit = if (s == null) null else ({
+                    if (template != null) onOpenTemplate(template.id)
+                    else { snack = Snack("Making it first: the board becomes a Reel in the editor", null); startMake() }
+                }),
+            )
         }
 
         // The note at the bottom: Undo, and what changed.
         snack?.let { sn ->
             Row(
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 84.dp).fillMaxWidth()
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 140.dp).fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp)).background(RtColors.Inverse).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -337,6 +347,17 @@ fun StoryboardProjectScreen(
             confirmButton = {},
             dismissButton = { TextButton(onClick = { askClips = null }) { Text("Cancel") } },
         )
+    }
+    com.ridetrack.app.studio.StudioSheet(boardMore, { boardMore = false }, chat.title) {
+        com.ridetrack.app.studio.SheetRow("Rename") { boardMore = false; renaming = true }
+        if (s != null) com.ridetrack.app.studio.SheetRow("Play the animatic", "The board as a rough cut, before anything's filmed") { boardMore = false; onPlay(chatId) }
+        if (template != null) {
+            com.ridetrack.app.studio.SheetRow("Open in the editor") { boardMore = false; onOpenTemplate(template.id) }
+            if (TemplateSync.behind(chat, template) != null) com.ridetrack.app.studio.SheetRow(if (making) "Updating…" else "Update it from the board", "The board changed since the template was made") { boardMore = false; if (!making) startMake() }
+            if (VoiceLines.lines(s ?: return@StudioSheet).isNotEmpty()) com.ridetrack.app.studio.SheetRow("Voice-over booth", "Record the lines · captions: ${(template.template?.captions ?: CaptionSource.WRITTEN).label}") { boardMore = false; onReadLines(template.id) }
+        }
+        if (s != null) com.ridetrack.app.studio.SheetRow("Footage for this Reel", chat.clips?.label ?: "Asked when it's made") { boardMore = false; askClips = s }
+        com.ridetrack.app.studio.SheetRow("The whole conversation", "Voice notes, your own script, Keppo's questions") { boardMore = false; sheet = true }
     }
     if (renaming) {
         var name by remember { mutableStateOf(chat.title) }
@@ -893,42 +914,3 @@ private fun ShootStage(
 }
 
 /** Edit: the template (make, update from the board, open in the editor), voice-over and captions. */
-@Composable
-private fun EditStage(chat: StoryboardChat, s: Script, template: ReelProject?, making: Boolean, onMake: () -> Unit, onOpen: (String) -> Unit, onReadLines: (String) -> Unit) {
-    val lines = VoiceLines.lines(s)
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(RtColors.Surface).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (template == null) {
-                    Text("Make the Reel", style = RtType.headline, color = RtColors.TextPrimary)
-                    Text("The board becomes a Reel in the editor: a slot per shot, your on-screen text, and captions from your voice-over.", style = RtType.body, color = RtColors.TextSecondary)
-                    PrimaryButton(if (making) "Making…" else "Make the template", onMake, Modifier.fillMaxWidth(), enabled = !making)
-                } else {
-                    val left = TemplateBuilder.placeholders(template.plan).size
-                    val total = template.template?.shots ?: 0
-                    Text(template.title, style = RtType.headline, color = RtColors.TextPrimary)
-                    Text("${template.durationMs / 1000} s · ${total - left} of $total shots filmed · made from v${template.template?.version ?: 1}", style = RtType.caption, color = RtColors.TextSecondary)
-                    val behind = TemplateSync.behind(chat, template)
-                    if (behind != null) Text(behind, style = RtType.caption, color = RtColors.Warning)
-                    PrimaryButton("Open in the editor", { onOpen(template.id) }, Modifier.fillMaxWidth())
-                    if (behind != null) SecondaryButton(if (making) "Updating…" else "Update it from the board", onMake, Modifier.fillMaxWidth(), enabled = !making)
-                }
-            }
-        }
-        if (template != null && lines.isNotEmpty()) item {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(RtColors.Surface).clickable(role = Role.Button) { onReadLines(template.id) }.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Voice-over booth", style = RtType.bodyStrong, color = RtColors.TextPrimary)
-                    Text(
-                        "${lines.size} line${if (lines.size > 1) "s" else ""} · captions: ${(template.template?.captions ?: CaptionSource.WRITTEN).label}" + if (template.takes.isNotEmpty()) " · recorded" else "",
-                        style = RtType.caption, color = RtColors.TextSecondary,
-                    )
-                }
-                Text("›", style = RtType.headline, color = RtColors.TextTertiary)
-            }
-        }
-    }
-}

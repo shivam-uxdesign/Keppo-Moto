@@ -142,4 +142,6 @@ data class MomentEntity(
     val camera: String? = null,
     /** Keywords to find it by, as MomentKeywords.encode(); null = not worked out yet. */
     val keywords: String? = null,
+    /** Why it started and what was heard then, as MomentWhy.encode(); null = not recorded. */
+    val why: String? = null,
 )

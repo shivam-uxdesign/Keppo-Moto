@@ -151,7 +151,7 @@ class SpeechGateTest {
         // That counts as loud even with nothing above the background.
         val g = SpeechGate()
         t = 0L
-        while (t < 2_000) { g.onLevel(t, 0f, 46, 9f, voice = 0.6f, liftDb = 9f); t += 46 }
+        while (t < 2_000) { g.onLevel(t, 0f, 46, 9f, voice = 0.6f, liftDb = 16f, highLiftDb = 24f); t += 46 }
         assertTrue(g.speaking)
     }
 
@@ -159,8 +159,8 @@ class SpeechGateTest {
     fun `with two mics, the helmet mic standing out counts even when the voice detector gives up in wind`() {
         val g = SpeechGate()
         var t = 0L
-        // Only 1 dB over the wind and a voice score of 0.1, but the helmet mic is 8 dB louder than usual.
-        while (t < 2_000) { g.onLevel(t, 1f, 46, 6f, voice = 0.1f, voiceMin = 0.35f, liftDb = 8f); t += 46 }
+        // Only 1 dB over the wind and a voice score of 0.1, but the helmet mic is 16 dB louder than usual.
+        while (t < 2_000) { g.onLevel(t, 1f, 46, 6f, voice = 0.1f, voiceMin = 0.35f, liftDb = 16f, highLiftDb = 24f); t += 46 }
         kotlin.test.assertTrue(g.speaking)
         val noLift = SpeechGate()
         t = 0
@@ -188,5 +188,19 @@ class SpeechGateTest {
         g.onLevel(46, 25f, 46, 20f, voice = 0.1f, liftDb = 2f, highLiftDb = 3f, liftMinDb = 6f, highMinDb = 7f)
         assertTrue(g.lastRules.isEmpty())
         assertEquals(setOf(SpeechGate.Rule.LIFT), SpeechGate.rules(0f, 20f, 0f, 0.5f, 8f, null, 6f, 7f))
+    }
+
+    @Test
+    fun `at speed, wind lifting the helmet mic a little doesn't start filming, talking does`() {
+        // 9 Dec, 60-88 km/h: wind put the helmet mic 6-12 dB over the engine mic, its crisp band
+        // 10-17 dB, the voice detector at 0. Talking reached +16-22 and +24-31.
+        val wind = SpeechGate()
+        var t = 0L
+        while (t < 3_000) { wind.onLevel(t, 12f, 46, 6f, voice = 0f, liftDb = 10f, highLiftDb = 16f, speedKmh = 75f); t += 46 }
+        kotlin.test.assertFalse(wind.speaking)
+        val talk = SpeechGate()
+        t = 0
+        while (t < 3_000) { talk.onLevel(t, 12f, 46, 6f, voice = 0f, liftDb = 17f, highLiftDb = 25f, speedKmh = 75f); t += 46 }
+        kotlin.test.assertTrue(talk.speaking)
     }
 }

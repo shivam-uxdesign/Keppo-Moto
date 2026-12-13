@@ -131,6 +131,8 @@ The journal updates the entry's title to the new `name`, unless the rider has re
 
 Any caller may use it. Opens that ride's page. A ride in Recently deleted opens Recently deleted. An unknown or permanently deleted ride opens the rides list with a short message.
 
+Optional extras (keppo.ride v1 additions): `momentId` (String) opens that moment instead of the ride's page, and `atMs` (Long) starts its clip that many milliseconds in (a second earlier, so the words aren't cut). Used by the journal's ride notes ("Watch in Keppo Moto"). A Keppo Moto too old to know them opens the ride's page.
+
 ### Delete a ride from the journal
 
 | | |
@@ -227,3 +229,18 @@ Keppo Moto's Studio makes Reels from a ride's clips. The rider chooses which one
 - `reels` is newest first, and is left out when no Reel was sent.
 - `cover`, when present, names the picture to use as the journal entry's cover instead of `route.png`. It is the cover of the Reel sent most recently (or the one the rider picked with "Use as Journal cover"). When that Reel is removed, `cover` moves to the newest other sent Reel, or disappears (back to `route.png`).
 - A Reel that is changed and made again keeps its file names; re-read them when `COLUMN_LAST_MODIFIED` changes. Removed or deleted Reels simply stop being listed.
+
+## Ride notes (keppo.ride v1 additions)
+
+A ride's clips stay in Keppo Moto. The journal gets the ride's **notes** instead: like meeting minutes, what the rider talked about, in their own words and language (Hinglish stays Hinglish), each pointing back at the clip and the second it was said.
+
+- `notes`: an array, in time order, at most 8. Each:
+  - `momentId`: the clip (one of `moments[]`).
+  - `atMillis`: when it was said (wall clock).
+  - `offsetMs`: how far into the clip's file (for "Watch in Keppo Moto": OPEN_RIDE with `momentId` and `atMs`).
+  - `text`: what was said.
+- `notesBy`: `"phone"` (the clearest line of each talking clip, worked out at once) or `"gemini"` (written from the transcripts, a little later). The same ride may arrive again with better notes; readers replace the old ones unless the person edited them.
+- `moments[].journal`: `true` on a clip the rider sent to the journal (Send to Keppo Journal on the moment). Only those clips are offered as files; photos always are.
+
+**A `ride.json` that has `notes` (even empty) is read the new way**: the entry gets the notes and only photos and sent clips. Clips already in an entry from before are taken out, unless the person sent them. A `ride.json` without `notes` (an older Keppo Moto, or Drive's copy) is read as before.
+

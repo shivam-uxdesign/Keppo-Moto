@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
             openRide.value = rideToOpen(intent)
             endRideIfAsked(intent)
             if (com.ridetrack.app.ride.QuickStart.isAsk(intent)) quickStart.value = true
+            sharedVideo(intent)
         }
         val settings = (application as RideTrackApp).container.settings.settings
         val bikes = (application as RideTrackApp).container.bikes.observeBikes()
@@ -74,6 +75,15 @@ class MainActivity : ComponentActivity() {
         rideToOpen(intent)?.let { openRide.value = it }
         endRideIfAsked(intent)
         if (com.ridetrack.app.ride.QuickStart.isAsk(intent)) quickStart.value = true
+        sharedVideo(intent)
+    }
+
+    /** A video shared to Keppo Moto: Styles opens and makes a style like it. */
+    private fun sharedVideo(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("video/") != true) return
+        @Suppress("DEPRECATION")
+        val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM) ?: return
+        com.ridetrack.app.studio.SharedStyleVideo.put(uri)
     }
 
     /** "End ride" on the break notification: the live screen asks to confirm. */
@@ -89,6 +99,11 @@ class MainActivity : ComponentActivity() {
         if (intent?.action != ACTION_OPEN_RIDE) return null
         intent.getStringExtra(EXTRA_REVIEW)?.let { return REVIEW_PREFIX + it }
         val ride = intent.getStringExtra("rideId").orEmpty()
+        // A note in Keppo Journal: one moment, from the second it was said ("moment:<ride>#<moment>.<ms>").
+        intent.getStringExtra(EXTRA_MOMENT)?.takeIf { ride.isNotBlank() }?.let { m ->
+            val at = intent.getLongExtra(EXTRA_AT_MS, -1L).takeIf { it >= 0 }
+            return MOMENT_PREFIX + ride + "#" + m + (at?.let { ".$it" } ?: "")
+        }
         val reel = intent.getStringExtra(EXTRA_REEL)
         if (reel != null) return STUDIO_PREFIX + ride + "#" + reel
         return ride.takeIf { it.isNotBlank() }?.let {
@@ -112,5 +127,9 @@ class MainActivity : ComponentActivity() {
         /** Opens the ride's Share page (the home-screen widgets' Share). */
         const val EXTRA_SHARE = "share"
         const val SHARE_PREFIX = "share:"
+        /** With OPEN_RIDE: open this moment of the ride, from [EXTRA_AT_MS] into its clip (Keppo Journal's ride notes). */
+        const val EXTRA_MOMENT = "momentId"
+        const val EXTRA_AT_MS = "atMs"
+        const val MOMENT_PREFIX = "moment:"
     }
 }

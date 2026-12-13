@@ -40,7 +40,7 @@ class StylesTest {
         "n1", "Night neon", Vibe.HYPE, about = "neon, punchy",
         captions = CaptionLook(CaptionKind.PLAIN, 1.3f, 0.8f, true), textLook = TextLook.OUTLINE, textColor = 0xFFFF00FF.toInt(),
         transition = Transition(TransitionKind.GLITCH), pace = 0.6f, punchIn = true, color = ClipColor(saturation = 0.4f, warmth = -0.3f),
-        speedBadge = false, speedSticker = true, intro = true, duck = false,
+        duck = false,
     )
 
     @Test
@@ -72,7 +72,7 @@ class StylesTest {
     }
 
     @Test
-    fun `a style sets the look, captions, text, colour, camera and stickers`() {
+    fun `a style sets the look, captions, text, colour and camera, never what's on the video`() {
         var n = 0
         val p = Styles.apply(plan(), neon) { "s${n++}" }
         assertEquals(Vibe.HYPE, p.vibe)
@@ -80,11 +80,12 @@ class StylesTest {
         assertEquals(TextLook.OUTLINE, p.texts.single().look)
         assertTrue(p.clips.all { it.color.saturation == 0.4f })
         assertTrue(p.clips[0].frame.isNotEmpty(), "punch-in on the talking clip")
-        assertEquals(listOf(StickerKind.SPEED), p.stickers.map { it.kind })
+        // Speed and lean stickers, the badge and the cards are the rider's (On the video), not the style's.
+        assertTrue(p.stickers.none { it.kind == StickerKind.SPEED })
         assertEquals(false, p.mix.duck)
         val o = Styles.options(StudioOptions(), neon)
-        assertEquals(false, o.speedBadge)
-        assertEquals(true, o.intro)
+        assertEquals(StudioOptions().speedBadge, o.speedBadge)
+        assertEquals(StudioOptions().intro, o.intro)
     }
 
     @Test
@@ -117,7 +118,7 @@ class StylesTest {
         assertEquals(TransitionKind.GLITCH, back.transition.kind)
         assertTrue(back.everyCut)
         assertEquals(neon.color, back.color)
-        assertTrue(back.punchIn && back.speedSticker && !back.speedBadge)
+        assertTrue(back.punchIn)
     }
 
     @Test
@@ -132,6 +133,9 @@ class StylesTest {
     @Test
     fun `styles are saved, shared as a code, and made from Gemini's answer`() {
         assertEquals(neon, StyleJson.read(StyleJson.write(neon)))
+        // A style saved when styles still held graphics reads fine, without them.
+        val old = org.json.JSONObject(StyleJson.write(neon).toString()).put("speedSticker", true).put("speedBadge", false).put("watermark", false)
+        assertEquals(neon, StyleJson.read(old))
         assertEquals(listOf(neon), StyleJson.readAll(StyleJson.writeAll(listOf(neon))))
         val code = StyleJson.code(neon)
         assertEquals(neon.copy(id = "x"), StyleJson.fromCode("Try my style: $code !", "x"))

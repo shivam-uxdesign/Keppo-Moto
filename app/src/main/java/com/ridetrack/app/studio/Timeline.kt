@@ -13,6 +13,14 @@ sealed interface TimelinePick {
     data class Clips(val indices: Set<Int>) : TimelinePick
     data class Marker(val id: String) : TimelinePick
     data class Sticker(val id: String) : TimelinePick
+    /** An adjustment block. */
+    data class Adjust(val id: String) : TimelinePick
+    /** A voice-over take (by its place in the list). */
+    data class Take(val index: Int) : TimelinePick
+    /** The Reel's music track (the one picked for the whole Reel, not a placed song). */
+    data object Music : TimelinePick
+    /** A clip's cutout, on the Cutout row. */
+    data class Cutout(val clipIndex: Int) : TimelinePick
 }
 
 /**
@@ -93,6 +101,28 @@ object TimelineEdits {
         return normalize(plan.copy(segments = plan.segments.toMutableList().also { it.removeAt(i); it.addAll(i, parts) }))
     }
 
+    /** Cuts [fromMs]..[toMs] (its own time) out of clip [i]: a jump cut, the two sides kept as two pieces. */
+    fun cutOut(plan: StudioPlan, i: Int, fromMs: Long, toMs: Long): StudioPlan {
+        val s = clip(plan, i) ?: return plan
+        if (s.still != null) return plan
+        val a = fromMs.coerceIn(0, s.durMs)
+        val b = toMs.coerceIn(a, s.durMs)
+        if (b - a < 100) return plan
+        val spans = listOf(0L to a, b to s.durMs).filter { (x, y) -> y - x >= MIN_MS }
+        if (spans.isEmpty()) return plan
+        val f = Speed.outPerSource(s.speed, s.steps)
+        val parts = spans.mapIndexed { k, (x, y) ->
+            s.copy(
+                inMs = s.inMs + (x / f).toLong(),
+                durMs = y - x,
+                lines = s.lines.filter { it.endMs > x && it.startMs < y }.map { it.copy(startMs = (it.startMs - x).coerceAtLeast(0), endMs = (it.endMs - x).coerceAtMost(y - x)) },
+                transition = if (k == 0) s.transition else null,
+                curve = VolumeCurve.cut(s.curve, x, y),
+            )
+        }
+        return normalize(plan.copy(segments = plan.segments.toMutableList().also { it.removeAt(i); it.addAll(i, parts) }))
+    }
+
     /** The whole recording back in the clip ("Use all"): from its first frame to its last. */
     fun useAll(plan: StudioPlan, i: Int): StudioPlan {
         val s = clip(plan, i) ?: return plan
@@ -155,9 +185,15 @@ object TimelineEdits {
     /** Puts [bit] in after the clip under [atMs]. */
     fun insert(plan: StudioPlan, bit: Bit, atMs: Long): StudioPlan {
         val (i, _) = at(plan, atMs)
-        val pos = (i + 1).coerceAtMost(plan.segments.indexOfLast { it is ClipSegment && !it.tail } + 1).coerceAtLeast(0)
-        val seg = ClipSegment(bit, bit.inMs, StudioPlanner.durationOf(bit, plan.vibe, 0.5), bit.lines, hook = false)
-        return normalize(plan.copy(segments = plan.segments.toMutableList().also { it.add(pos, seg) }))
+        return insertAt(plan, bit, (i + 1).coerceAtMost(plan.segments.indexOfLast { it is ClipSegment && !it.tail } + 1).coerceAtLeast(0))
+    }
+
+    /** Puts [bit] in as segment [pos]. */
+    fun insertAt(plan: StudioPlan, bit: Bit, pos: Int): StudioPlan {
+        // All of its sentences: the beat may round it up, never cut it short.
+        val dur = maxOf(bit.outMs - bit.inMs, StudioPlanner.durationOf(bit, plan.vibe, 0.5)).coerceAtMost(bit.clipDurationMs - bit.inMs)
+        val seg = ClipSegment(bit, bit.inMs, dur, bit.lines, hook = false)
+        return normalize(plan.copy(segments = plan.segments.toMutableList().also { it.add(pos.coerceIn(0, it.size), seg) }))
     }
 
     // ---- captions ---------------------------------------------------------------------------

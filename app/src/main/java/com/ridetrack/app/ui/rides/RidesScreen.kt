@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,7 +54,7 @@ import com.ridetrack.app.ui.theme.RtDimens
 import com.ridetrack.app.ui.theme.RtType
 
 @Composable
-fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap: () -> Unit) {
+fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap: () -> Unit, onOpenYourRiding: () -> Unit = {}, onSearch: () -> Unit = {}) {
     val vm = appViewModel { RidesViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     var showFilters by remember { mutableStateOf(false) }
@@ -64,6 +69,9 @@ fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap
     ) {
         ScreenHeader("Rides", Modifier.padding(horizontal = RtDimens.screenPadding)) {
             if (s.totalRides > 0) {
+                IconButton(onClick = onSearch) {
+                    Icon(Icons.Outlined.Search, contentDescription = "Search rides, places and what you said", tint = RtColors.TextPrimary)
+                }
                 IconButton(onClick = onOpenMap) {
                     Icon(Icons.Outlined.Map, contentDescription = "Map of all rides", tint = RtColors.TextPrimary)
                 }
@@ -84,6 +92,13 @@ fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap
                     action = { PrimaryButton("Start ride", onStartRide) },
                 )
             }
+            s.groups.isEmpty() && s.hiddenShort > 0 -> Column(Modifier.padding(RtDimens.screenPadding)) {
+                EmptyState(
+                    title = "Only very short rides",
+                    message = "${s.hiddenShort} ${if (s.hiddenShort == 1) "ride is" else "rides are"} under 100 m, usually a start by mistake.",
+                    action = { SecondaryButton("Show them", { vm.setShowShort(true) }) },
+                )
+            }
             s.groups.isEmpty() -> Column(Modifier.padding(RtDimens.screenPadding)) {
                 EmptyState(
                     title = "No matching rides",
@@ -95,10 +110,30 @@ fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap
                 contentPadding = PaddingValues(start = RtDimens.screenPadding, end = RtDimens.screenPadding, bottom = RtDimens.lg),
                 verticalArrangement = Arrangement.spacedBy(RtDimens.cardSpacing),
             ) {
+                // Your totals and badges, one tap from the list (they were on Profile).
+                item(key = "your-riding") { YourRidingCard(onOpenYourRiding) }
                 s.groups.forEach { (group, rides) ->
                     item(key = "header-${group.name}") { SectionHeader(group.label) }
                     items(rides, key = { it.id }) { ride ->
                         RideRow(ride, bikeNames[ride.bikeId], onClick = { onOpenRide(ride.id) }, route = s.routes[ride.id], map = s.maps[ride.id], moments = s.moments[ride.id], bikeColor = bikeColors[ride.bikeId])
+                    }
+                }
+                // Starts by mistake: out of the way, one tap to see them.
+                if (s.hiddenShort > 0 || s.showShort) {
+                    item(key = "short-rides") {
+                        Row(Modifier.fillMaxWidth().padding(vertical = RtDimens.sm), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(
+                                if (s.showShort) "Short rides shown · " else "${s.hiddenShort} ${if (s.hiddenShort == 1) "ride" else "rides"} under 100 m hidden · ",
+                                style = RtType.caption,
+                                color = RtColors.TextTertiary,
+                            )
+                            Text(
+                                if (s.showShort) "Hide" else "Show",
+                                style = RtType.button,
+                                color = RtColors.Primary,
+                                modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { vm.setShowShort(!s.showShort) }.padding(vertical = 8.dp, horizontal = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -107,6 +142,30 @@ fun RidesScreen(onOpenRide: (String) -> Unit, onStartRide: () -> Unit, onOpenMap
 
     if (showFilters) {
         FilterSheet(s, onApply = { vm.setFilter(it); showFilters = false }, onDismiss = { showFilters = false })
+    }
+}
+
+/** "49 rides · 536 km · 12 of 28 badges · Your riding ›" over the list. */
+@Composable
+private fun YourRidingCard(onClick: () -> Unit) {
+    val profile = com.ridetrack.app.ui.appViewModel { com.ridetrack.app.ui.profile.ProfileViewModel(it) }
+    val t = profile.state.collectAsStateWithLifecycle().value.totals ?: return
+    val badges = com.ridetrack.app.ui.profile.rememberAchievements()
+    com.ridetrack.app.ui.components.RtCard(onClick = onClick) {
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Total(t.rideCount.toString(), "rides", Modifier.weight(1f))
+            Total(com.ridetrack.app.ui.format.Format.distanceValue(t.distanceM), com.ridetrack.app.ui.format.Units.distanceUnit, Modifier.weight(1f))
+            Total(badges?.count { it.earned }?.toString() ?: " ", badges?.let { "of ${it.size} badges" } ?: "badges", Modifier.weight(1f))
+            Text("Your riding ›", style = RtType.button, color = RtColors.Primary)
+        }
+    }
+}
+
+@Composable
+private fun Total(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(value, style = RtType.metricM, color = RtColors.TextPrimary, maxLines = 1)
+        Text(label, style = RtType.caption, color = RtColors.TextSecondary, maxLines = 1)
     }
 }
 

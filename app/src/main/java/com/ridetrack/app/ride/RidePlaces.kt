@@ -33,6 +33,18 @@ object RidePlaceNames {
         return "$day | $where"
     }
 
+    /**
+     * The name for a list that already shows the date: "13 October | Bandra to Lonavala" becomes
+     * "Bandra → Lonavala", "13 October | Around Bandra" becomes "Around Bandra". Names the rider
+     * typed, and the app's own names without places, are left as they are.
+     */
+    fun listTitle(name: String, startMillis: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+        val day = DateTimeFormatter.ofPattern("d MMMM", locale).format(Instant.ofEpochMilli(startMillis).atZone(zone))
+        val where = name.removePrefix("$day | ").takeIf { it != name && it.isNotBlank() } ?: return name
+        val to = where.indexOf(" to ")
+        return if (to > 0 && !where.startsWith("Around ")) where.substring(0, to) + " → " + where.substring(to + 4) else where
+    }
+
     /** The name the app gives before places are known: it may be replaced; a name the rider typed never is. */
     fun isAuto(name: String, startMillis: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): Boolean =
         name.isBlank() || name == RideNames.forStart(startMillis, zone, locale)

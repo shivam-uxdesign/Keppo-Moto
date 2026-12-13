@@ -136,9 +136,10 @@ class SavedClipStore(private val context: Context) {
         val item = MediaItem.Builder().setUri(uri)
             .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).setEndPositionMs(endMs).build())
             .build()
-        withContext(Dispatchers.Main) {
+        withContext(TransformerThread.dispatcher) {
             suspendCancellableCoroutine { cont ->
                 val t = Transformer.Builder(context)
+                    .setLooper(TransformerThread.looper)
                     .setVideoMimeType(MimeTypes.VIDEO_H264)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
                     .addListener(object : Transformer.Listener {
@@ -153,7 +154,7 @@ class SavedClipStore(private val context: Context) {
                     })
                     .build()
                 t.start(item, out.path)
-                cont.invokeOnCancellation { t.cancel(); out.delete() }
+                cont.invokeOnCancellation { TransformerThread.cancel { t.cancel(); out.delete() } }
             }
         }
     }

@@ -73,6 +73,18 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.RideTrack">
+        <!-- Keep moving: the Navigation SDK's turn-by-turn feed (next turn for the top bar). Not exported. -->
+        <service
+            android:name=".keepmoving.NavUpdatesService"
+            android:exported="false" />
+        <!-- Google's map on the Keep moving screen: the key is empty outside test builds. -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${googleMapsKey}" />
+        <!-- Cutout: Play services fetches the foreground finder when the app is installed, not on first use. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="subject_segment" />
         <!-- Crash reports start off; CrashReports turns them on once it's settled (consent where needed). -->
         <meta-data
             android:name="firebase_crashlytics_collection_enabled"
@@ -93,6 +105,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <!-- Start a ride: widget, app-icon shortcut, Quick Settings tile and Google Assistant (shortcuts.xml). -->
+            <!-- A video shared from another app: Studio makes a style like it. -->
+            <intent-filter android:label="Make a style like this">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="com.keppo.action.START_RIDE" />
                 <category android:name="android.intent.category.DEFAULT" />

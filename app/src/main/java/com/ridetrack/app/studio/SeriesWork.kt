@@ -110,7 +110,7 @@ object SeriesWork {
         val others = c.reels.reels.value.filter { it.seriesId == s.id && it.deletedAt == null && !it.posted && it.id != p.id }
         var n = 0
         val again = others.map { o ->
-            o.copy(plan = Styles.apply(o.plan, st) { "lk${n++}" }, options = Styles.options(o.options, st), updatedAt = System.currentTimeMillis())
+            o.copy(plan = Styles.apply(o.plan, st) { "lk${n++}" }, options = Styles.options(o.options, st), updatedAt = System.currentTimeMillis(), lastChange = "The series' look")
         }
         return c.reelMaker.remake(again)
     }

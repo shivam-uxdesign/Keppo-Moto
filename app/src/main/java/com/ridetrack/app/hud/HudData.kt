@@ -82,6 +82,8 @@ data class HudData(
     val speaking: Boolean = false,
     /** Both mics' levels while a two-transmitter receiver records (a meter per mic). */
     val twoMics: com.ridetrack.app.moments.TwoMicLevels? = null,
+    /** What set off the recording now (voice, a rev…): its mic's label lights up. */
+    val triggers: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet(),
 ) {
     companion object {
         fun from(
@@ -107,6 +109,7 @@ data class HudData(
             val gpsLost = active?.source == DataSourceKind.PHONE &&
                 (frame?.gpsQuality == GpsQuality.LOST || frame?.gpsQuality == GpsQuality.UNAVAILABLE)
             return HudData(
+                triggers = moments?.triggers.orEmpty(),
                 status = when {
                     manuallyPaused -> HudStatus.PAUSED
                     frame?.onBreak == true -> HudStatus.BREAK

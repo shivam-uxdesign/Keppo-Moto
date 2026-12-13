@@ -50,6 +50,9 @@ enum class StudioStep { SETUP, WORKING, READY, EDIT, VOICE, COVER, SCRIPT }
 /** One step of making the video, as the rider sees it. */
 data class WorkStep(val label: String, val state: Int /* 0 waiting, 1 running, 2 done, 3 skipped */, val detail: String? = null)
 
+/** The voice-over takes that play in [plan]: deleted ones wait (for Undo) until the Reel is saved. */
+fun StudioState.voiceTakes(plan: StudioPlan? = this.plan): List<VoiceTake> = takes.filter { plan?.sound?.takes?.get(it.file.name)?.deleted != true }
+
 data class StudioState(
     val loading: Boolean = true,
     /** What was asked for on the way in (an idea, a Reel, your own way) has been opened, or tried. */
@@ -628,7 +631,7 @@ class StudioViewModel(
         val s = _state.value
         val jobs = toMake(engine.madeIdeas()).filter { it.script.title !in waiting }.mapNotNull { engine.job(it, s) }
         c.reelMaker.enqueue(jobs)
-        say(if (jobs.isEmpty()) "All suggestions are made already" else "Making ${jobs.size} in the background. They'll be in Your Reels.")
+        say(if (jobs.isEmpty()) "All suggestions are made already" else "Making ${jobs.size} in the background. They'll be in the Library.")
     }
 
 
@@ -689,8 +692,7 @@ class StudioViewModel(
         if (isNew) c.reelMade()
         val id = s.reelId ?: c.reels.newId()
         val old = c.reels.get(id)
-        // Making it again: the Reel as it was stays as a version to go back to.
-        if (old != null) c.reels.archive(id)
+        // Making it again: the Reel as it was goes into its history (as data, made again if picked), in ReelStore.save.
         // A new episode takes its number now, so one made in the background doesn't get the same.
         if (isNew && old == null) s.seriesId?.let { sid -> c.series.takeEpisode(sid).let { ep -> _state.update { it.copy(episode = ep) } } }
         val project = ReelProject(
@@ -720,14 +722,24 @@ class StudioViewModel(
             coverLine = old?.coverLine,
             coverRoute = old?.coverRoute ?: false,
             idea = old?.idea ?: s.piece?.script?.title,
-            script = s.script,
+            // Clips trimmed or moved by hand stay so when the chat changes the Reel later.
+            script = HandTrims.afterEdit(s.script, old?.plan, plan, s.title),
             note = note,
             views = old?.views,
             likes = old?.likes,
             youtubeTitle = s.youtubeTitle.ifBlank { null },
             youtubeDescription = s.youtubeDescription.ifBlank { null },
+            lastChange = if (old != null) "Edited by you" else null,
+            lookBefore = old?.lookBefore,
+            asked = old?.asked ?: false,
+            fromRides = old?.fromRides ?: 0,
+            template = old?.template,
+            postedAt = old?.postedAt,
         )
-        val saved = c.reels.save(project, video, s.takes)
+        // Deleted voice-over takes go for good now.
+        val gone = s.takes.filter { t -> plan.sound.takes[t.file.name]?.deleted == true }
+        gone.forEach { it.file.delete() }
+        val saved = c.reels.save(project, video, s.takes - gone.toSet())
         _state.update { it.copy(reelId = saved.id, video = c.reels.video(saved.id), takes = c.reels.takes(saved), coverFrames = emptyList(), versions = c.reels.versions(saved.id)) }
         if (isNew && c.studio.alsoSaveToGallery) ShareImages.saveVideo(c.appContext, c.reels.video(saved.id), "Keppo Reel ${saved.id}")
         onSaved(saved)
@@ -946,7 +958,7 @@ class StudioViewModel(
     private fun putInEditor(sc: Script, label: String): Boolean {
         val h = history ?: return false
         val piece = engine.pieces(listOf(sc), _state.value.options).firstOrNull() ?: return false
-        h.apply(TimelineEdits.liftTexts(piece.plan) { newTextId() }, label)
+        h.apply(Stack.normalize(TimelineEdits.liftTexts(piece.plan) { newTextId() }), label)
         _state.update { it.copy(script = sc, pick = null) }
         publish(reload = true)
         return true
@@ -977,7 +989,7 @@ class StudioViewModel(
         }
         c.journal.onRideSaved(rideId)
         say(
-            if (!c.journal.enabled()) "Saved for Keppo Journal. Turn on sharing in Profile › Keppo Journal to see it there."
+            if (!c.journal.enabled()) "Saved for Keppo Journal. Turn on sharing in You › Your data to see it there."
             else if (ids.size > 1) "${ids.size} Reels sent to Keppo Journal" else "Sent to Keppo Journal · its cover is the entry's cover",
         )
     }
@@ -1048,7 +1060,8 @@ class StudioViewModel(
             val lengths = StudioPlanner.lengthsFor(bits, o.vibe)
             it.copy(options = o.copy(lengthSec = if (o.lengthSec in lengths) o.lengthSec else lengths.last()), lengths = lengths)
         }
-        if (!phoneOnly) c.studio.options = _state.value.options
+        // Settings carry to the next Reel, but what's on the video doesn't: its default changes only with "Use for new Reels".
+        if (!phoneOnly) c.studio.options = c.studio.options.let { d -> _state.value.options.copy(speedBadge = d.speedBadge, map = d.map, watermark = d.watermark, intro = d.intro, outro = d.outro, live = d.live, liveFields = d.liveFields, cardSet = d.cardSet) }
         val now = _state.value.options
         if (reload && _state.value.timeline != null && (before.accent != now.accent || before.filter != now.filter || before.filterAmount != now.filterAmount || before.grain != now.grain || before.redlineStroke != now.redlineStroke)) refreshPreview()
         // Jump cuts and subtitles change how the ideas are made: plan them again.
@@ -1063,6 +1076,13 @@ class StudioViewModel(
             step = if (it.step in setOf(StudioStep.EDIT, StudioStep.VOICE, StudioStep.COVER, StudioStep.SCRIPT) && it.scriptPiece == null && it.video != null) StudioStep.READY else StudioStep.SETUP,
             error = null, draft = null, scriptPiece = null,
         )
+    }
+
+    /** The rider's own words for the post (copied when they post). */
+    fun setPostCaption(text: String) {
+        val t = text.trim()
+        _state.update { it.copy(postCaption = t) }
+        _state.value.reelId?.let { id -> viewModelScope.launch { c.reels.update(id) { p -> p.copy(postCaption = t) } } }
     }
 
     /** Shared or saved: the next Reel of the series is the next episode. */
@@ -1289,7 +1309,7 @@ class StudioViewModel(
 
     fun setTitle(t: String) = _state.update { it.copy(title = t) }
 
-    /** A new title for this Reel, kept with it in Your Reels. */
+    /** A new title for this Reel, kept with it in the Library. */
     fun rename(t: String) {
         val title = t.trim().ifEmpty { return }
         setTitle(title)
@@ -1315,9 +1335,13 @@ class StudioViewModel(
         val st = _state.value
         val label = if (st.options.introOn) st.label.takeIf { st.series.isNotBlank() } else st.label
         val start = TimelineEdits.liftOpener(draft ?: TimelineEdits.liftTexts(plan) { newTextId() }, label, st.hookLine) { newTextId() }
-        history = EditHistory(TrackEdits.withEngine(start, engine) { newId("e") })
+        history = EditHistory(Stack.normalize(TrackEdits.withEngine(start, engine) { newId("e") }))
         val saved = c.savedClips.clips.value.associate { "saved:${it.id}" to c.savedClips.thumb(it.id).takeIf(File::isFile) }
         _state.update { it.copy(step = StudioStep.EDIT, pick = null, footage = footage(), thumbs = it.thumbs + saved, engineFiles = engine) }
+        // Good parts the Reel left out: say so once, so they're easy to find (Add › Clips lists them).
+        LeftOut.worthNoting(LeftOut.of(history!!.current, bits)).size.takeIf { it > 0 }?.let { n ->
+            say("$n talking part${if (n > 1) "s" else ""} not in this reel · Add › Clips shows ${if (n > 1) "them" else "it"}")
+        }
         // Horns and bumps on the engine mic, for the Engine row's marks (each file once, then cached).
         if (engine.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) {
             val found = engine.values.associateWith { uri -> runCatching { EngineNoises.ofUri(c.appContext, uri) }.getOrDefault(emptyList()) }
@@ -1335,7 +1359,7 @@ class StudioViewModel(
         if (draft != null) say("Carried on from your unsaved edit")
         publish(reload = true)
         // The redline light needs the revs from the engine sound: work them out in the background.
-        if (plan.vibe.spec.redline) viewModelScope.launch { this@StudioViewModel.engine.analyseRevs(); refreshPreview() }
+        if (needsRevs(_state.value.options)) viewModelScope.launch { this@StudioViewModel.engine.analyseRevs(); refreshPreview() }
         if (_state.value.otherBits.isEmpty()) viewModelScope.launch { loadOtherRides() }
     }
 
@@ -1382,7 +1406,10 @@ class StudioViewModel(
 
     fun change(label: String = "Change", f: (StudioPlan) -> StudioPlan) {
         val h = history ?: return
-        h.apply(f(h.current), label)
+        val raw = f(h.current)
+        val kept = Stack.normalize(Stack.placeNewItems(Cutouts.clampAll(raw)) { k -> lastRow[k] })
+        h.apply(kept, label)
+        if (Cutouts.count(kept) < Cutouts.count(raw)) say("Its cutout had nothing left in the clip, so it's gone · Undo brings it back")
         publish(reload = true)
     }
 
@@ -1484,7 +1511,7 @@ class StudioViewModel(
 
     fun detach(i: Int) {
         val id = newId("d")
-        change("Detach sound") { TrackEdits.detach(it, i, id) }
+        change("Split sound") { TrackEdits.detach(it, i, id) }
         _state.update { it.copy(pick = TimelinePick.Audio(id)) }
     }
 
@@ -1510,25 +1537,41 @@ class StudioViewModel(
     fun drag(f: (StudioPlan) -> StudioPlan) {
         val h = history ?: return
         val from = dragFrom ?: h.current.also { dragFrom = it }
-        h.preview(f(from))
+        h.preview(Stack.normalize(Cutouts.clampAll(f(from))))
         publish(reload = false)
     }
 
     fun endDrag(label: String = "Trim") {
         val h = history ?: return
-        dragFrom?.let { h.settle(it, label) }
+        dragFrom?.let { from ->
+            h.settle(from, label)
+            if (Cutouts.count(h.current) < Cutouts.count(from)) say("Its cutout had nothing left in the clip, so it's gone · Undo brings it back")
+        }
         dragFrom = null
         publish(reload = true)
     }
 
-    fun pick(p: TimelinePick?) = _state.update { it.copy(pick = p) }
+    /** The row of each kind last touched: new items of that kind go near it ([Stack.placeNew]). */
+    private val lastRow = HashMap<RowKind, String>()
+
+    fun pick(p: TimelinePick?) {
+        history?.current?.let { plan ->
+            when (p) {
+                is TimelinePick.Text -> Stack.rowOf(plan, RowKind.TEXT, p.id)?.let { lastRow[RowKind.TEXT] = it }
+                is TimelinePick.Sticker -> Stack.rowOf(plan, RowKind.OVERLAYS, p.id)?.let { lastRow[RowKind.OVERLAYS] = it }
+                is TimelinePick.Layer -> Stack.rowOf(plan, RowKind.LAYERS, p.id)?.let { lastRow[RowKind.LAYERS] = it }
+                else -> {}
+            }
+        }
+        _state.update { it.copy(pick = p) }
+    }
     /** Takes back the last change; returns its name for the editor's banner. */
     fun undo(): String? = history?.undo().also { _state.update { it.copy(pick = null) }; publish(reload = true) }
     fun redo(): String? = history?.redo().also { _state.update { it.copy(pick = null) }; publish(reload = true) }
 
     /** New text, in the look of the last text the rider styled (in this Reel). */
     /** New text at the playhead, looking like the last text; [style] then sets its look (one undo step). */
-    fun addText(text: String, style: ((TextItem) -> TextItem)? = null) {
+    fun addText(text: String, style: ((TextItem) -> TextItem)? = null): String {
         val id = newTextId()
         change("Add text") { p ->
             val added = TimelineEdits.addText(p, playheadMs, text, id)
@@ -1536,23 +1579,63 @@ class StudioViewModel(
             added.copy(texts = added.texts.map { if (it.id == id) TextTools.styled(it, like).let { t -> style?.invoke(t) ?: t } else it })
         }
         _state.update { it.copy(pick = TimelinePick.Text(id)) }
+        return id
+    }
+
+    /** A text made by the Text tool and closed empty: its steps are taken back, so nothing is left behind (not even an undo step). */
+    fun dropBlankText(id: String) {
+        val h = history ?: return
+        if (dragFrom != null) endDrag("Type text")
+        if (h.current.texts.firstOrNull { it.id == id }?.text?.isBlank() != true) return
+        while (h.canUndo && h.current.texts.any { it.id == id }) h.undo()
+        _state.update { st -> st.copy(pick = st.pick.takeUnless { it == TimelinePick.Text(id) }) }
+        publish(reload = true)
     }
     fun addCaption(text: String) = change("Add caption") { TimelineEdits.addCaption(it, playheadMs, text) }
-    fun insert(b: Bit) = change("Add clip") { TimelineEdits.insert(it, b, playheadMs) }
+    fun insert(b: Bit) {
+        val key = engine.captionKey(b.momentId)
+        val full = key?.let { StudioText.load(it) }
+        val fitted = AddedClips.fit(b, full, key?.let { k -> ClipPauses.cached(k) }.orEmpty())
+        val selected = (_state.value.pick as? TimelinePick.Clip)?.index
+        // After the selected clip, or where it was filmed among the rest.
+        change("Add clip") { TimelineEdits.insertAt(it, fitted, LeftOut.position(it, fitted, selected)) }
+        // Its words not read yet: read now, and they appear as its captions when they arrive.
+        if (full == null && key != null) viewModelScope.launch {
+            runCatching { engine.readCaptions() }
+            val words = StudioText.load(key)?.takeIf { it.isNotEmpty() } ?: return@launch
+            if (history?.current?.let { p -> AddedClips.withWords(p, b.momentId, words) !== p } == true) {
+                change("Captions for the added clip") { AddedClips.withWords(it, b.momentId, words) }
+            }
+        }
+    }
 
     /** Your saved clips first, then parts of this ride (and the other rides Studio read) that aren't in the edit yet. */
     fun insertable(): List<Bit> {
-        val used = _state.value.timeline?.clips?.map { it.bit.momentId }.orEmpty().toSet()
+        val plan = history?.current ?: _state.value.timeline
         val saved = c.savedClips.clips.value.map(c.savedClips::bit)
-        return saved.filter { it.momentId !in used } + bits.filter { it.momentId !in used } + _state.value.otherBits.filter { it.momentId !in used }
+        val all = saved + bits + _state.value.otherBits
+        // Parts of a clip the Reel doesn't show count too (one clip can hold several bits).
+        return if (plan == null) all else LeftOut.of(plan, all).let { left -> saved.filter { it in left } + left.filter { it !in saved } }
     }
+
+    /** This ride's bits the Reel doesn't show, in filming order (the Add card's "Not in this reel"). */
+    fun leftOut(): List<Bit> {
+        val plan = history?.current ?: _state.value.timeline ?: return emptyList()
+        return LeftOut.of(plan, bits)
+    }
+
+    /** Clips filmed for a lean. */
+    fun leaned(momentId: String): Boolean = engine.moments.firstOrNull { it.id == momentId }?.types?.contains(com.ridetrack.telemetry.model.RideEventType.SIGNIFICANT_LEAN) == true
+
+    /** The ride's span (ms since epoch) for the Add card's strip; null without a ride. */
+    fun rideSpan(): LongRange? = engine.clips.takeIf { it.isNotEmpty() }?.let { cl -> cl.first().videoStartMillis..cl.maxOf { it.videoStartMillis + (it.durationMillis ?: 0) } }
 
     /** What the exact preview plays for [plan]: the same as the made video (the voice-over mixed in). */
     suspend fun previewInput(plan: StudioPlan): RenderInput? {
         val s = _state.value
         val cd = card ?: return null
-        val voice = s.takes.takeIf { it.isNotEmpty() }?.let { takes ->
-            withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-preview-voice.wav")) }
+        val voice = s.voiceTakes(plan).takeIf { it.isNotEmpty() }?.let { takes ->
+            withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-preview-voice.wav"), plan.sound.takes) }
         }
         return renderInput(plan, s, cd, voice)
     }
@@ -1586,6 +1669,29 @@ class StudioViewModel(
         return runCatching { StudioRenderer(c.appContext).soundMix(input, out) }.getOrNull()
     }
 
+    private var fxN = 0
+
+    /**
+     * The clips with Audio FX, their sound only, as the made video will have it, in the background
+     * (their noise, voice and fixes worked out first if they aren't yet); null file when there are none.
+     */
+    suspend fun previewFxSound(plan: StudioPlan): Pair<File?, Set<Int>> {
+        val input = previewInput(plan) ?: return null to emptySet()
+        val r = StudioRenderer(c.appContext)
+        val segs = r.fxClips(plan)
+        if (segs.isEmpty()) return null to emptySet()
+        val out = File(c.appContext.cacheDir, "studio-preview-fx-${fxN++ % 2}.m4a")
+        return runCatching { r.soundMix(input, out, fxClips = true) }.getOrNull() to segs
+    }
+
+    /** Audio FX's heavy part (noise, voice, fixes) worked out for [plan]; [progress] 0..1 while it runs. False if nothing needed it. */
+    suspend fun prepareFx(plan: StudioPlan, progress: (Float) -> Unit = {}): Boolean {
+        val input = previewInput(plan) ?: return false
+        val r = StudioRenderer(c.appContext)
+        if (r.fxReady(input)) return false
+        return runCatching { r.prepareFx(input, progress); true }.getOrDefault(false)
+    }
+
     // ---- clip tools that need the clip's pictures --------------------------------------------
 
     /** Holds the frame under the playhead for 2 s (a freeze frame, to put text on). */
@@ -1614,12 +1720,125 @@ class StudioViewModel(
             val uri = files()[seg.bit.momentId] ?: seg.bit.source?.let(Uri::parse) ?: return@launch say("Couldn't find that clip")
             say("Reversing…")
             runCatching { c.reelMaker.keepRunning { ClipMedia.reverse(c.appContext, uri, seg.inMs, seg.sourceMs) } }
-                .onSuccess { f -> change("Reverse") { ClipTools.reverse(it, i, f.path) }; say("Reversed · plays backwards in the saved video") }
+                .onSuccess { f -> change("Reverse") { ClipTools.reverse(it, i, f.path) }; say(if (seg.cutout != null) "Reversed · its cutout is off while it plays backwards" else "Reversed · plays backwards in the saved video") }
                 .onFailure { e -> c.errors.record("Studio reverse", "Couldn't reverse the clip", e); say("Couldn't reverse it") }
         }
     }
 
     fun replace(i: Int, b: Bit) = change("Replace clip") { ClipTools.replace(it, i, b) }
+
+    // ---- what's on the video ----------------------------------------------------------------
+
+    /** This Reel's overlays: speed (off, badge or gauge), lean, title card, stats card, map, the mark. */
+    private fun needsRevs(o: StudioOptions) = o.redlineLight || (o.speedBadge && o.speedDash)
+
+    fun overlays(): Overlays.Set? = _state.value.plan?.let { Overlays.of(it, _state.value.options) }
+
+    /** The title and end cards' words and look (the Title & end card sheet). */
+    fun setCards(f: (CardSet) -> CardSet) {
+        val before = Cards.back(_state.value.options)
+        setOptions { it.copy(cardSet = f(it.cardSet)) }
+        // Over the ride the title sits on the first clip; over the map or plain it's a card of its own.
+        val after = Cards.back(_state.value.options)
+        if (after != before) change("Title over: ${after.label.lowercase()}") { Cards.settle(it, after) }
+    }
+
+    /** How long the title shows (1.5–4 s). */
+    fun titleLength(ms: Long) = change("Title length") { Cards.titleLength(it, ms) }
+
+    /** Changes this Reel's overlays (undoable); on the Post page the video is made again. */
+    fun setOverlays(label: String, f: (Overlays.Set) -> Overlays.Set) {
+        val now = overlays() ?: return
+        val want = f(now)
+        if (want == now) return
+        var newOptions = _state.value.options
+        if (history != null) {
+            change(label) { p -> Overlays.apply(p, _state.value.options, want) { newId("ov") }.also { newOptions = it.second }.first }
+        } else {
+            // Outside the editor (the Post page): straight onto the Reel.
+            val (p, o) = Overlays.apply(_state.value.plan ?: return, _state.value.options, want) { newId("ov") }
+            newOptions = o
+            _state.update { it.copy(plan = p) }
+        }
+        setOptions { o -> o.copy(speedBadge = newOptions.speedBadge, speedDash = newOptions.speedDash, redlineLight = newOptions.redlineLight, cards = newOptions.cards, map = newOptions.map, watermark = newOptions.watermark, intro = newOptions.intro, outro = newOptions.outro) }
+        // The redline light and the dash's rev bar follow the engine sound: work out the revs once.
+        if (needsRevs(newOptions)) viewModelScope.launch { this@StudioViewModel.engine.analyseRevs(); refreshPreview() }
+        if (_state.value.step == StudioStep.READY) remake()
+    }
+
+    /** This Reel's overlays become the default for new Reels. */
+    fun useOverlaysForNew() {
+        val set = overlays() ?: return
+        c.studio.options = c.studio.options.copy(
+            speedBadge = set.speed == SpeedShow.BADGE || set.speed == SpeedShow.DASH, speedDash = set.speed == SpeedShow.DASH,
+            redlineLight = set.redline, cards = set.cards, map = set.map, watermark = set.mark, intro = set.title, outro = set.stats,
+        )
+        c.studio.gaugeByDefault = set.speed == SpeedShow.GAUGE
+        c.studio.leanByDefault = set.lean
+        val o = _state.value.options
+        c.studio.options = c.studio.options.copy(live = o.live, liveFields = o.liveFields, cardSet = o.cardSet)
+        c.studio.endCardByDefault = _state.value.plan?.let { Overlays.endCardOf(it) }
+    }
+
+    // ---- Adjust -------------------------------------------------------------------------------
+
+    fun adjustPresets(): List<AdjustPreset> = c.studio.adjustPresets
+
+    /** [a] saved as a preset ("Preset 1", "Preset 2"…); its name. */
+    fun saveAdjustPreset(a: Adjust): String {
+        val list = c.studio.adjustPresets
+        var n = list.size + 1
+        while (list.any { it.name == "Preset $n" }) n++
+        c.studio.adjustPresets = list + AdjustPreset("Preset $n", a)
+        return "Preset $n"
+    }
+
+    fun deleteAdjustPreset(p: AdjustPreset) { c.studio.adjustPresets = c.studio.adjustPresets.filter { it.name != p.name } }
+
+    /** A new adjustment block at the playhead, selected. */
+    fun addAdjustBlock(): String {
+        val id = newId("adj")
+        change("Add adjustment") { Adjusts.add(it, playheadMs, id) }
+        _state.update { it.copy(pick = TimelinePick.Adjust(id)) }
+        return id
+    }
+
+    /** What Adjust opened from the tray changes: the selected block, else a new block from the playhead. */
+    fun adjustTarget(): AdjustTarget {
+        val plan = _state.value.plan
+        (_state.value.pick as? TimelinePick.Adjust)?.let { return AdjustTarget.Item(it.id) }
+        // From the tray: a new block from the playhead to the end (the whole Reel at 0), made on the first change.
+        return AdjustTarget.New(newId("adj"), if (plan == null || playheadMs < 250) 0 else playheadMs)
+    }
+
+    fun duplicateAdjust(id: String) = change("Duplicate adjustment") { Adjusts.duplicate(it, id, newId("adj")) }
+
+    /** A copy of text [id] right after it, selected. */
+    fun duplicateText(id: String) {
+        val n = newTextId()
+        change("Duplicate text") { Edges.duplicateText(it, id, n) }
+        _state.update { it.copy(pick = TimelinePick.Text(n)) }
+    }
+
+    /** A copy of overlay [id] right after it, selected. */
+    fun duplicateSticker(id: String) {
+        val n = newId("s")
+        change("Duplicate overlay") { Edges.duplicateSticker(it, id, n) }
+        _state.update { it.copy(pick = TimelinePick.Sticker(n)) }
+    }
+
+    /** The live design (null = none) on this Reel. */
+    fun setLive(layout: com.ridetrack.app.share.MomentLayout?) = setOptions { Overlays.live(it, layout) }
+
+    /** A live design's detail on or off. */
+    fun toggleLiveField(f: com.ridetrack.app.share.MomentField) = setOptions { Overlays.liveField(it, f) }
+
+    /** Ride card [style] at the playhead, selected. */
+    fun addRideCard(style: com.ridetrack.app.share.ShareStyle) {
+        val id = newId("s")
+        change("Add ${style.label}") { Overlays.addCard(it, style, playheadMs, id) }
+        _state.update { it.copy(pick = TimelinePick.Sticker(id)) }
+    }
 
     // ---- styles -------------------------------------------------------------------------------
 
@@ -1639,6 +1858,53 @@ class StudioViewModel(
         change("Style \u201c${st.name}\u201d") { Styles.apply(it, st) { "st${System.currentTimeMillis() % 100_000}-${n++}" } }
         c.styles.used(st.id)
         setOptions { Styles.options(it, st) }
+    }
+
+    /**
+     * The editor's "Ask Studio to change it": what the phone understands (look, what's on the video,
+     * sound) goes on the edit at once, as one undo step; the rest goes to Gemini, which changes the
+     * cut ([reviseInEditor]). Returns a line to show, and whether the other ideas were asked for.
+     */
+    fun askChange(text: String): Pair<String, Boolean> {
+        val t = text.trim()
+        if (t.isEmpty()) return "" to false
+        val plan = history?.current ?: return "Nothing to change yet" to false
+        val styles = c.styles.styles.value
+        val u = ReelChange.understand(t, styles)
+        val done = ArrayList<String>()
+        val local = u.asks.filter { it !is ReelChange.Ask.Subtitles && it != ReelChange.Ask.PostText && it != ReelChange.Ask.OtherIdeas }
+        if (local.isNotEmpty()) {
+            val (p, o) = ReelChange.apply(plan, _state.value.options, local, styles) { newId("ch") }
+            change(local.joinToString(" · ") { it.said }) { p }
+            if (o != _state.value.options) setOptions { o }
+            done += local.map { it.said }
+        }
+        u.asks.filterIsInstance<ReelChange.Ask.Subtitles>().lastOrNull()?.let { done += "captions in ${it.lang}: on the Post page (⋯ › Subtitles)" }
+        if (ReelChange.Ask.PostText in u.asks) done += "the caption: on the Post page"
+        if (u.rest.isNotBlank()) { reviseInEditor(u.rest); done += "Gemini is changing the cut" }
+        val other = ReelChange.Ask.OtherIdeas in u.asks
+        return (done.joinToString(" · ").ifBlank { if (other) "Here are the other ideas" else "Nothing to change there. Try saying it another way." }) to other
+    }
+
+    /** The saved Reel changed elsewhere (Change it, a style update): this page follows it. */
+    fun followSaved() {
+        val id = _state.value.reelId ?: return
+        val p = c.reels.get(id) ?: return
+        if (_state.value.plan == p.plan && _state.value.options == p.options) return
+        viewModelScope.launch { open(p) }
+    }
+
+    /** This Reel back to how it was before a style update changed it, made again. */
+    fun putBackLook() {
+        val id = _state.value.reelId ?: return
+        viewModelScope.launch {
+            val was = c.reels.get(id)?.lookBefore?.let(ReelJson::read) ?: return@launch
+            c.reels.update(id) { it.copy(lookBefore = null) }
+            _state.update { it.copy(plan = was.plan, options = was.options) }
+            // persist() labels it "Edited by you"; the history shows the look it went back to.
+            remake()
+            say("Put back as it was")
+        }
     }
 
     /** Keeps this Reel's look as a new style (Styles). */
@@ -1705,8 +1971,8 @@ class StudioViewModel(
         c.appScope.launch {
             try {
                 val saved = c.reelMaker.keepRunning {
-                    val voice = s.takes.takeIf { it.isNotEmpty() }?.let { takes ->
-                        withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-export-voice.wav")) }
+                    val voice = s.voiceTakes(plan).takeIf { it.isNotEmpty() }?.let { takes ->
+                        withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-export-voice.wav"), plan.sound.takes) }
                     }
                     // Under shares/, so the share sheet can read them.
                     val dir = File(c.appContext.cacheDir, "shares/studio-exports").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
@@ -1755,7 +2021,7 @@ class StudioViewModel(
                     from = card?.let { "${it.title} · ${it.subtitle.substringBefore(" · ")}" }, rideId = rideId.takeIf { !phoneOnly },
                     atMillis = f?.startMillis ?: moment?.videoStartMillis ?: System.currentTimeMillis(), camera = moment?.camera, topKmh = f?.kmhMax,
                 )
-            }.onSuccess { say("Saved · Your Reels › Saved clips") }
+            }.onSuccess { say("Saved · Library › Saved clips") }
                 .onFailure { e -> c.errors.record("Studio saved clips", "Couldn't save the clip", e); say("Couldn't save the clip") }
         }
     }
@@ -1856,9 +2122,10 @@ class StudioViewModel(
 
     fun stopTake() = recorder.stop()
 
+    /** Deletes a voice-over take as a change (Undo brings it back); its file goes when the Reel is saved. */
     fun deleteTake(t: VoiceTake) {
-        t.file.delete()
-        _state.update { it.copy(takes = it.takes - t, timelineVersion = it.timelineVersion + 1) }
+        change("Delete voice-over") { p -> p.copy(sound = SoundLines.editTake(p.sound, t.file.name) { it.copy(deleted = true) }) }
+        _state.update { it.copy(timelineVersion = it.timelineVersion + 1) }
     }
 
     /** Captions for takes that don't have them yet (Gemini), then the video again. */
@@ -1904,8 +2171,8 @@ class StudioViewModel(
         val idx = s.work.lastIndex
         step(idx, 1)
         val baseCard = card ?: return
-        val voice = s.takes.takeIf { it.isNotEmpty() }?.let { takes ->
-            withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-voice.wav")) }
+        val voice = s.voiceTakes(plan).takeIf { it.isNotEmpty() }?.let { takes ->
+            withContext(Dispatchers.IO) { VoiceRecorder.mix(takes, plan.totalMs, File(c.appContext.cacheDir, "studio-voice.wav"), plan.sound.takes) }
         }
         val gone = plan.clips.filterNot { com.ridetrack.app.studio.storyboard.TemplateBuilder.isPlaceholder(it.bit) }.mapNotNull { it.bit.source }.distinct().filter { u -> !withContext(Dispatchers.IO) { PhoneVideos.exists(c.appContext, Uri.parse(u)) } }.toSet()
         if (gone.isNotEmpty()) {

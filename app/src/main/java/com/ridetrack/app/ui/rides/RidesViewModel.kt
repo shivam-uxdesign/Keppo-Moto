@@ -80,10 +80,24 @@ data class RidesUiState(
     /** Route-on-map pictures, once made (online). */
     val maps: Map<String, File> = emptyMap(),
     val moments: Map<String, RideMoments> = emptyMap(),
+    /** Rides under [SHORT_RIDE_M] left out of the list (0 when they're shown). */
+    val hiddenShort: Int = 0,
+    val showShort: Boolean = false,
 )
+
+/** A ride shorter than this is usually a start by mistake: the list hides it until asked. */
+const val SHORT_RIDE_M = 100.0
+
+/** The rides the list shows, and how many short ones it leaves out. Pure. */
+fun <R> splitShort(rides: List<R>, distanceM: (R) -> Double, show: Boolean): Pair<List<R>, Int> {
+    if (show) return rides to 0
+    val (short, rest) = rides.partition { distanceM(it) < SHORT_RIDE_M }
+    return rest to short.size
+}
 
 class RidesViewModel(private val c: AppContainer) : ViewModel() {
     private val filter = MutableStateFlow(RideFilter())
+    private val showShort = MutableStateFlow(false)
     private val routes = MutableStateFlow<Map<String, List<GeoPoint>>>(emptyMap())
     private val maps = MutableStateFlow<Map<String, File>>(emptyMap())
     private val requested = mutableSetOf<String>()
@@ -100,12 +114,17 @@ class RidesViewModel(private val c: AppContainer) : ViewModel() {
 
     private val pictures = combine(routes, maps, c.moments.observeCards()) { r, m, mo -> Triple(r, m, mo) }
 
-    val state: StateFlow<RidesUiState> = combine(c.rides.observeCompleted(), c.bikes.observeBikes(), filter, pictures) { rides, bikes, f, (r, m, mo) ->
+    private val filterAndShort = combine(filter, showShort) { f, sh -> f to sh }
+
+    val state: StateFlow<RidesUiState> = combine(c.rides.observeCompleted(), c.bikes.observeBikes(), filterAndShort, pictures) { rides, bikes, (f, sh), (r, m, mo) ->
         requestRoutes(rides.map { it.id })
+        val (shown, hidden) = splitShort(rides.filter { matches(it, f) }, { it.stats.distanceM }, sh)
         RidesUiState(
             loading = false,
             totalRides = rides.size,
-            groups = group(rides.filter { matches(it, f) }),
+            groups = group(shown),
+            hiddenShort = hidden,
+            showShort = sh,
             bikes = bikes,
             filter = f,
             routes = r,
@@ -116,6 +135,7 @@ class RidesViewModel(private val c: AppContainer) : ViewModel() {
 
     fun setFilter(f: RideFilter) = filter.update { f }
     fun clearFilters() = filter.update { RideFilter() }
+    fun setShowShort(show: Boolean) = showShort.update { show }
 
     private fun matches(ride: Ride, f: RideFilter, zone: ZoneId = ZoneId.systemDefault()): Boolean {
         val day = Instant.ofEpochMilli(ride.startTimeMillis).atZone(zone).toLocalDate()

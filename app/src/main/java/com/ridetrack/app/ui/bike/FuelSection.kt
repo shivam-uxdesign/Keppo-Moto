@@ -7,27 +7,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.ridetrack.app.fuel.FillUpDialog
 import com.ridetrack.app.fuel.Fuel
 import com.ridetrack.app.ui.components.RtCard
-import com.ridetrack.app.ui.components.SecondaryButton
 import com.ridetrack.app.ui.components.SectionHeader
 import com.ridetrack.app.ui.format.Format
 import com.ridetrack.app.ui.theme.RtColors
@@ -40,14 +32,21 @@ import java.util.Locale
  * switch to read the card SMS at petrol pumps (off by default; asks for SMS access when on).
  */
 @Composable
-fun FuelSection(bike: Bike, fuel: BikeFuel, vm: BikesViewModel) {
-    var adding by remember { mutableStateOf(false) }
+fun FuelSection(bike: Bike, fuel: BikeFuel, vm: BikesViewModel, adding: Boolean, onAdding: (Boolean) -> Unit) {
     val smsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         vm.setReadSms(granted)
     }
     val m = fuel.mileage[bike.id]
     val fills = fuel.fills[bike.id].orEmpty()
-    SectionHeader("Fuel · ${bike.displayName}")
+    val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
+    SectionHeader("Fuel") {
+        Text(
+            "All fills" + fuel.prompts[bike.id].orEmpty().size.let { if (it > 0) " · $it to check" else "" },
+            style = RtType.button,
+            color = RtColors.Primary,
+            modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { nav(com.ridetrack.app.ui.nav.Routes.fuel(bike.id)) }.padding(vertical = 6.dp, horizontal = 4.dp),
+        )
+    }
     RtCard {
         val kmpl = m?.kmPerLitre
         Text(
@@ -85,12 +84,6 @@ fun FuelSection(bike: Bike, fuel: BikeFuel, vm: BikesViewModel) {
                 TextButton(onClick = { vm.deleteFill(f.id) }) { Text("Remove", color = RtColors.TextSecondary) }
             }
         }
-        val nav = com.ridetrack.app.ui.nav.LocalNavigate.current
-        TextButton(onClick = { nav(com.ridetrack.app.ui.nav.Routes.fuel(bike.id)) }) {
-            Text("See all fuel" + fuel.prompts[bike.id].orEmpty().size.let { if (it > 0) " · $it to check" else "" }, color = RtColors.Primary)
-        }
-        Spacer(Modifier.height(4.dp))
-        SecondaryButton("Add fill-up", { adding = true }, icon = Icons.Outlined.Add)
         HorizontalDivider(color = RtColors.Outline.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 10.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
@@ -117,9 +110,9 @@ fun FuelSection(bike: Bike, fuel: BikeFuel, vm: BikesViewModel) {
             price = fuel.lastPrice,
             onSave = { litres, amount, price ->
                 vm.addFill(bike.id, litres, amount, price)
-                adding = false
+                onAdding(false)
             },
-            onDismiss = { adding = false },
+            onDismiss = { onAdding(false) },
         )
     }
 }

@@ -127,6 +127,11 @@ object TrackEdits {
     fun hideText(plan: StudioPlan, id: String, hidden: Boolean) = plan.copy(texts = plan.texts.map { if (it.id == id) it.copy(hidden = hidden) else it })
     fun hideSticker(plan: StudioPlan, id: String, hidden: Boolean) = plan.copy(stickers = plan.stickers.map { if (it.id == id) it.copy(hidden = hidden) else it })
 
+    /** A whole track hidden or shown (its eye on the timeline). */
+    fun hideAllTexts(plan: StudioPlan, hidden: Boolean) = plan.copy(texts = plan.texts.map { it.copy(hidden = hidden) })
+    fun hideAllStickers(plan: StudioPlan, hidden: Boolean) = plan.copy(stickers = plan.stickers.map { it.copy(hidden = hidden) })
+    fun hideAllLayers(plan: StudioPlan, hidden: Boolean) = plan.copy(layers = plan.layers.map { it.copy(hidden = hidden) })
+
     // ---- sound -------------------------------------------------------------------------------
 
     private fun clip(plan: StudioPlan, i: Int): ClipSegment? = (plan.segments.getOrNull(i) as? ClipSegment)?.takeIf { !it.tail }
@@ -338,6 +343,6 @@ object TrackEdits {
         }
         val stickers = plan.stickers.mapNotNull { s -> if (s.startMs >= total - 250) null else s.copy(endMs = minOf(s.endMs, total)) }
         val redlines = plan.redlines.filter { it.startMs < total }.map { it.copy(endMs = minOf(it.endMs, total)) }
-        return plan.copy(layers = layers, audio = audio, markers = plan.markers.filter { it.atMs <= total }, stickers = stickers, redlines = redlines)
+        return plan.copy(layers = layers, audio = audio, markers = plan.markers.filter { it.atMs <= total }, stickers = stickers, redlines = redlines, adjusts = Adjusts.clamp(plan))
     }
 }

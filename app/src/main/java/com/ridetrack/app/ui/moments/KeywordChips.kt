@@ -40,9 +40,18 @@ import com.ridetrack.app.ui.theme.RtType
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun KeywordChips(list: List<MomentKeyword>?, recent: List<String>, onRemove: (String) -> Unit, onAdd: (String) -> Unit) {
+fun KeywordChips(
+    list: List<MomentKeyword>?,
+    recent: List<String>,
+    onRemove: (String) -> Unit,
+    onAdd: (String) -> Unit,
+    /** Only these kinds (null: all); the add chip shows only when [addLabel] is set. */
+    kinds: Set<MomentKeyword.Kind>? = null,
+    addLabel: String? = "Keyword",
+) {
     var adding by remember { mutableStateOf(false) }
-    val shown = MomentKeywords.shown(list.orEmpty())
+    val all = MomentKeywords.shown(list.orEmpty())
+    val shown = if (kinds == null) all else all.filter { it.kind in kinds }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         shown.forEach { k ->
             val color = keywordColor(k.kind)
@@ -58,13 +67,13 @@ fun KeywordChips(list: List<MomentKeyword>?, recent: List<String>, onRemove: (St
                 )
             }
         }
-        Row(
+        if (addLabel != null) Row(
             Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.10f)).clickable(role = Role.Button) { adding = true }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Rounded.Add, null, tint = Color.White, modifier = Modifier.size(14.dp))
-            Text(if (list == null) " Keyword (working them out…)" else " Keyword", style = RtType.caption, color = Color.White)
+            Text(if (list == null) " $addLabel (working them out…)" else " $addLabel", style = RtType.caption, color = Color.White)
         }
     }
     if (adding) {
@@ -75,7 +84,7 @@ fun KeywordChips(list: List<MomentKeyword>?, recent: List<String>, onRemove: (St
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(text, { text = it.take(40) }, placeholder = { Text("e.g. Tunnel, Night ride, Bloopers") }, singleLine = true)
-                    val picks = recent.filter { r -> shown.none { it.key == r.lowercase() } }.take(8)
+                    val picks = recent.filter { r -> all.none { it.key == r.lowercase() } }.take(8)
                     if (picks.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         picks.forEach { p ->
                             Text(

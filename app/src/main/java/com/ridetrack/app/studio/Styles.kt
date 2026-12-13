@@ -14,6 +14,11 @@ data class StudioStyle(
     val base: Vibe,
     val builtIn: Boolean = false,
     val favourite: Boolean = false,
+    /**
+     * Built-in: which version of it the app ships (raise it when a built-in style is improved). On a
+     * rider's change to a built-in, the version it was changed from. Unused on the rider's own styles.
+     */
+    val version: Int = 1,
     /** A line saying what it's like ("night ride, neon, punchy"). */
     val about: String = "",
     // Captions and text presets
@@ -35,23 +40,20 @@ data class StudioStyle(
     val punchIn: Boolean = false,
     // Colour on top of the base's look (or instead of it)
     val color: ClipColor = ClipColor(),
-    // Ride overlays
-    val speedBadge: Boolean = true,
-    val speedSticker: Boolean = false,
-    val leanSticker: Boolean = false,
-    val map: Boolean = true,
-    // Intro and outro cards
-    val intro: Boolean = false,
-    val outro: Boolean = true,
+    // Graphics (speed, lean, title and stats cards, map, the mark) aren't part of a style: they're
+    // overlays, chosen in one place (Style › On the video).
     // Sound
     val duck: Boolean = true,
     val cleanVoice: Boolean = false,
-    // Marks
-    val watermark: Boolean = true,
     /** Your brand kit (logo, handle, font) on the piece. */
     val brand: Boolean = false,
     /** The style's colour (ARGB); null = its own. */
     val accent: Int? = null,
+    /**
+     * The title goes behind the rider on the first clip: after a Reel is made, Studio looks for the
+     * rider there and offers it (never puts it in on its own).
+     */
+    val titleBehind: Boolean = false,
 ) {
     /** In words, for Gemini choosing among the rider's styles. */
     fun describe(): String = buildString {
@@ -80,25 +82,51 @@ object Styles {
     val builtIns: List<StudioStyle> = listOf(
         // In the order the style swipe goes: Clean, Cinematic, Bold, Playful, Film, Editorial, Native.
         StudioStyle("vlog", "Clean", Vibe.VLOG, builtIn = true, about = "calm and precise, your voice leads"),
-        StudioStyle("cine", "Cinematic", Vibe.CINE, builtIn = true, about = "slow, wide, film title", pace = 1.3f, speedBadge = true),
+        StudioStyle("cine", "Cinematic", Vibe.CINE, builtIn = true, about = "slow, wide, film title", pace = 1.3f),
         StudioStyle("hype", "Bold", Vibe.HYPE, builtIn = true, about = "poster-size words, hard cuts", pace = 0.8f, punchIn = true),
         StudioStyle("chill", "Playful", Vibe.CHILL, builtIn = true, about = "friendly, round, a little pop", pace = 1.15f),
         StudioStyle("film", "Film", Vibe.FILM, builtIn = true, about = "analog, warm, shot on film", pace = 1.15f),
         StudioStyle("editorial", "Editorial", Vibe.EDITORIAL, builtIn = true, about = "printed, crafted, magazine"),
-        StudioStyle("native", "Native", Vibe.NATIVE, builtIn = true, about = "like Instagram's own editor", speedBadge = false, map = false, outro = false, watermark = false),
+        StudioStyle("native", "Native", Vibe.NATIVE, builtIn = true, about = "like Instagram's own editor"),
         StudioStyle("speedtrap", "Speedtrap", Vibe.SPEEDTRAP, builtIn = true, about = "the bike's dash, the redline lights up", pace = 0.9f),
     )
 
-    /** The options a style sets (look, cards, overlays, marks). */
+    /**
+     * The options a style sets: its look only (base, colour, brand kit). What's on the video (speed,
+     * map, stats, title, the mark) is the rider's, per Reel and as their default, never the style's.
+     */
     fun options(o: StudioOptions, s: StudioStyle): StudioOptions =
-        o.copy(vibe = s.base, intro = s.intro, outro = s.outro, map = s.map, watermark = s.watermark, speedBadge = s.speedBadge, brand = s.brand, accent = s.accent)
+        o.copy(vibe = s.base, brand = s.brand, accent = s.accent, styleId = s.id, styleVersion = s.version)
+
+    /** The built-in style with [v]'s look (what a Reel made before styles were kept counts as). */
+    fun builtInFor(v: Vibe): StudioStyle? = builtIns.firstOrNull { it.base == v }
+
+    /**
+     * The Reels made in [s]: the ones that kept its id, and for a built-in also the older Reels in
+     * its look that kept no style. Recently deleted ones aren't counted.
+     */
+    fun reelsOf(s: StudioStyle, reels: List<ReelProject>): List<ReelProject> = reels.filter { r ->
+        r.deletedAt == null && (r.options.styleId == s.id || (r.options.styleId == null && s.builtIn && builtInFor(r.vibe)?.id == s.id))
+    }
+
+    /** [s] differs from its built-in original (ignoring favourite and the version it came from). */
+    fun edited(s: StudioStyle): Boolean {
+        val o = builtIns.firstOrNull { it.id == s.id } ?: return false
+        return s.copy(favourite = o.favourite, version = o.version) != o
+    }
+
+    /** The rider changed built-in [s] and the app has since shipped a newer original. */
+    fun originalUpdated(s: StudioStyle): Boolean {
+        val o = builtIns.firstOrNull { it.id == s.id } ?: return false
+        return edited(s) && o.version > s.version
+    }
 
     /**
      * [plan] in style [s]: its captions, text, transitions, pace, camera, colour, stickers and
      * sound. [newId] names new stickers.
      */
     fun apply(plan: StudioPlan, s: StudioStyle, newId: () -> String): StudioPlan {
-        var p = plan.copy(vibe = s.base, captionLook = s.captions.copy(english = s.captions.english || plan.captionLook.english), mix = plan.mix.copy(duck = s.duck, cleanVoice = s.cleanVoice))
+        var p = plan.copy(vibe = s.base, captionLook = s.captions.copy(english = s.captions.english || plan.captionLook.english), mix = plan.mix.copy(duck = s.duck, cleanVoice = s.cleanVoice), offerBehind = s.titleBehind)
         // Text presets onto the timeline's text.
         p = p.copy(texts = p.texts.map { it.copy(look = s.textLook, color = s.textColor, animIn = s.textIn, animOut = s.textOut, font = s.textFont, size = s.textSize, y = s.textY ?: it.y) })
         // Pace: riding shots (no words) longer or shorter, within their clip.
@@ -121,12 +149,7 @@ object Styles {
         // Colour and the camera.
         p = p.copy(segments = p.segments.map { seg -> if (seg is ClipSegment && !seg.tail) seg.copy(color = s.color) else seg })
         if (s.punchIn) p.segments.indices.forEach { i -> (p.segments[i] as? ClipSegment)?.takeIf { it.frame.isEmpty() && it.lines.isNotEmpty() && !it.tail }?.let { p = ClipTools.punchIn(p, i) } }
-        // Live ride stickers, once.
-        var stickers = p.stickers.filter { (it.kind != StickerKind.SPEED || s.speedSticker) && (it.kind != StickerKind.LEAN || s.leanSticker) }
-        p = p.copy(stickers = stickers)
-        if (s.speedSticker && stickers.none { it.kind == StickerKind.SPEED }) p = TextTools.addSticker(p, StickerKind.SPEED, 0, newId())
-        stickers = p.stickers
-        if (s.leanSticker && stickers.none { it.kind == StickerKind.LEAN }) p = TextTools.addSticker(p, StickerKind.LEAN, 0, newId())
+        // Speed and lean stickers are the rider's (On the video), not the style's: left as they are.
         return TimelineEdits.normalize(p)
     }
 
@@ -144,8 +167,7 @@ object Styles {
             transition = common, everyCut = clips.size > 2 && transitions.size == clips.size - 1 && transitions.all { it == common },
             punchIn = clips.any { c -> c.frame.size >= 3 && c.frame.any { it.zoom > 1.05f } },
             color = clips.map { it.color }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: ClipColor(),
-            speedBadge = o.speedBadge, speedSticker = plan.stickers.any { it.kind == StickerKind.SPEED }, leanSticker = plan.stickers.any { it.kind == StickerKind.LEAN },
-            map = o.map, intro = o.intro, outro = o.outro, duck = plan.mix.duck, cleanVoice = plan.mix.cleanVoice, watermark = o.watermark, brand = o.brand, accent = o.accent,
+            duck = plan.mix.duck, cleanVoice = plan.mix.cleanVoice, brand = o.brand, accent = o.accent,
         )
     }
 
@@ -167,34 +189,33 @@ object Styles {
         StylePart.CAPTIONS -> s.copy(captions = original.captions)
         StylePart.TEXT -> s.copy(
             textLook = original.textLook, textColor = original.textColor, textIn = original.textIn, textOut = original.textOut,
-            textFont = original.textFont, textSize = original.textSize, textY = original.textY,
+            textFont = original.textFont, textSize = original.textSize, textY = original.textY, titleBehind = original.titleBehind,
         )
         StylePart.TRANSITIONS -> s.copy(transition = original.transition, everyCut = original.everyCut)
         StylePart.PACE -> s.copy(pace = original.pace)
         StylePart.CAMERA -> s.copy(punchIn = original.punchIn)
         StylePart.COLOUR -> s.copy(color = original.color, accent = original.accent)
-        StylePart.OVERLAYS -> s.copy(speedBadge = original.speedBadge, speedSticker = original.speedSticker, leanSticker = original.leanSticker, map = original.map, intro = original.intro, outro = original.outro, watermark = original.watermark, brand = original.brand)
+        StylePart.OVERLAYS -> s.copy(brand = original.brand)
         StylePart.SOUND -> s.copy(duck = original.duck, cleanVoice = original.cleanVoice)
     }
 }
 
 /** The parts of a style, one screen each in the style editor. */
-enum class StylePart(val label: String) { CAPTIONS("Captions"), TEXT("Text"), TRANSITIONS("Transitions"), PACE("Pace"), CAMERA("Camera"), COLOUR("Colour"), OVERLAYS("Overlays"), SOUND("Sound") }
+enum class StylePart(val label: String) { CAPTIONS("Captions"), TEXT("Text"), TRANSITIONS("Transitions"), PACE("Pace"), CAMERA("Camera"), COLOUR("Colour"), OVERLAYS("Brand kit"), SOUND("Sound") }
 
 /** Styles ↔ JSON (saved, backed up, shared as a code). Pure, unit-tested. */
 object StyleJson {
     private const val CODE = "KEPPO-STYLE:"
 
     fun write(s: StudioStyle): JSONObject = JSONObject()
-        .put("id", s.id).put("name", s.name).put("base", s.base.name).put("fav", s.favourite).put("about", s.about)
+        .put("id", s.id).put("name", s.name).put("base", s.base.name).put("fav", s.favourite).put("about", s.about).put("version", s.version)
         .put("captions", LookJson.caption(s.captions))
         .put("textLook", s.textLook.name).put("textColor", s.textColor ?: JSONObject.NULL).put("textIn", s.textIn.name).put("textOut", s.textOut.name)
         .put("textFont", s.textFont.name).put("textSize", s.textSize.toDouble()).put("textY", s.textY?.toDouble() ?: JSONObject.NULL)
         .put("transition", s.transition.kind.name).put("transitionLength", s.transition.length.name).put("transitionMs", s.transition.customMs ?: JSONObject.NULL).put("everyCut", s.everyCut)
         .put("pace", s.pace.toDouble()).put("punchIn", s.punchIn)
         .put("color", JSONObject().put("exp", s.color.exposure.toDouble()).put("con", s.color.contrast.toDouble()).put("sat", s.color.saturation.toDouble()).put("warm", s.color.warmth.toDouble()).put("look", s.color.look))
-        .put("speedBadge", s.speedBadge).put("speedSticker", s.speedSticker).put("leanSticker", s.leanSticker).put("map", s.map)
-        .put("intro", s.intro).put("outro", s.outro).put("duck", s.duck).put("clean", s.cleanVoice).put("watermark", s.watermark).put("brand", s.brand).put("accent", s.accent ?: JSONObject.NULL)
+        .put("duck", s.duck).put("clean", s.cleanVoice).put("brand", s.brand).put("accent", s.accent ?: JSONObject.NULL).put("titleBehind", s.titleBehind)
 
     fun read(o: JSONObject): StudioStyle? = runCatching {
         val base = Vibe.entries.firstOrNull { it.name == o.optString("base") } ?: Vibe.HYPE
@@ -202,6 +223,7 @@ object StyleJson {
         val col = o.optJSONObject("color")
         StudioStyle(
             id = o.getString("id"), name = o.optString("name").ifBlank { "My style" }.take(40), base = base, favourite = o.optBoolean("fav"), about = o.optString("about").take(120),
+            version = o.optInt("version", 1),
             captions = LookJson.caption(cap),
             textLook = TextLook.entries.firstOrNull { it.name == o.optString("textLook") } ?: TextLook.STYLE,
             textColor = if (o.isNull("textColor") || !o.has("textColor")) null else o.getInt("textColor"),
@@ -219,10 +241,10 @@ object StyleJson {
             pace = o.optDouble("pace", 1.0).toFloat().coerceIn(0.6f, 1.5f),
             punchIn = o.optBoolean("punchIn"),
             color = col?.let { ClipColor(it.optDouble("exp", 0.0).toFloat(), it.optDouble("con", 0.0).toFloat(), it.optDouble("sat", 0.0).toFloat(), it.optDouble("warm", 0.0).toFloat(), it.optBoolean("look", true)) } ?: ClipColor(),
-            speedBadge = o.optBoolean("speedBadge", true), speedSticker = o.optBoolean("speedSticker"), leanSticker = o.optBoolean("leanSticker"),
-            map = o.optBoolean("map", true), intro = o.optBoolean("intro"), outro = o.optBoolean("outro", true),
-            duck = o.optBoolean("duck", true), cleanVoice = o.optBoolean("clean"), watermark = o.optBoolean("watermark", true), brand = o.optBoolean("brand"),
+            // Older styles also held speedBadge/speedSticker/leanSticker/map/intro/outro/watermark: ignored now.
+            duck = o.optBoolean("duck", true), cleanVoice = o.optBoolean("clean"), brand = o.optBoolean("brand"),
             accent = if (o.isNull("accent") || !o.has("accent")) null else o.getInt("accent"),
+            titleBehind = o.optBoolean("titleBehind"),
         )
     }.getOrNull()
 
@@ -258,7 +280,7 @@ object StyleJson {
     }.getOrNull()
 
     /** What Gemini is asked to fill in for a style. */
-    const val SCHEMA = """{"name":"short name","about":"a few words","base":"HYPE|CINE|CHILL|VLOG|FILM|EDITORIAL|NATIVE|SPEEDTRAP","captions":{"kind":"STYLE|PUNCH|SERIF|LABEL|CHAT|PLAIN|CLEAN|TYPE|STRIP|DASH","size":1.0,"karaoke":true},"textLook":"STYLE|PLAIN|OUTLINE|BOX|HAND","textColor":-10496,"textIn":"FADE|POP|TYPE|SLIDE|BOUNCE|NONE","textOut":"FADE|POP|TYPE|SLIDE|BOUNCE|NONE","transition":"STYLE|CUT|FADE|FLASH|ZOOM|WHIP|SLASH|SHUTTER|SUN|CARD|DIP|ZOOM_THROUGH|LIGHT_LEAK|TACH|GEAR|VISOR|MIRROR|EXHAUST|BLIP|SPLIT|BLUR|LUMA","transitionLength":"SHORT|NORMAL|LONG","everyCut":false,"pace":1.0,"punchIn":false,"color":{"exp":0.0,"con":0.0,"sat":0.0,"warm":0.0,"look":true},"speedBadge":true,"speedSticker":false,"leanSticker":false,"map":true,"intro":false,"outro":true,"duck":true}"""
+    const val SCHEMA = """{"name":"short name","about":"a few words","base":"HYPE|CINE|CHILL|VLOG|FILM|EDITORIAL|NATIVE|SPEEDTRAP","captions":{"kind":"STYLE|PUNCH|SERIF|LABEL|CHAT|PLAIN|CLEAN|TYPE|STRIP|DASH","size":1.0,"karaoke":true},"textLook":"STYLE|PLAIN|OUTLINE|BOX|HAND","textColor":-10496,"textIn":"FADE|POP|TYPE|SLIDE|BOUNCE|NONE","textOut":"FADE|POP|TYPE|SLIDE|BOUNCE|NONE","transition":"STYLE|CUT|FADE|FLASH|ZOOM|WHIP|SLASH|SHUTTER|SUN|CARD|DIP|ZOOM_THROUGH|LIGHT_LEAK|TACH|GEAR|VISOR|MIRROR|EXHAUST|BLIP|SPLIT|BLUR|LUMA","transitionLength":"SHORT|NORMAL|LONG","everyCut":false,"pace":1.0,"punchIn":false,"color":{"exp":0.0,"con":0.0,"sat":0.0,"warm":0.0,"look":true},"duck":true}"""
 
     /** Asks Gemini for a style from the rider's words. */
     fun wordsPrompt(words: String): String =

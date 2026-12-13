@@ -52,7 +52,7 @@ class LiveTimeline {
     }
 
     fun audio(wallMicros: Long): Long? {
-        if (base < 0 || pausedAt >= 0 || wallMicros < audioFrom) return null
+        if (base < 0 || pausedAt >= 0 || !inSound(wallMicros, lastAudio)) return null
         val pts = maxOf(wallMicros - base - shift, lastAudio + 1)
         lastAudio = pts
         return pts
@@ -60,9 +60,33 @@ class LiveTimeline {
 
     /** The second sound track (the engine mic): on the same timeline as [audio], so the two line up. */
     fun extra(wallMicros: Long): Long? {
-        if (base < 0 || pausedAt >= 0 || wallMicros < audioFrom) return null
+        if (base < 0 || pausedAt >= 0 || !inSound(wallMicros, lastExtra)) return null
         val pts = maxOf(wallMicros - base - shift, lastExtra + 1)
         lastExtra = pts
         return pts
     }
+
+    /**
+     * Each track's first sound is the frame that holds the first picture's moment, written at 0;
+     * see [soundFrom]. (A file's first sound sample always plays at its start: a track starting
+     * a little after 0 kept that offset next to the picture but lost it in the engine's own file,
+     * so the two sounds were 0–43 ms apart: 4 Dec.)
+     */
+    private fun inSound(wallMicros: Long, last: Long): Boolean =
+        wallMicros >= audioFrom || (last < 0 && wallMicros > audioFrom - AAC_FRAME_MICROS)
+}
+
+/** One AAC frame: 1024 samples at 44.1 kHz, rounded up (µs). */
+const val AAC_FRAME_MICROS = 23_300L
+
+/**
+ * A clip's sound from [baseMicros] (its first picture): from the frame that holds that moment,
+ * so every sound file of the clip starts on the same sample and plays at 0. The sound may lead
+ * the picture by less than a frame (23 ms), the same in every file.
+ */
+fun soundFrom(samples: List<EncodedSample>, baseMicros: Long): List<EncodedSample> {
+    val i = samples.indexOfFirst { it.wallMicros >= baseMicros }
+    if (i < 0) return samples.lastOrNull()?.takeIf { it.wallMicros > baseMicros - AAC_FRAME_MICROS }?.let { listOf(it) } ?: emptyList()
+    val from = if (i > 0 && samples[i].wallMicros > baseMicros && samples[i - 1].wallMicros > baseMicros - AAC_FRAME_MICROS) i - 1 else i
+    return samples.subList(from, samples.size)
 }

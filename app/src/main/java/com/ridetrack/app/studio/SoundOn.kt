@@ -48,7 +48,7 @@ object SoundOn {
 
     /**
      * [plan] as a Sound on piece: each clip's voice muted where its engine sound ([engine]: moment
-     * id → file) plays instead, nothing ducked, no captions, and the speed on screen.
+     * id → file) plays instead, nothing ducked, and no captions. Speed on screen is an overlay, chosen in On the video.
      */
     fun apply(plan: StudioPlan, engine: Map<String, String>, newId: () -> String): StudioPlan {
         var p = plan.copy(
@@ -56,7 +56,6 @@ object SoundOn {
             mix = plan.mix.copy(duck = false),
         )
         if (engine.isNotEmpty()) p = TrackEdits.addEngine(p, engine, newId, volume = 1f)
-        if (p.stickers.none { it.kind == StickerKind.SPEED }) p = TextTools.addSticker(p, StickerKind.SPEED, 0, newId())
         return p
     }
 }

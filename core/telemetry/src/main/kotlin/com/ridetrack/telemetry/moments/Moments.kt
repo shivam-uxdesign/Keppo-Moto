@@ -87,6 +87,9 @@ class MomentPlanner(
     /** Where the clip being filmed starts (including its look-back), or null. */
     val pendingStartMillis: Long? get() = pending?.startMillis
 
+    /** What set off the clip being filmed (voice, a rev, braking…); empty when none is. */
+    val pendingTypes: Set<RideEventType> get() = pending?.types.orEmpty()
+
     /**
      * [episodeEndMillis] = when the detector reported the event (the episode's end).
      * Returns true when the event landed inside the clip already being filmed (a chain).

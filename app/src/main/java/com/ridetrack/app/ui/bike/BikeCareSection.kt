@@ -49,10 +49,18 @@ fun BikeCareSection(
     onSave: (CareItem) -> Unit,
     onDelete: (String) -> Unit,
     onDone: (CareItem) -> Unit,
+    onUndo: (CareItem) -> Unit = {},
 ) {
     var editing by remember { mutableStateOf<CareItem?>(null) }
     var adding by remember { mutableStateOf(false) }
-    SectionHeader("Bike care · ${bike.displayName}")
+    SectionHeader("Care") {
+        Text(
+            "Add reminder",
+            style = RtType.button,
+            color = RtColors.Primary,
+            modifier = Modifier.clickable(role = Role.Button) { adding = true }.padding(vertical = 6.dp, horizontal = 4.dp),
+        )
+    }
     RtCard {
         if (odometerKm == null) {
             Text(
@@ -67,14 +75,15 @@ fun BikeCareSection(
         }
         care.forEachIndexed { i, st ->
             if (i > 0) HorizontalDivider(color = RtColors.Outline.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 10.dp))
-            Column(Modifier.clickable(role = Role.Button) { editing = st.item }) {
-                CareRow(st) {
-                    TextButton(onClick = { onDone(st.item) }) { Text("Done", color = RtColors.Primary) }
-                }
+            // Tap the ring when it's done; tap the rest to change the reminder.
+            Column(Modifier.clickable(role = Role.Button, onClickLabel = "Edit reminder") { editing = st.item }) {
+                CareRow(st, onDone = { onDone(st.item) }, onUndo = { onUndo(st.item) })
             }
         }
-        Spacer(Modifier.height(12.dp))
-        SecondaryButton("Add reminder", { adding = true }, icon = Icons.Outlined.Add)
+        if (care.isEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            SecondaryButton("Add reminder", { adding = true }, icon = Icons.Outlined.Add)
+        }
     }
     if (adding || editing != null) {
         CareDialog(

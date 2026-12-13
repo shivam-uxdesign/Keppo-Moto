@@ -28,26 +28,30 @@ import com.ridetrack.app.RideTrackApp
 import com.ridetrack.app.transcribe.FirebaseTranscriber
 import com.ridetrack.app.transcribe.GeminiQuota
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 
 /**
  * After a ride: reads what was said, asks Gemini what to make, says so in a notification and
- * makes the top suggestion, so it's waiting in Your Reels. Runs as soon as the ride ends when the
+ * makes the top suggestion, so it's waiting in the Library. Runs as soon as the ride ends when the
  * battery is above half; below that it waits for Wi-Fi (or any network, if the rider allows).
  */
 class AfterRideWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = (applicationContext as RideTrackApp).container
         val rideId = inputData.getString(RIDE) ?: return Result.success()
+        // "Make Reels without them": straight on, without reading the clips still waiting, and the top 3 made.
+        val now = inputData.getBoolean(NOW, false)
         // Automatic ideas and Reels are Pro (free riders make their weekly Reel themselves).
-        if (!c.studio.autoSuggest || !c.entitlements.isPro || !c.aiConsent.isGiven) return Result.success()
+        if ((!c.studio.autoSuggest && !now) || !c.entitlements.isPro || !c.aiConsent.isGiven) return Result.success()
         val engine = StudioEngine(c, rideId)
         if (engine.load() != null || engine.bits.size < 2) return Result.success()
         // Already suggested (Studio was opened first): nothing to do.
         if (engine.loadPlan() != null) return Result.success()
         return try {
-            if (c.transcripts.available && c.studio.options.captions) {
+            if (!now && c.transcripts.available && c.studio.options.captions) {
                 val read = engine.readCaptions()
                 if (read.unreachable != null) return retryOrGiveUp(c)
             }
@@ -65,13 +69,14 @@ class AfterRideWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     // What's in the new clips, so search finds it (while Gemini's allowance lasts).
                     runCatching { ClipSeen.look(c, engine.clips, limit = 24) }
                     val pieces = engine.pieces(r.scripts)
-                    // The top 3: a long reel, the best moment and your story, each from its own card.
+                    // The top slots: a long reel, the best moment and your story; only the first is made by itself.
                     val fs = engine.footage().associateBy { it.momentId }
                     val talks = { sc: Script ->
                         sc.sections.any { sec -> sec.shots.any { sh -> fs[sh.clip]?.lines?.any { l -> l.startMs < sh.outMs && l.endMs > sh.inMs } == true } }
                     }
                     val groups = IdeaGroups.group(pieces) { it.script }
-                    val top = if (c.studio.autoMakeTop) TopSlots.pick(groups, { it.script }, talks) else emptyList()
+                    // Only the best one is made by itself; the rest wait as ideas to open and change first.
+                    val top = if (c.studio.autoMakeTop || now) TopSlots.pick(groups, { it.script }, talks).take(1) else emptyList()
                     // Each active series looks for its episodes in the ride (one Gemini request each).
                     val found = SeriesWork.find(c, engine, rideId).filter { it.episodes.isNotEmpty() }
                     notifyReady(
@@ -144,6 +149,7 @@ class AfterRideWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
     companion object {
         private const val RIDE = "ride"
+        private const val NOW = "now"
         private const val CHANNEL = "studio_ready"
         private const val MAKE_WAIT_MS = 9 * 60_000L
 
@@ -151,18 +157,37 @@ class AfterRideWorker(context: Context, params: WorkerParameters) : CoroutineWor
          * After [rideId] ends: straight away above 50% battery, otherwise on Wi-Fi (or any network
          * when the rider allows mobile data).
          */
-        fun schedule(context: Context, rideId: String, delayMs: Long = 0L) {
+        fun schedule(context: Context, rideId: String, delayMs: Long = 0L, now: Boolean = false) {
             val c = (context.applicationContext as RideTrackApp).container
-            if (!c.studio.autoSuggest || !c.entitlements.isPro || !c.aiConsent.isGiven) return
+            if ((!c.studio.autoSuggest && !now) || !c.entitlements.isPro || !c.aiConsent.isGiven) return
             val battery = context.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
-            val network = if (battery > 50 || c.studio.autoMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED
+            val network = if (now || battery > 50 || c.studio.autoMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED
             val req = OneTimeWorkRequestBuilder<AfterRideWorker>()
-                .setInputData(workDataOf(RIDE to rideId))
+                .setInputData(workDataOf(RIDE to rideId, NOW to now))
+                .addTag(TAG)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork("studio-after-ride-$rideId", ExistingWorkPolicy.REPLACE, req)
         }
+
+        private const val TAG = "studio-after-ride"
+
+        /** Changes whenever any ride's after-ride job starts, waits or ends (so Studio's card follows it). */
+        fun jobs(context: Context): kotlinx.coroutines.flow.Flow<List<androidx.work.WorkInfo.State>> =
+            WorkManager.getInstance(context).getWorkInfosByTagFlow(TAG).map { l -> l.map { it.state } }.distinctUntilChanged()
+
+        /** The ride already has ideas (a saved plan). */
+        fun hasIdeas(context: Context, rideId: String): Boolean = java.io.File(java.io.File(context.filesDir, "studio-plans"), "$rideId.json").isFile
+
+        /** What the ride's after-ride job is doing: running, waiting to run, or nothing. */
+        fun state(context: Context, rideId: String): androidx.work.WorkInfo.State? = runCatching {
+            WorkManager.getInstance(context).getWorkInfosForUniqueWork("studio-after-ride-$rideId").get().map { it.state }
+                .firstOrNull { it == androidx.work.WorkInfo.State.RUNNING || it == androidx.work.WorkInfo.State.ENQUEUED || it == androidx.work.WorkInfo.State.BLOCKED }
+        }.getOrNull()
+
+        /** The ride's after-ride job is running or waiting to. */
+        fun pending(context: Context, rideId: String): Boolean = state(context, rideId) != null
     }
 }

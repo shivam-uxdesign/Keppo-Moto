@@ -61,7 +61,7 @@ object Readiness {
             i.gps == GpsReadiness.DISABLED -> ReadyCheck(
                 "GPS", CheckState.PROBLEM, "Location is off", "Speed, distance and the route need it.", "Turn on location", ReadyFix.LOCATION_SETTINGS,
             )
-            else -> ReadyCheck("GPS", CheckState.PROBLEM, "This phone has no GPS", "Rides can't be recorded here. Try Demo mode in Profile.")
+            else -> ReadyCheck("GPS", CheckState.PROBLEM, "This phone has no GPS", "Rides can't be recorded here. Try Demo mode in You › Settings › Developer.")
         }
         list += if (i.calibrated) ReadyCheck("Mount", CheckState.OK) else ReadyCheck("Mount calibrates on the ride", CheckState.WAIT)
         if (i.momentsOn) {

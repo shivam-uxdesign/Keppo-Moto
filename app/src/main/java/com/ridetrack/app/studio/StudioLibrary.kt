@@ -141,7 +141,7 @@ internal fun MakingSheet(visible: Boolean, onDismiss: () -> Unit) {
                 }.padding(horizontal = 8.dp, vertical = 4.dp))
                 Text("Open", style = RtType.button, color = RtColors.Primary, modifier = Modifier.clickable(role = Role.Button) {
                     onDismiss()
-                    nav(p.rideId?.let { Routes.savedReel(it, id) } ?: Routes.studioPhone(id))
+                    nav(if (c.reels.video(id).isFile) Routes.review(id, p.rideId) else Routes.change(id))
                 }.padding(horizontal = 8.dp, vertical = 4.dp))
             }
         }
@@ -169,7 +169,6 @@ fun StudioSettingsScreen(onBack: () -> Unit) {
     var mobile by remember { mutableStateOf(prefs.autoMobileData) }
     var overnight by remember { mutableStateOf(prefs.makeOvernight) }
     var gallery by remember { mutableStateOf(prefs.alsoSaveToGallery) }
-    val seriesList by c.series.series.collectAsStateWithLifecycle()
     var music by remember { mutableStateOf(prefs.music) }
     val styles by c.styles.styles.collectAsStateWithLifecycle()
     val pickSong = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -192,31 +191,25 @@ fun StudioSettingsScreen(onBack: () -> Unit) {
                 } else {
                     SwitchLine("Find ideas", "Ready when the ride ends (above 50% battery), or on Wi-Fi", auto) { auto = it; prefs.autoSuggest = it }
                     if (auto) {
-                        SwitchLine("Make the top 3", "A long reel, the best moment and your story, waiting in Your Reels", top) { top = it; prefs.autoMakeTop = it }
+                        SwitchLine("Make the best one", "The best idea from each ride, waiting in the Library. The rest wait as ideas", top) { top = it; prefs.autoMakeTop = it }
                         SwitchLine("Use mobile data on low battery", "Otherwise it waits for Wi-Fi", mobile) { mobile = it; prefs.autoMobileData = it }
                     }
                 }
                 var daily by remember { mutableStateOf(c.postPlan.on) }
                 SwitchLine("A post a day", "Today's post on Home, and a reminder at the time you usually post", daily) { daily = it; c.postPlan.on = it }
-                SwitchLine("Make every idea overnight", "While the phone charges: they're in Your Reels by morning", overnight) {
+                SwitchLine("Make every idea overnight", "While the phone charges: they're in the Library by morning", overnight) {
                     overnight = it; prefs.makeOvernight = it; OvernightMakeWorker.set(c.appContext, it)
                 }
             }
             Group("Every new video starts with") {
                 SwitchLine("Captions", "What you said, word by word", o.captions) { v -> set { it.copy(captions = v) } }
-                SwitchLine("Stats at the end", "Distance, top speed, time", o.outro) { v -> set { it.copy(outro = v) } }
                 SwitchLine("English subtitles", "A small English line under captions in other languages", o.english) { v -> set { it.copy(english = v) } }
                 SwitchLine("Jump cuts", "Long pauses, \u201cumm\u201ds and false starts cut from what you say", o.jumpCuts) { v -> set { it.copy(jumpCuts = v) } }
                 SwitchLine("Loop the ending", "Ends on the opening shot, so it plays on", o.loopEnd) { v -> set { it.copy(loopEnd = v) } }
-                if (o.vibe != Vibe.NATIVE) SwitchLine("Route opening", "A 2 s route sketch first (off is better for reach)", o.intro) { v -> set { it.copy(intro = v) } }
-                SwitchLine("Map", "The route behind the stats", o.map) { v -> set { it.copy(map = v) } }
-                SwitchLine("Speed in the corner", null, o.speedBadge) { v -> set { it.copy(speedBadge = v) } }
                 SwitchLine("Brand kit on the video", "Your logo, handle and font", o.brand) { v -> set { it.copy(brand = v) } }
-                SwitchLine("Keppo Moto mark", "Small, on the stats", o.watermark) { v -> set { it.copy(watermark = v) } }
-            }
-            Group("Series") {
-                seriesList.forEach { se -> LinkLine(se.name, if (se.active) "Ep ${se.nextEpisode} next" else "Off") { nav(Routes.series(se.id)) } }
-                LinkLine("New series", "A name, what it's about and its look") { nav(Routes.series(Routes.NEW_SERIES)) }
+                // Graphics live in one place: the editor's On the video. Here, only what new Reels start with.
+                Text("On the video: ${Overlays.summary(o, prefs.gaugeByDefault, prefs.leanByDefault)}", style = RtType.body, color = RtColors.TextPrimary)
+                Text("Change it in any Reel: Graphics › Overlays › Use for new Reels", style = RtType.caption, color = RtColors.TextSecondary)
             }
             Group("Music") {
                 LinkLine(if (music == null) "Add it in Instagram" else "♪ ${music!!.second}", if (music == null) "Its library is licensed and current" else "Dips while you talk") { pickSong.launch(arrayOf("audio/*")) }

@@ -47,6 +47,22 @@ object ShareImages {
         runCatching { context.startActivity(Intent.createChooser(send, "Share ride")) }
     }
 
+    /**
+     * Opens [pkg] (e.g. Instagram) with the file, straight to its share screen. False when that app
+     * isn't on the phone: then the usual chooser opens instead (Save to phone and the other apps).
+     */
+    fun shareTo(context: Context, uri: Uri, mime: String, pkg: String): Boolean {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(mime)
+            .setPackage(pkg)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri("", uri)
+        val ok = runCatching { context.startActivity(send) }.isSuccess
+        if (!ok) share(context, uri, mime)
+        return ok
+    }
+
     /** Shares several files at once (e.g. Reels to WhatsApp or Instagram). */
     fun shareMany(context: Context, uris: List<Uri>, mime: String) {
         if (uris.size == 1) return share(context, uris[0], mime)
@@ -67,8 +83,11 @@ object ShareImages {
     }
 
     /** Copies a video into Movies/Keppo Moto (Android 10+, no permission needed). */
-    suspend fun saveVideo(context: Context, file: File, name: String): Boolean = withContext(Dispatchers.IO) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext false
+    suspend fun saveVideo(context: Context, file: File, name: String): Boolean = saveVideoUri(context, file, name) != null
+
+    /** Saves a video to Movies/Keppo Moto (API 29+); where it went, or null. */
+    suspend fun saveVideoUri(context: Context, file: File, name: String): android.net.Uri? = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext null
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
@@ -76,11 +95,11 @@ object ShareImages {
             put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Keppo Moto")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
-        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext false
+        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext null
         runCatching {
-            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: error("No output stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
-        }.onFailure { resolver.delete(uri, null, null) }.isSuccess
+        }.onFailure { resolver.delete(uri, null, null) }.map { uri }.getOrNull()
     }
 
     /** Saves to Pictures/Keppo Moto. API 29+ needs no permission; older phones fall back to sharing. */

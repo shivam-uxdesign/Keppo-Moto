@@ -1,5 +1,6 @@
 package com.ridetrack.app.studio
 
+import androidx.core.content.edit
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,8 +31,51 @@ class StudioPrefs(context: Context) {
 
     /** The switches in Studio settings (stats, loop, map, captions…), the same for every ride. */
     var options: StudioOptions
-        get() = prefs.getString(OPTIONS, null)?.let { runCatching { ReelJson.readOptionsJson(it) }.getOrNull() } ?: StudioOptions()
-        set(v) = prefs.edit().putString(OPTIONS, ReelJson.writeOptionsJson(v)).apply()
+        get() {
+            val stored = prefs.getString(OPTIONS, null)?.let { runCatching { ReelJson.readOptionsJson(it) }.getOrNull() } ?: StudioOptions()
+            // Once (2 Dec 2026): what new Reels start with became the Keppo mark, the title card and the
+            // stats card (with the map); the speed, gauge and lean are added per Reel. "Use for new Reels" changes it after.
+            if (!prefs.getBoolean(OVERLAYS_V2, false)) {
+                val o = stored.copy(speedBadge = false, speedDash = false, redlineLight = false, cards = CardLook.CLEAN, intro = true, outro = true, map = true, watermark = true)
+                prefs.edit { putString(OPTIONS, ReelJson.writeOptionsJson(o)); putBoolean(OVERLAYS_V2, true); putBoolean("overlay_gauge", false); putBoolean("overlay_lean", false) }
+                return withShareDesigns(o)
+            }
+            return withShareDesigns(stored)
+        }
+        set(v) = prefs.edit { putString(OPTIONS, ReelJson.writeOptionsJson(v)) }
+
+    /**
+     * Once (2 Dec 2026): new Reels start with the Share page's designs, the Minimal live numbers
+     * and the Card at the end (the speed badge gives way to them). Reels made before keep theirs.
+     */
+    private fun withShareDesigns(o: StudioOptions): StudioOptions {
+        if (prefs.getBoolean(OVERLAYS_V3, false)) return o
+        val n = Overlays.live(o, com.ridetrack.app.share.MomentLayout.MINIMAL)
+        prefs.edit { putString(OPTIONS, ReelJson.writeOptionsJson(n)); putBoolean(OVERLAYS_V3, true); putString(END_CARD, com.ridetrack.app.share.ShareStyle.SOLID.name) }
+        return n
+    }
+
+    /** The rider's saved Adjust presets, in the order saved. */
+    var adjustPresets: List<AdjustPreset>
+        get() = Adjusts.presetsFrom(prefs.getString("adjust_presets", null))
+        set(v) = prefs.edit { putString("adjust_presets", Adjusts.presetsJson(v)) }
+
+    /** The ride card new Reels end on; null = none. Set by "Use for new Reels". */
+    var endCardByDefault: com.ridetrack.app.share.ShareStyle?
+        get() = prefs.getString(END_CARD, null)?.let { n -> com.ridetrack.app.share.ShareStyle.entries.firstOrNull { it.name == n } }
+        set(v) = prefs.edit { putString(END_CARD, v?.name) }
+
+    /**
+     * The default for new Reels' speed gauge and lean stickers (the rest of the default is in
+     * [options]: speed badge, title card, stats card, map, the mark). Set by "Use for new Reels".
+     */
+    var gaugeByDefault: Boolean
+        get() = prefs.getBoolean("overlay_gauge", false)
+        set(v) = prefs.edit { putBoolean("overlay_gauge", v) }
+
+    var leanByDefault: Boolean
+        get() = prefs.getBoolean("overlay_lean", false)
+        set(v) = prefs.edit { putBoolean("overlay_lean", v) }
 
     /** The rider's own song for every Reel (null = add music in Instagram), and its name. */
     var music: Pair<String, String>?
@@ -60,7 +104,7 @@ class StudioPrefs(context: Context) {
         get() = prefs.getBoolean(AUTO_SUGGEST, true)
         set(v) = prefs.edit().putBoolean(AUTO_SUGGEST, v).apply()
 
-    /** The first suggestion is also made, so it's waiting in Your Reels. */
+    /** The first suggestion is also made, so it's waiting in the Library. */
     var autoMakeTop: Boolean
         get() = prefs.getBoolean(AUTO_MAKE, true)
         set(v) = prefs.edit().putBoolean(AUTO_MAKE, v).apply()
@@ -121,6 +165,9 @@ class StudioPrefs(context: Context) {
     }.getOrDefault(emptyList())
 
     companion object {
+        private const val OVERLAYS_V2 = "overlay_defaults_v2"
+        private const val OVERLAYS_V3 = "overlay_defaults_v3"
+        private const val END_CARD = "overlay_end_card"
         /** Marks shot-list lines that come from Storyboard templates. */
         const val STORYBOARD = "Storyboard · "
 

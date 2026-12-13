@@ -48,6 +48,16 @@ data class Routine(
             actions.joinToString(", ") { it.label }.ifEmpty { "No steps yet" },
         ).joinToString(" · ")
 
+    /** "When a ride starts", "When you arrive at Home". */
+    val whenLine: String
+        get() = triggers.joinToString(" or ") { if (it == RoutineTrigger.ARRIVE) "you arrive at ${place?.name ?: "a place"}" else it.short.lowercase().replace("ride starts", "a ride starts").replace("ride ends", "a ride ends") }
+            .let { if (it.isEmpty()) "No trigger yet" else "When $it" }
+
+    /** "Do resume music, media volume 70%, open Maps". */
+    val doLine: String
+        get() = actions.joinToString(", ") { if (it == RoutineAction.DoNotDisturb) it.label else it.label.replaceFirstChar { c -> c.lowercase() } }
+            .let { if (it.isEmpty()) "No steps yet" else "Do $it" }
+
     /** The steps to run for [trigger] (ending the ride only makes sense on arrival). */
     fun runnable(trigger: RoutineTrigger): List<RoutineAction> = actions.filter { it != RoutineAction.EndRide || trigger == RoutineTrigger.ARRIVE }
 }
@@ -58,7 +68,11 @@ object Routines {
     fun starters(): List<Routine> = listOf(
         Routine(name = "Ride start", triggers = listOf(RoutineTrigger.RIDE_START), actions = listOf(RoutineAction.ResumeMusic, RoutineAction.OpenMaps)),
         Routine(name = "Ride end", triggers = listOf(RoutineTrigger.RIDE_END), actions = listOf(RoutineAction.PauseMusic)),
+        Routine(name = "Arrive at a place", triggers = listOf(RoutineTrigger.ARRIVE), actions = listOf(RoutineAction.EndRide, RoutineAction.PauseMusic)),
     )
+
+    /** Starters for what none of the rider's routines does yet (matched by when they run). */
+    fun suggestions(list: List<Routine>): List<Routine> = starters().filter { s -> list.none { r -> s.triggers.any { it in r.triggers } } }
 
     /** The kinds of step to pick from (ending the ride only with an arrival trigger). */
     fun choices(triggers: List<RoutineTrigger>): List<RoutineAction> = listOfNotNull(

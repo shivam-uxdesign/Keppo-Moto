@@ -15,6 +15,12 @@ object TextTools {
 
     fun color(plan: StudioPlan, id: String, color: Int?) = text(plan, id) { it.copy(color = color) }
 
+    /** Any change to text [id], or with [all] to every text on the track ("Apply to track"). */
+    fun edit(plan: StudioPlan, id: String, all: Boolean, f: (TextItem) -> TextItem) = plan.copy(texts = plan.texts.map { if (all || it.id == id) f(it) else it })
+
+    /** An effect wants letters of its own: the style's look becomes Plain. */
+    fun effect(t: TextItem, e: TextEffect) = t.copy(effect = e, look = if (e != TextEffect.NONE && t.look == TextLook.STYLE) TextLook.PLAIN else t.look)
+
     fun align(plan: StudioPlan, id: String, a: TextAlignment) = text(plan, id) { it.copy(align = a) }
 
     fun anim(plan: StudioPlan, id: String, animIn: TextAnim? = null, animOut: TextAnim? = null) =
@@ -103,9 +109,15 @@ object TextTools {
         val (x, y) = when (kind) {
             StickerKind.SPEED -> 0.22f to 0.74f
             StickerKind.LEAN -> 0.64f to 0.74f
+            // A ride card is the whole frame, as the Share page draws it.
+            StickerKind.CARD -> 0.5f to 0.5f
             else -> 0.5f to 0.45f
         }
-        val len = if (kind == StickerKind.SPEED || kind == StickerKind.LEAN) plan.totalMs - start else 2_500
+        val len = when (kind) {
+            StickerKind.SPEED, StickerKind.LEAN -> plan.totalMs - start
+            StickerKind.CARD -> 3_000
+            else -> 2_500
+        }
         return plan.copy(stickers = plan.stickers + StickerItem(id, kind, start, minOf(start + len, plan.totalMs), x, y, text = text))
     }
 

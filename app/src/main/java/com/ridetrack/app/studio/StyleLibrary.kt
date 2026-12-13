@@ -53,6 +53,13 @@ class StyleLibrary(private val context: Context) {
     /** A built-in style as it was first made (for Reset). */
     fun original(s: StudioStyle): StudioStyle = Styles.builtIns.firstOrNull { it.id == s.id } ?: s
 
+    /** Built-in [id] back to the app's newest original (still a favourite if it was one). */
+    fun restore(id: String) {
+        val now = get(id) ?: return
+        val o = Styles.builtIns.firstOrNull { it.id == id } ?: return
+        save(o.copy(favourite = now.favourite))
+    }
+
     /** A style was used on a piece: counted, so suggestions favour what the rider uses. */
     fun used(id: String) = prefs.edit().putInt("used_$id", uses(id) + 1).apply()
 
@@ -121,11 +128,10 @@ class StyleLibrary(private val context: Context) {
         }
         val art = StudioArt(context, w, h, accentOverride = s.accent)
         val f = FrameAt(vibe = s.base, localMs = 1_400, durMs = 4_000, hasPrev = false, hasNext = false)
-        art.drawClip(c, f, listOf(CaptionLine(0, 3_000, "Sixty five on the flyover")), if (s.speedBadge) 62 else -1, "6:21 pm", true, null, s.captions)
+        // No speed: graphics are overlays (On the video), not part of a style.
+        art.drawClip(c, f, listOf(CaptionLine(0, 3_000, "Sixty five on the flyover")), -1, "6:21 pm", true, null, s.captions)
         val t = TextItem("p", 0, 3_000, "Monsoon run", y = Tok.TITLE_Y, look = s.textLook, color = s.textColor, animIn = TextAnim.NONE, animOut = TextAnim.NONE)
         art.drawTextItem(c, s.base, t, 1_000, 3_000)
-        if (s.speedSticker) art.drawSticker(c, StickerItem("sp", StickerKind.SPEED, 0, 3_000, 0.22f, 0.74f, 0.8f), 1_000, 62, 18, s.base)
-        if (s.leanSticker) art.drawSticker(c, StickerItem("ln", StickerKind.LEAN, 0, 3_000, 0.64f, 0.74f, 0.8f), 1_000, 62, 18, s.base)
         out
     }
 

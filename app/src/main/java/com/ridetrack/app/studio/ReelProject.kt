@@ -58,8 +58,34 @@ data class ReelProject(
     val postedAt: Long? = null,
     /** A Storyboard template (placeholders to fill); null for an ordinary Reel. */
     val template: TemplateInfo? = null,
+    /** Made from something the rider asked for in Studio's chat (not one of Studio's own ideas). */
+    val asked: Boolean = false,
+    /** Asked across every ride: how many rides its clips come from (0: one ride, as usual). */
+    val fromRides: Int = 0,
+    /** Before its style was updated onto it: the Reel as it was (project JSON), so it can be put back; null otherwise. */
+    val lookBefore: String? = null,
+    /** How this version came about, in words ("One clip, no cuts", "Edited by you"); null for Studio's first cut. */
+    val lastChange: String? = null,
 ) {
     val vibe: Vibe get() = options.vibe
+
+    /** Who made it, for its tag in Studio and the Library's Made by filter. */
+    val source: ReelSource get() = when {
+        template != null -> ReelSource.PLAN
+        rideId == null -> ReelSource.VIDEOS
+        asked -> ReelSource.ASKED
+        idea == null -> ReelSource.YOURS
+        else -> ReelSource.STUDIO
+    }
+}
+
+/** Who made a Reel: Studio on its own, the chat, a storyboard, the rider's own videos, or the rider in the editor. */
+enum class ReelSource(val label: String) {
+    STUDIO("Studio"),
+    ASKED("You asked"),
+    PLAN("Plan"),
+    VIDEOS("Your videos"),
+    YOURS("Your edit"),
 }
 
 /**
@@ -100,13 +126,19 @@ object ReelJson {
         put("segments", JSONArray().apply { p.plan.segments.forEach { put(segment(it)) } })
         put("texts", JSONArray().apply { p.plan.texts.forEach { t -> put(textItem(t)) } })
         put("captionLook", LookJson.caption(p.plan.captionLook))
-        put("stickers", JSONArray().apply { p.plan.stickers.forEach { st -> put(JSONObject().put("id", st.id).put("kind", st.kind.name).put("s", st.startMs).put("e", st.endMs).put("x", st.x.toDouble()).put("y", st.y.toDouble()).put("size", st.size.toDouble()).put("rot", st.rotation.toDouble()).put("t", st.text).put("hidden", st.hidden)) } })
+        put("stickers", JSONArray().apply { p.plan.stickers.forEach { st -> put(JSONObject().put("id", st.id).put("kind", st.kind.name).put("s", st.startMs).put("e", st.endMs).put("x", st.x.toDouble()).put("y", st.y.toDouble()).put("size", st.size.toDouble()).put("rot", st.rotation.toDouble()).put("t", st.text).put("hidden", st.hidden).put("row", st.row ?: JSONObject.NULL)) } })
         put("layers", JSONArray().apply { p.plan.layers.forEach { put(layer(it)) } })
         put("audio", JSONArray().apply { p.plan.audio.forEach { put(audio(it)) } })
         put("mix", mix(p.plan.mix))
         put("markers", JSONArray().apply { p.plan.markers.forEach { m -> put(JSONObject().put("id", m.id).put("at", m.atMs).put("label", m.label)) } })
         put("redlines", JSONArray().apply { p.plan.redlines.forEach { r -> put(JSONObject().put("id", r.id).put("from", r.startMs).put("to", r.endMs)) } })
         put("openerLifted", p.plan.openerLifted)
+        if (p.plan.titleOverMs > 0) put("titleOverMs", p.plan.titleOverMs)
+        if (p.plan.cutoutRow != CutRow.entries.size) put("cutoutRow", p.plan.cutoutRow)
+        if (p.plan.offerBehind) put("offerBehind", true)
+        if (p.plan.rows.isNotEmpty()) put("rows", JSONArray().apply { p.plan.rows.forEach { r -> put(JSONObject().put("id", r.id).put("kind", r.kind.name)) } })
+        put("adjusts", JSONArray().apply { p.plan.adjusts.forEach { put(Adjusts.itemJson(it)) } })
+        if (!p.plan.sound.empty) put("sound", SoundLines.toJson(p.plan.sound))
         put("takes", JSONArray().apply { p.takes.forEach { t -> put(JSONObject().put("start", t.startMs).put("dur", t.durMs).put("file", t.file).put("lines", lines(t.lines))) } })
         put("tips", JSONArray().apply { p.tips.forEach { t -> put(JSONObject().put("text", t.text).put("action", t.action?.name ?: JSONObject.NULL).put("nextRide", t.nextRide)) } })
         put("durationMs", p.durationMs)
@@ -127,6 +159,10 @@ object ReelJson {
         put("ytDescription", p.youtubeDescription ?: JSONObject.NULL)
         put("seriesId", p.seriesId ?: JSONObject.NULL)
         put("postedAt", p.postedAt ?: JSONObject.NULL)
+        if (p.asked) put("asked", true)
+        if (p.fromRides > 1) put("fromRides", p.fromRides)
+        p.lookBefore?.let { put("lookBefore", it) }
+        p.lastChange?.let { put("lastChange", it) }
         p.template?.let { t -> put("template", JSONObject().put("chat", t.chatId).put("version", t.version).put("shots", t.shots).put("suggested", org.json.JSONArray(t.suggested.toList())).put("filled", JSONObject(t.filled)).put("clips", t.clips.name).put("captions", t.captions.name)) }
     }.toString()
 
@@ -161,12 +197,20 @@ object ReelJson {
                     (0 until a.length()).mapNotNull { i ->
                         val st = a.getJSONObject(i)
                         val kind = StickerKind.entries.firstOrNull { it.name == st.optString("kind") } ?: return@mapNotNull null
-                        StickerItem(st.getString("id"), kind, st.getLong("s"), st.getLong("e"), st.optDouble("x", 0.5).toFloat(), st.optDouble("y", 0.5).toFloat(), st.optDouble("size", 1.0).toFloat(), st.optDouble("rot", 0.0).toFloat(), st.optString("t"), st.optBoolean("hidden"))
+                        StickerItem(st.getString("id"), kind, st.getLong("s"), st.getLong("e"), st.optDouble("x", 0.5).toFloat(), st.optDouble("y", 0.5).toFloat(), st.optDouble("size", 1.0).toFloat(), st.optDouble("rot", 0.0).toFloat(), st.optString("t"), st.optBoolean("hidden"), row = st.optStringOrNull("row"))
                     }
                 }.orEmpty(),
                 markers = o.optJSONArray("markers")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { m -> Marker(m.getString("id"), m.getLong("at"), m.optString("label")) } } }.orEmpty(),
                 redlines = o.optJSONArray("redlines")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { r -> RedlineTag(r.getString("id"), r.getLong("from"), r.getLong("to")) } } }.orEmpty(),
                 openerLifted = o.optBoolean("openerLifted"),
+                titleOverMs = o.optLong("titleOverMs"),
+                cutoutRow = o.optInt("cutoutRow", CutRow.entries.size).coerceIn(0, CutRow.entries.size),
+                offerBehind = o.optBoolean("offerBehind"),
+                rows = o.optJSONArray("rows")?.let { a ->
+                    (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { r -> RowKind.entries.firstOrNull { it.name == r.optString("kind") }?.let { k -> StackRow(r.optString("id"), k) } } }
+                }.orEmpty(),
+                sound = SoundLines.fromJson(o.optJSONObject("sound")),
+                adjusts = o.optJSONArray("adjusts")?.let { a -> (0 until a.length()).mapNotNull { runCatching { Adjusts.itemFrom(a.getJSONObject(it)) }.getOrNull() } }.orEmpty(),
             ),
             takes = o.optJSONArray("takes")?.let { a ->
                 (0 until a.length()).map { i -> a.getJSONObject(i).let { t -> SavedTake(t.getLong("start"), t.getLong("dur"), t.getString("file"), readLines(t.optJSONArray("lines"))) } }
@@ -194,13 +238,17 @@ object ReelJson {
             youtubeDescription = o.optStringOrNull("ytDescription"),
             seriesId = o.optStringOrNull("seriesId"),
             postedAt = o.optLongOrNull("postedAt"),
+            asked = o.optBoolean("asked"),
+            fromRides = o.optInt("fromRides"),
+            lookBefore = o.optStringOrNull("lookBefore"),
+            lastChange = o.optStringOrNull("lastChange"),
             template = o.optJSONObject("template")?.let { t ->
                 TemplateInfo(t.optString("chat"), t.optInt("version", 1), t.optInt("shots"), t.optJSONArray("suggested")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty(),
                     t.optJSONObject("filled")?.let { f -> f.keys().asSequence().associateWith { f.getString(it) } }.orEmpty(),
                     com.ridetrack.app.studio.storyboard.ClipSource.of(t.optString("clips")) ?: com.ridetrack.app.studio.storyboard.ClipSource.AUTO,
                     com.ridetrack.app.studio.storyboard.CaptionSource.of(t.optString("captions")) ?: com.ridetrack.app.studio.storyboard.CaptionSource.WRITTEN)
             },
-        )
+        ).let { p -> p.copy(plan = Cards.settle(p.plan, Cards.back(p.options))) }
     }.getOrNull()
 
     fun writeOptionsJson(o: StudioOptions): String = options(o).toString()
@@ -210,9 +258,18 @@ object ReelJson {
         .put("vibe", o.vibe.name).put("lengthSec", o.lengthSec).put("intro", o.intro).put("outro", o.outro).put("loopEnd", o.loopEnd)
         .put("map", o.map).put("captions", o.captions).put("watermark", o.watermark).put("seed", o.seed).put("bpm", o.bpm ?: JSONObject.NULL).put("teaser", o.teaser)
         .put("speedBadge", o.speedBadge).put("brand", o.brand).put("jumpCuts", o.jumpCuts).put("english", o.english).put("grain", o.grain ?: JSONObject.NULL).put("accent", o.accent ?: JSONObject.NULL).put("redlineStroke", o.redlineStroke).put("filter", o.filter.name).put("filterAmount", o.filterAmount.toDouble())
+        .put("speedDash", o.speedDash).put("redlineLight", o.redlineLight).put("cards", o.cards.name)
+        .put("styleId", o.styleId ?: JSONObject.NULL).put("styleVersion", o.styleVersion ?: JSONObject.NULL)
+        .put("live", o.live?.name ?: JSONObject.NULL).put("liveFields", JSONArray().apply { o.liveFields.forEach { put(it.name) } }).put("liveHidden", o.liveHidden)
+        .put("cardSet", Cards.write(o.cardSet))
 
-    private fun readOptions(o: JSONObject) = StudioOptions(
-        vibe = o.optStringOrNull("vibe")?.let { n -> Vibe.entries.firstOrNull { it.name == n } } ?: Vibe.HYPE,
+    private fun readOptions(o: JSONObject): StudioOptions {
+        val vibe = o.optStringOrNull("vibe")?.let { n -> Vibe.entries.firstOrNull { it.name == n } } ?: Vibe.HYPE
+        return readOptions(o, vibe)
+    }
+
+    private fun readOptions(o: JSONObject, vibe: Vibe) = StudioOptions(
+        vibe = vibe,
         lengthSec = o.optInt("lengthSec", 30),
         intro = o.optBoolean("intro", false),
         outro = o.optBoolean("outro", true),
@@ -232,6 +289,17 @@ object ReelJson {
         redlineStroke = o.optBoolean("redlineStroke"),
         filter = RideFilter.entries.firstOrNull { it.name == o.optString("filter") } ?: RideFilter.NONE,
         filterAmount = o.optDouble("filterAmount", 1.0).toFloat().coerceIn(0f, 1f),
+        // Saved before these were overlays: they looked the way their style drew them.
+        speedDash = if (o.has("speedDash")) o.optBoolean("speedDash") else vibe.spec.redline,
+        redlineLight = if (o.has("redlineLight")) o.optBoolean("redlineLight") else vibe.spec.redline,
+        cards = CardLook.entries.firstOrNull { it.name == o.optString("cards") } ?: CardLook.of(vibe),
+        styleId = o.optStringOrNull("styleId"),
+        styleVersion = o.optLongOrNull("styleVersion")?.toInt(),
+        live = o.optStringOrNull("live")?.let { n -> com.ridetrack.app.share.MomentLayout.entries.firstOrNull { it.name == n } },
+        liveFields = o.optJSONArray("liveFields")?.let { a -> (0 until a.length()).mapNotNull { i -> com.ridetrack.app.share.MomentField.entries.firstOrNull { it.name == a.optString(i) } }.toSet() }
+            ?: com.ridetrack.app.share.MomentField.DEFAULT,
+        liveHidden = o.optBoolean("liveHidden", false),
+        cardSet = Cards.read(o.optJSONObject("cardSet")),
     )
 
     private fun segment(s: Segment): JSONObject = when (s) {
@@ -245,6 +313,10 @@ object ReelJson {
             .put("color", JSONObject().put("exp", s.color.exposure.toDouble()).put("con", s.color.contrast.toDouble()).put("sat", s.color.saturation.toDouble()).put("warm", s.color.warmth.toDouble()).put("look", s.color.look))
             .put("transition", s.transition?.let { LookJson.transition(it) } ?: JSONObject.NULL)
             .apply { if (s.curve.isNotEmpty()) put("curve", curve(s.curve)) }
+            .apply { s.adjust?.let { put("adjust", Adjusts.toJson(it)) } }
+            .apply { s.cutout?.let { put("cutout", Cutouts.toJson(it)) } }
+            .apply { s.fx?.let { put("fx", SoundFxJson.write(it)) } }
+            .apply { if (s.fadeInMs > 0) put("fadeIn", s.fadeInMs); if (s.fadeOutMs > 0) put("fadeOut", s.fadeOutMs) }
         is TitleSegment -> JSONObject().put("type", "title").put("dur", s.durMs)
         is StatsSegment -> JSONObject().put("type", "stats").put("dur", s.durMs)
     }
@@ -275,6 +347,11 @@ object ReelJson {
             color = o.optJSONObject("color")?.let { c -> ClipColor(c.optDouble("exp", 0.0).toFloat(), c.optDouble("con", 0.0).toFloat(), c.optDouble("sat", 0.0).toFloat(), c.optDouble("warm", 0.0).toFloat(), c.optBoolean("look", true)) } ?: ClipColor(),
             transition = o.optJSONObject("transition")?.let { LookJson.transition(it) },
             curve = readCurve(o.optJSONArray("curve")),
+            adjust = o.optJSONObject("adjust")?.let { runCatching { Adjusts.fromJson(it) }.getOrNull() },
+            cutout = o.optJSONObject("cutout")?.let { runCatching { Cutouts.fromJson(it) }.getOrNull() },
+            fx = SoundFxJson.read(o.optJSONObject("fx")),
+            fadeInMs = o.optLong("fadeIn"),
+            fadeOutMs = o.optLong("fadeOut"),
         )
         "title" -> TitleSegment(o.getLong("dur"))
         "stats" -> StatsSegment(o.getLong("dur"))
@@ -303,6 +380,7 @@ object ReelJson {
     private fun textItem(t: TextItem) = JSONObject().put("id", t.id).put("s", t.startMs).put("e", t.endMs).put("t", t.text).put("y", t.y.toDouble())
         .put("x", t.x.toDouble()).put("size", t.size.toDouble()).put("rot", t.rotation.toDouble()).put("look", t.look.name).put("color", t.color ?: JSONObject.NULL)
         .put("align", t.align.name).put("in", t.animIn.name).put("out", t.animOut.name).put("font", t.font.name).put("hidden", t.hidden)
+        .apply { if (t.opacity < 1f) put("opacity", t.opacity.toDouble()); if (t.effect != TextEffect.NONE) put("effect", t.effect.name); if (t.behind) put("behind", true); t.row?.let { put("row", it) } }
 
     private fun readTextItem(t: JSONObject) = TextItem(
         t.getString("id"), t.getLong("s"), t.getLong("e"), t.getString("t"), t.optDouble("y", 0.3).toFloat(),
@@ -314,6 +392,10 @@ object ReelJson {
         animOut = TextAnim.entries.firstOrNull { it.name == t.optString("out") } ?: TextAnim.FADE,
         font = FontChoice.entries.firstOrNull { it.name == t.optString("font") } ?: FontChoice.STYLE,
         hidden = t.optBoolean("hidden"),
+        opacity = t.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
+        effect = TextEffect.entries.firstOrNull { it.name == t.optString("effect") } ?: TextEffect.NONE,
+        behind = t.optBoolean("behind"),
+        row = t.optStringOrNull("row"),
     )
 
     private fun JSONObject.optDoubleOrNull(k: String): Double? = if (isNull(k) || !has(k)) null else optDouble(k)
@@ -322,6 +404,7 @@ object ReelJson {
         .put("cx", l.cx.toDouble()).put("cy", l.cy.toDouble()).put("w", l.w.toDouble()).put("aspect", l.aspect.toDouble()).put("rotation", l.rotation.toDouble())
         .put("shape", l.shape.name).put("opacity", l.opacity.toDouble()).put("border", l.border).put("volume", l.volume.toDouble()).put("hidden", l.hidden)
         .put("keys", JSONArray().apply { l.keys.forEach { k -> put(JSONObject().put("at", k.atMs).put("cx", k.cx.toDouble()).put("cy", k.cy.toDouble()).put("w", k.w.toDouble())) } })
+        .apply { l.adjust?.let { put("adjust", Adjusts.toJson(it)) }; l.row?.let { put("row", it) } }
 
     private fun readLayer(o: JSONObject) = LayerItem(
         id = o.getString("id"), bit = readBit(o.getJSONObject("bit")), inMs = o.getLong("in"), startMs = o.getLong("start"), durMs = o.getLong("dur"),
@@ -330,6 +413,8 @@ object ReelJson {
         opacity = o.optDouble("opacity", 1.0).toFloat(), border = o.optBoolean("border", true), volume = o.optDouble("volume", 0.0).toFloat(),
         keys = o.optJSONArray("keys")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { k -> LayerKey(k.getLong("at"), k.getDouble("cx").toFloat(), k.getDouble("cy").toFloat(), k.getDouble("w").toFloat()) } } }.orEmpty(),
         hidden = o.optBoolean("hidden"),
+        adjust = o.optJSONObject("adjust")?.let { runCatching { Adjusts.fromJson(it) }.getOrNull() },
+        row = o.optStringOrNull("row"),
     )
 
     private fun audio(a: AudioItem) = JSONObject().put("id", a.id).put("kind", a.kind.name).put("bit", bit(a.bit)).put("in", a.inMs).put("start", a.startMs).put("dur", a.durMs)
@@ -338,6 +423,7 @@ object ReelJson {
         .put("noise", JSONObject().apply { a.noise.forEach { (k, v) -> put(k.toString(), v.name) } })
         .put("curve", curve(a.curve))
         .put("fadeShape", a.fadeShape.name)
+        .apply { a.fx?.let { put("fx", SoundFxJson.write(it)) } }
 
     private fun readAudio(o: JSONObject) = AudioItem(
         id = o.getString("id"), kind = TrackKind.valueOf(o.getString("kind")), bit = readBit(o.getJSONObject("bit")), inMs = o.getLong("in"), startMs = o.getLong("start"), durMs = o.getLong("dur"),
@@ -347,6 +433,7 @@ object ReelJson {
         noise = o.optJSONObject("noise")?.let { n ->
             n.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { at -> NoiseChoice.entries.firstOrNull { it.name == n.optString(k) }?.let { at to it } } }.toMap()
         }.orEmpty(),
+        fx = SoundFxJson.read(o.optJSONObject("fx")),
     )
 
     private fun mix(m: TrackMix) = JSONObject()

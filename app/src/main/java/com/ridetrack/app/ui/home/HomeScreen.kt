@@ -14,6 +14,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.ridetrack.app.hud.OverlayPermission
 import com.ridetrack.app.ui.common.BikeColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,6 +81,8 @@ import java.time.LocalTime
 @Composable
 fun HomeScreen(
     onRideStarted: () -> Unit,
+    /** Keep moving is on: slide to ride opens Where to? (the bike is selected first). */
+    onKeepMoving: () -> Unit = {},
     onReturnToRide: () -> Unit,
     onOpenProfile: () -> Unit,
     onAddBike: () -> Unit,
@@ -115,12 +118,19 @@ fun HomeScreen(
     var pendingBike by remember { mutableStateOf<Bike?>(null) }
     var permissionDenied by remember { mutableStateOf(false) }
 
+    val km = com.ridetrack.app.ui.appContainer()
+    val keepMovingOn by km.keepMovingPrefs.enabled.collectAsStateWithLifecycle()
+    val keepMovingAvailable = com.ridetrack.app.BuildConfig.TEST_BUILD && km.trafficLog.available
+    val scopeHome = androidx.compose.runtime.rememberCoroutineScope()
+
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val bike = pendingBike
         pendingBike = null
         vm.refreshEnvironment()
         if (Permissions.hasFineLocation(context)) {
-            if (bike != null) vm.startRide(bike, onRideStarted)
+            if (bike != null && keepMovingAvailable && keepMovingOn && !s.demoMode) {
+                scopeHome.launch { km.settings.setSelectedBike(bike.id); onKeepMoving() }
+            } else if (bike != null) vm.startRide(bike, onRideStarted)
         } else {
             permissionDenied = true
         }
@@ -132,11 +142,15 @@ fun HomeScreen(
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) vm.setMoments(true)
     }
 
-    // Slide on a bike's card → (location permission, first time only) → recording.
+
+    // Slide on a bike's card → (location permission, first time only) → recording; with Keep
+    // moving on, Where to? first (24 Nov: the only way into Keep moving).
     fun go(bike: Bike) {
         if (!s.demoMode && !Permissions.hasFineLocation(context)) {
             pendingBike = bike
             permissionLauncher.launch(Permissions.rideStartPermissions())
+        } else if (keepMovingAvailable && keepMovingOn && !s.demoMode) {
+            scopeHome.launch { km.settings.setSelectedBike(bike.id); onKeepMoving() }
         } else {
             vm.startRide(bike, onRideStarted)
         }
@@ -206,6 +220,8 @@ fun HomeScreen(
                 },
                 onVoice = vm::setVoice,
                 modifier = Modifier.riseIn(0),
+                keepMoving = keepMovingOn.takeIf { keepMovingAvailable },
+                onKeepMoving = km.keepMovingPrefs::setEnabled,
             )
             Spacer(Modifier.height(14.dp))
         }
@@ -228,7 +244,7 @@ fun HomeScreen(
             )
             Spacer(Modifier.height(14.dp))
             // 3. Bike care.
-            BikeCareCard(bike.displayName, s.odometers[bike.id], s.care, onOpenBike, Modifier.riseIn(2))
+            BikeCareCard(bike.displayName, s.odometers[bike.id], s.care, onOpenBike, Modifier.riseIn(2), onDone = vm::markCareDone, onUndo = vm::undoCare)
             Spacer(Modifier.height(14.dp))
         } else if (!s.loading) {
             if (s.offerRestore) {
@@ -318,7 +334,7 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { permissionDenied = false },
             title = { Text("Location is needed to record") },
-            text = { Text("Keppo Moto uses GPS for speed, distance and your route. Allow location in Settings, or try Demo mode in Profile.") },
+            text = { Text("Keppo Moto uses GPS for speed, distance and your route. Allow location in Settings, or try Demo mode in You › Settings › Developer.") },
             confirmButton = {
                 TextButton(onClick = {
                     permissionDenied = false
@@ -383,7 +399,7 @@ private fun CrashReportsCard(onChoose: (Boolean) -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Help fix crashes?", style = RtType.bodyStrong, color = RtColors.TextPrimary)
             Text(
-                "If Keppo Moto crashes, it can send a crash report: what the app was doing and your phone model. Never your rides, places, videos or messages. You can change this in Profile › About & privacy.",
+                "If Keppo Moto crashes, it can send a crash report: what the app was doing and your phone model. Never your rides, places, videos or messages. You can change this in You › About and diagnostics.",
                 style = RtType.caption,
                 color = RtColors.TextSecondary,
             )

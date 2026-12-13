@@ -17,6 +17,9 @@ data class CareItem(
     /** Odometer (km) and time when it was last done; null = counted from when it was added. */
     val doneAtKm: Double? = null,
     val doneAtMillis: Long,
+    /** Before the last "done": so it can be undone, and shown ("was 9 Nov"). Null = never marked done. */
+    val prevDoneAtKm: Double? = null,
+    val prevDoneAtMillis: Long? = null,
 ) {
     val valid: Boolean get() = name.isNotBlank() && ((everyKm ?: 0) > 0 || (everyDays ?: 0) > 0)
 }
@@ -81,6 +84,35 @@ object BikeCare {
         return out.takeIf { changed }
     }
 
+    /** Marked done now, at the bike's odometer ([odometerKm]); the time before is kept for Undo. */
+    fun markDone(items: List<CareItem>, id: String, odometerKm: Double?, now: Long): List<CareItem> = items.map { i ->
+        if (i.id != id) i else i.copy(prevDoneAtKm = i.doneAtKm, prevDoneAtMillis = i.doneAtMillis, doneAtKm = odometerKm ?: i.doneAtKm, doneAtMillis = now)
+    }
+
+    /** The last "done" taken back. */
+    fun undo(items: List<CareItem>, id: String): List<CareItem> = items.map { i ->
+        if (i.id != id || i.prevDoneAtMillis == null) i else i.copy(doneAtKm = i.prevDoneAtKm, doneAtMillis = i.prevDoneAtMillis, prevDoneAtKm = null, prevDoneAtMillis = null)
+    }
+
+    /** Marked done today (so it shows ticked, with Undo). */
+    fun doneToday(item: CareItem, now: Long): Boolean = item.prevDoneAtMillis != null && day(item.doneAtMillis) == day(now)
+
+    private fun day(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+
+    /**
+     * The line under a reminder, in two parts (the first stands out): "Done today, 25 Nov" + " · was
+     * 9 Nov · next 9 Dec"; "Due now" + " · last done 2 Nov"; or just its countdown.
+     */
+    fun line(st: CareStatus, now: Long): Pair<String, String> {
+        val i = st.item
+        if (doneToday(i, now)) {
+            val next = i.everyDays?.takeIf { it > 0 }?.let { "next ${dayText(i.doneAtMillis + it * DAY)}" } ?: i.everyKm?.let { "next in ${km(it.toDouble())}" }
+            return "Done today, ${dayText(i.doneAtMillis)}" to listOfNotNull(i.prevDoneAtMillis?.let { "was ${dayText(it)}" }, next).joinToString("") { " · $it" }
+        }
+        if (st.due && i.prevDoneAtMillis != null) return st.text to " · last done ${dayText(i.doneAtMillis)}"
+        return st.text to ""
+    }
+
     /** Due first, then the closest. */
     fun sorted(items: List<CareItem>, odometerKm: Double?, now: Long): List<CareStatus> =
         items.map { status(it, odometerKm, now) }.sortedByDescending { it.used }
@@ -91,14 +123,15 @@ object BikeCare {
         java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
             .format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.getDefault()))
 
-    // Stored as one line per item: id|bikeId|name|everyKm|everyDays|doneAtKm|doneAtMillis.
+    // Stored as one line per item: id|bikeId|name|everyKm|everyDays|doneAtKm|doneAtMillis|prevDoneAtKm|prevDoneAtMillis
+    // (the last two since 1 Dec 2026; older lines have 7 parts).
     fun encode(items: List<CareItem>): String = items.joinToString("\n") { i ->
-        listOf(i.id, i.bikeId, i.name.replace('|', '/').replace('\n', ' '), i.everyKm ?: "", i.everyDays ?: "", i.doneAtKm ?: "", i.doneAtMillis).joinToString("|")
+        listOf(i.id, i.bikeId, i.name.replace('|', '/').replace('\n', ' '), i.everyKm ?: "", i.everyDays ?: "", i.doneAtKm ?: "", i.doneAtMillis, i.prevDoneAtKm ?: "", i.prevDoneAtMillis ?: "").joinToString("|")
     }
 
     fun decode(value: String?): List<CareItem> = value.orEmpty().lines().mapNotNull { line ->
         val p = line.split('|')
-        if (p.size != 7) return@mapNotNull null
+        if (p.size != 7 && p.size != 9) return@mapNotNull null
         CareItem(
             id = p[0],
             bikeId = p[1],
@@ -107,6 +140,8 @@ object BikeCare {
             everyDays = p[4].toIntOrNull(),
             doneAtKm = p[5].toDoubleOrNull(),
             doneAtMillis = p[6].toLongOrNull() ?: return@mapNotNull null,
+            prevDoneAtKm = p.getOrNull(7)?.toDoubleOrNull(),
+            prevDoneAtMillis = p.getOrNull(8)?.toLongOrNull(),
         ).takeIf { it.valid }
     }
 }

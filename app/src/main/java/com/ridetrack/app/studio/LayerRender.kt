@@ -165,11 +165,12 @@ internal class LayerDrawer(private val context: Context, private val layers: Lis
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = android.graphics.Color.WHITE }
 
-    /** Draws the layers showing at [reelMs] onto [c] (the full frame). */
-    fun draw(c: Canvas, reelMs: Long) {
+    /** Draws the layers showing at [reelMs] onto [c] (the full frame); with [row], only that row's. */
+    fun draw(c: Canvas, reelMs: Long, row: String? = null) {
         // In order, so the last layer is drawn on top (as when Media3 combines them).
         for (l in layers) {
             if (reelMs < l.startMs || reelMs >= l.endMs) continue
+            if (row != null && l.row != row) continue
             val local = reelMs - l.startMs
             val bmp = frameAt(l, l.inMs + local) ?: continue
             val k = TrackEdits.keyAt(l, local)

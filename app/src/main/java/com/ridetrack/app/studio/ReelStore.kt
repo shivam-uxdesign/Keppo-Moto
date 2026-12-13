@@ -35,6 +35,8 @@ class ReelStore(private val context: Context) {
      */
     suspend fun save(p: ReelProject, video: File?, takes: List<VoiceTake>): ReelProject = withContext(Dispatchers.IO) {
         val d = dir(p.id).apply { mkdirs() }
+        // The version it replaces goes into its history (as data: made again if it's picked).
+        get(p.id)?.takeIf { old -> old.plan != p.plan || old.options != p.options }?.let { old -> remember(old) }
         video?.let { v ->
             val target = video(p.id)
             if (v.absolutePath != target.absolutePath) {
@@ -54,6 +56,22 @@ class ReelStore(private val context: Context) {
         if (!cover(p.id).isFile) frame(video(p.id), project.durationMs / 6)?.let { writeCover(p.id, it) }
         publish(project)
         project
+    }
+
+    /**
+     * A Reel's earlier versions, oldest first: each its recipe (no video), made again when picked.
+     * At most [HISTORY_MAX]; the oldest go first.
+     */
+    fun history(id: String): List<ReelVersion> = runCatching {
+        val a = org.json.JSONArray(File(dir(id), HISTORY).readText())
+        (0 until a.length()).map { i -> a.getJSONObject(i).let { ReelVersion(it.getLong("at"), it.getString("label"), it.getString("project")) } }
+    }.getOrDefault(emptyList())
+
+    private fun remember(old: ReelProject) {
+        val v = ReelVersion(old.updatedAt, old.lastChange ?: "Studio's first cut", ReelJson.write(old.copy(lookBefore = null)))
+        val all = (history(old.id) + v).takeLast(HISTORY_MAX)
+        val a = org.json.JSONArray().apply { all.forEach { put(org.json.JSONObject().put("at", it.at).put("label", it.label).put("project", it.project)) } }
+        runCatching { File(dir(old.id), HISTORY).writeAtomically(a.toString()) }
     }
 
     /** Shared or saved to the phone: no longer a draft (the first time is remembered, to learn when the rider posts). */
@@ -158,6 +176,8 @@ class ReelStore(private val context: Context) {
             .orEmpty()
 
     companion object {
+        const val HISTORY = "history.json"
+        const val HISTORY_MAX = 30
         const val PROJECT = "project.json"
         const val KEEP_MS = 30L * 24 * 3600 * 1000
         const val MAX_VERSIONS = 5
@@ -174,3 +194,6 @@ class ReelStore(private val context: Context) {
         }.getOrNull()
     }
 }
+
+/** An earlier version of a Reel: when, what it was ("One clip, no cuts"), and its recipe (project JSON). */
+data class ReelVersion(val at: Long, val label: String, val project: String)

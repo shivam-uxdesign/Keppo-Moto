@@ -171,9 +171,10 @@ object ClipMedia {
         return out
     }
 
-    private suspend fun export(context: Context, composition: Composition, out: File) = withContext(Dispatchers.Main) {
+    private suspend fun export(context: Context, composition: Composition, out: File) = withContext(TransformerThread.dispatcher) {
         suspendCancellableCoroutine { cont ->
             val t = Transformer.Builder(context)
+                .setLooper(TransformerThread.looper)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
@@ -187,7 +188,7 @@ object ClipMedia {
                 })
                 .build()
             t.start(composition, out.path)
-            cont.invokeOnCancellation { t.cancel(); out.delete() }
+            cont.invokeOnCancellation { TransformerThread.cancel { t.cancel(); out.delete() } }
         }
     }
 }

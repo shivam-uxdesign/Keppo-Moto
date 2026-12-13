@@ -8,6 +8,9 @@ object JumpCuts {
     /** A pause longer than this between two lines is cut down to [KEEP_MS]. */
     const val PAUSE_MS = 900L
 
+    /** Dead air: a pause this long is cut even in a One take. */
+    const val DEAD_AIR_MS = 1_500L
+
     /** What's kept of a cut pause: a breath after a line, and a little before the next. */
     private const val AFTER_MS = 200L
     private const val BEFORE_MS = 150L
@@ -34,11 +37,11 @@ object JumpCuts {
      * The parts of a shot from [a] to [b] (ms in its clip) to keep, given the clip's [lines]. One
      * range when nothing needs cutting.
      */
-    fun ranges(a: Long, b: Long, lines: List<CaptionLine>): List<LongRange> {
+    fun ranges(a: Long, b: Long, lines: List<CaptionLine>, pauseMs: Long = PAUSE_MS, fillers: Boolean = true): List<LongRange> {
         val inside = lines.filter { it.endMs > a && it.startMs < b }.sortedBy { it.startMs }
-        if (inside.size < 2 && inside.none { isFiller(it.text) }) return listOf(a..b)
+        if (inside.size < 2 && (!fillers || inside.none { isFiller(it.text) })) return listOf(a..b)
         // The lines that stay: no fillers, no line the next one starts over.
-        val kept = inside.filterIndexed { i, l ->
+        val kept = if (!fillers) inside else inside.filterIndexed { i, l ->
             !isFiller(l.text) && !(i < inside.lastIndex && falseStart(l.text, inside[i + 1].text))
         }
         if (kept.isEmpty()) return listOf(a..b)
@@ -49,7 +52,7 @@ object JumpCuts {
             val gapTo = kept[i + 1].startMs
             // Something was taken out between them, or they're far apart: cut.
             val removed = inside.any { it.startMs >= gapFrom && it.endMs <= gapTo }
-            if (gapTo - gapFrom > PAUSE_MS || (removed && gapTo - gapFrom > KEEP_MS)) {
+            if (gapTo - gapFrom > pauseMs || (removed && gapTo - gapFrom > KEEP_MS)) {
                 val end = (gapFrom + AFTER_MS).coerceAtMost(b)
                 if (end - start >= MIN_PIECE_MS) { out += start..end; start = (gapTo - BEFORE_MS).coerceAtLeast(end) }
             }

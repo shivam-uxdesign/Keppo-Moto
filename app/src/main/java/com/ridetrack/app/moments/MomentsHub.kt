@@ -36,6 +36,8 @@ sealed interface MomentRequest {
         val types: Set<RideEventType> = emptySet(),
         val peakValue: Double? = null,
         val anchorMillis: Long? = null,
+        /** Why it started, when talking did (the rest is told by [source] and [types]). */
+        val why: MomentWhy? = null,
     ) : MomentRequest
 
     /** More events joined the chain being filmed. */
@@ -92,6 +94,8 @@ data class MomentState(
     val micFallback: String? = null,
     /** The kind of mic recording now; null while no mic is open. */
     val micType: MicType? = null,
+    /** What set off the recording now (voice, a rev, braking…); empty while nothing records. */
+    val triggers: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet(),
 )
 
 /**
@@ -134,6 +138,12 @@ class MomentsHub {
     /** Live-video controls go straight to the recorder; without one (no ride) they're dropped. */
     @Synchronized
     fun submitLive(r: MomentRequest): Boolean {
+        // What started a video counts too: a video your voice started lights VOICE on the HUD.
+        when (r) {
+            is MomentRequest.LiveEvents -> { liveTypes = liveTypes + r.types; publish() }
+            is MomentRequest.StartLive -> { liveTypes = r.types; publish() }
+            else -> Unit
+        }
         val s = sink ?: return false
         s(r)
         return true
@@ -149,6 +159,7 @@ class MomentsHub {
 
     fun setLive(state: LiveState?) {
         _live.value = state
+        if (state == null && liveTypes.isNotEmpty()) { liveTypes = emptySet(); publish() }
     }
 
     fun onLiveSaved(saved: LiveSaved) {
@@ -175,11 +186,16 @@ class MomentsHub {
     @Synchronized
     fun drainQueued(): List<MomentRequest> = queue.toList().also { queue.clear() }
 
-    fun setEventPending(pending: Boolean, clipStartMillis: Long? = null) {
+    fun setEventPending(pending: Boolean, clipStartMillis: Long? = null, types: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet()) {
         eventPending.value = pending
         if (pending && clipStartMillis != null) clipStart = clipStartMillis
+        pendingTypes = if (pending) types else emptySet()
         publish()
     }
+
+    /** What set off the event clip being filmed, and what happened during a video being filmed by hand. */
+    private var pendingTypes: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet()
+    private var liveTypes: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet()
 
     fun setPhotoCountdown(atMillis: Long?) {
         _state.value = _state.value.copy(photoAtMillis = atMillis)
@@ -309,7 +325,8 @@ class MomentsHub {
     fun reportLevel(timeMillis: Long, levelDb: Float, chunkMillis: Long, voice: Float) {
         val chunk = synchronized(levels) {
             val bg = if (_speaking.value) background.current else background.onLevel(timeMillis, levelDb)
-            VoiceChunk(timeMillis, levelDb, bg, chunkMillis, voice, lift, latestHighLift.takeIf { !_voiceOnEngineSide.value }).also {
+            val two = _twoMics.value?.kind != TwoMicKind.MONO && !_voiceOnEngineSide.value
+            VoiceChunk(timeMillis, levelDb, bg, chunkMillis, voice, lift.takeIf { two }, latestHighLift.takeIf { two }).also {
                 levels += it
                 if (levels.size > MAX_LEVELS) levels.subList(0, levels.size - MAX_LEVELS).clear()
             }
@@ -322,7 +339,7 @@ class MomentsHub {
                 log("two mics: the voice is heard on Mic 2 (set as Engine), not on Mic 1: the mics look swapped. Helmet-vs-engine check off for this ride; swap them in Settings › Moments › Two mics")
             }
         }
-        _wind.value = com.ridetrack.telemetry.moments.VoiceInWind.wind(chunk.backgroundDb)
+        _wind.value = com.ridetrack.telemetry.moments.VoiceInWind.wind(chunk.backgroundDb, speedKmh)
         _voiceLike.value = voice >= com.ridetrack.telemetry.moments.VoiceInWind.voiceMin(_wind.value) ||
             (chunk.highLiftDb ?: -99f) >= highMinDb
         _micHighLift.value = chunk.highLiftDb
@@ -346,10 +363,10 @@ class MomentsHub {
         val chunk = synchronized(levels) { levels.lastOrNull() } ?: lastTraced
         lastTraced = chunk
         val rules = chunk?.let { c ->
-            val wind = com.ridetrack.telemetry.moments.VoiceInWind.wind(c.backgroundDb)
+            val wind = com.ridetrack.telemetry.moments.VoiceInWind.wind(c.backgroundDb, speedKmh)
             com.ridetrack.telemetry.moments.SpeechGate.rules(
                 c.aboveDb, com.ridetrack.telemetry.moments.VoiceInWind.margin(marginDb, wind), c.voice,
-                com.ridetrack.telemetry.moments.VoiceInWind.voiceMin(wind), c.liftDb?.takeIf { liftAllowed }, c.highLiftDb, liftMinDb, highMinDb,
+                com.ridetrack.telemetry.moments.VoiceInWind.voiceMin(wind), c.liftDb?.takeIf { liftAllowed }, c.highLiftDb, liftMinDb, highMinDb, speedKmh,
             ).joinToString("+") { it.key }
         }.orEmpty()
         t.row(a, chunk, speedKmh, _wind.value, engineVoice, _twoMics.value?.kind, _speaking.value, rules)
@@ -418,13 +435,16 @@ class MomentsHub {
         _speaking.value = false
         _live.value = null
         _viewfinder.value = null
+        pendingTypes = emptySet()
+        liveTypes = emptySet()
     }
 
     private fun publish() {
         val s = _state.value
         val saving = s.status == MomentStatus.ARMED && (eventPending.value || writing)
         if (!saving) clipStart = null
-        _state.value = s.copy(saving = saving, clipStartMillis = clipStart)
+        val triggers = (if (saving) pendingTypes else emptySet()) + (if (_live.value != null) liveTypes else emptySet())
+        _state.value = s.copy(saving = saving, clipStartMillis = clipStart, triggers = triggers)
     }
 
     /** Kept until the clip is written, so the HUD keeps counting through the save. */

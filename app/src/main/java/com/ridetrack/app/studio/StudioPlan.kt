@@ -101,6 +101,15 @@ data class ClipSegment(
     val transition: Transition? = null,
     /** Its own sound's volume over time: points from the clip's start on the Reel (empty = steady at [volume]). */
     val curve: List<VolumePoint> = emptyList(),
+    /** Its own picture adjustments (Adjust opened on the clip); null = none. */
+    val adjust: Adjust? = null,
+    /** The rider cut out from the background (Auto or a followed box); null = none. */
+    val cutout: Cutout? = null,
+    /** Audio FX on the clip's own sound (null: none, as before). */
+    val fx: SoundFx? = null,
+    /** Its own sound fading in at its start and out at its end (ms; 0 = none). */
+    val fadeInMs: Long = 0,
+    val fadeOutMs: Long = 0,
 ) : Segment {
     /** How much of the clip this plays, in its own ms (more than [durMs] when sped up). */
     val sourceMs: Long get() = if (still != null) 0 else Speed.sourceMs(durMs, speed, steps)
@@ -223,6 +232,8 @@ data class Transition(
     val length: TransitionLength = TransitionLength.NORMAL,
     /** The rider's own length in ms (150–2000); null = [length] with the vibe's timing. */
     val customMs: Long? = null,
+    /** Set on this one cut (not by the Reel-wide Transitions tab), so Reel-wide changes leave it. */
+    val byHand: Boolean = false,
 ) {
     /** How long it takes across the cut with [vibe]'s timing. */
     fun ms(vibe: Vibe): Long = customMs ?: ((kind.on(vibe).baseMs ?: vibe.transitionMs) * length.factor).toLong()
@@ -265,9 +276,25 @@ data class StudioOptions(
     /** The rider's filter on the video (under every graphic), and how strong (0..1). */
     val filter: RideFilter = RideFilter.NONE,
     val filterAmount: Float = 1f,
+    /** The speed badge as the bike's dash (the number and a rev bar) instead of the clean badge. */
+    val speedDash: Boolean = false,
+    /** The redline light: the frame glows red-hot when the engine nears the redline. */
+    val redlineLight: Boolean = false,
+    /** How the title and stats cards look, whatever the style. */
+    val cards: CardLook = CardLook.CLEAN,
+    /** The style it was made in (its id) and that style's version then; null for Reels made before styles were kept. */
+    val styleId: String? = null,
+    val styleVersion: Int? = null,
+    /** The Share page's live design on every clip (null = none: Reels made before overlays), and what it shows. */
+    val live: com.ridetrack.app.share.MomentLayout? = null,
+    val liveFields: Set<com.ridetrack.app.share.MomentField> = com.ridetrack.app.share.MomentField.DEFAULT,
+    /** The Live row's eye: the live design and the speed badge kept but not shown. */
+    val liveHidden: Boolean = false,
+    /** What the title and end cards say and how they sit (the Title & end card sheet). */
+    val cardSet: CardSet = CardSet(),
 ) {
-    /** The route opening plays: Native has none. */
-    val introOn: Boolean get() = intro && vibe != Vibe.NATIVE
+    /** The title card plays: the rider's choice (On the video), whatever the style. */
+    val introOn: Boolean get() = intro
 }
 
 /**
@@ -293,7 +320,18 @@ data class TextItem(
     val animOut: TextAnim = TextAnim.FADE,
     /** Hidden by the rider: kept on the timeline, left out of the preview and the made video. */
     val hidden: Boolean = false,
+    /** 0 (see-through) … 1 (solid). */
+    val opacity: Float = 1f,
+    /** A shadow, neon or glow round the letters (on every look but the style's own). */
+    val effect: TextEffect = TextEffect.NONE,
+    /** Behind the rider, on clips with a cutout (Reels made before rows: see [Stack.legacy]). */
+    val behind: Boolean = false,
+    /** Its row in the stack ([StudioPlan.rows]); null until placed. */
+    val row: String? = null,
 )
+
+/** What sits round the letters of timeline text. */
+enum class TextEffect(val label: String) { NONE("None"), SHADOW("Shadow"), NEON("Neon"), GLOW("Glow") }
 
 /** How timeline text looks: the style's own, or plain, outlined, on a box, or handwritten. */
 enum class TextLook(val label: String) { STYLE("Style"), PLAIN("Plain"), OUTLINE("Outline"), BOX("Box"), HAND("Handwritten") }
@@ -347,12 +385,13 @@ object LookJson {
         )
     } ?: CaptionLook()
 
-    fun transition(t: Transition): org.json.JSONObject = org.json.JSONObject().put("kind", t.kind.name).put("length", t.length.name).put("ms", t.customMs ?: org.json.JSONObject.NULL)
+    fun transition(t: Transition): org.json.JSONObject = org.json.JSONObject().put("kind", t.kind.name).put("length", t.length.name).put("ms", t.customMs ?: org.json.JSONObject.NULL).apply { if (t.byHand) put("hand", true) }
 
     fun transition(o: org.json.JSONObject): Transition = Transition(
         TransitionKind.entries.firstOrNull { it.name == o.optString("kind") } ?: TransitionKind.STYLE,
         TransitionLength.entries.firstOrNull { it.name == o.optString("length") } ?: TransitionLength.NORMAL,
         if (o.isNull("ms") || !o.has("ms")) null else o.getLong("ms").coerceIn(100, 2_000),
+        o.optBoolean("hand"),
     )
 }
 
@@ -360,7 +399,8 @@ object LookJson {
 enum class CaptionKind(val label: String) { STYLE("Style"), PUNCH("Poster"), SERIF("Serif"), LABEL("Label"), CHAT("Chat"), PLAIN("Plain"), CLEAN("Clean"), TYPE("Type"), STRIP("Strip"), DASH("Dash") }
 
 /** Stickers: live ride numbers, emoji, and callouts. */
-enum class StickerKind(val label: String) { SPEED("Speed"), LEAN("Lean"), EMOJI("Emoji"), ARROW("Arrow"), CIRCLE("Circle") }
+/** [CARD] is one of the Share page's ride cards (its design's name in [StickerItem.text]), drawn over the whole frame. */
+enum class StickerKind(val label: String) { SPEED("Speed"), LEAN("Lean"), EMOJI("Emoji"), ARROW("Arrow"), CIRCLE("Circle"), CARD("Ride card") }
 
 /** A sticker on the video from [startMs] to [endMs], centred at [x], [y], [size] times normal, turned [rotation]°; [text] is the emoji. */
 data class StickerItem(
@@ -375,6 +415,8 @@ data class StickerItem(
     val text: String = "",
     /** Hidden by the rider: kept on the timeline, left out of the preview and the made video. */
     val hidden: Boolean = false,
+    /** Its row in the stack ([StudioPlan.rows]); null until placed. */
+    val row: String? = null,
 )
 
 /** How a layer's corners are cut. */
@@ -407,6 +449,10 @@ data class LayerItem(
     val keys: List<LayerKey> = emptyList(),
     /** Hidden by the rider: kept on the timeline, left out of the preview and the made video (and its sound). */
     val hidden: Boolean = false,
+    /** Its own adjustments (light, colour…); null = none. */
+    val adjust: Adjust? = null,
+    /** Its row in the stack ([StudioPlan.rows]); null until placed. */
+    val row: String? = null,
 ) {
     val endMs: Long get() = startMs + durMs
 }
@@ -516,6 +562,8 @@ data class AudioItem(
      * ms). Not listed = the default, [NoiseChoice.REDUCE] (horns turned down, bumps softened).
      */
     val noise: Map<Long, NoiseChoice> = emptyMap(),
+    /** Audio FX on this sound (null: none). */
+    val fx: SoundFx? = null,
 ) {
     val endMs: Long get() = startMs + durMs
 }
@@ -562,6 +610,18 @@ data class StudioPlan(
     val redlines: List<RedlineTag> = emptyList(),
     /** The title and series label are texts on the timeline (editable), not drawn on the first clip by the style. */
     val openerLifted: Boolean = false,
+    /** The title shown over the first clip for this long (its back is the ride); 0 = none, or a title card of its own. */
+    val titleOverMs: Long = 0L,
+    /** Where the cutout's row sits among [CutRow]s: the rows from here down go behind the rider ([CutRow.entries.size] = none). */
+    val cutoutRow: Int = 3,
+    /** Adjustment blocks: picture adjustments over a stretch of the Reel (or all of it). */
+    val adjusts: List<AdjustItem> = emptyList(),
+    /** The Sound card: voice and engine lines, fades, what dips under the voice. */
+    val sound: SoundShape = SoundShape(),
+    /** The style asks for the title behind the rider on the first clip: offered once Studio finds the rider ([StyleCutouts]). */
+    val offerBehind: Boolean = false,
+    /** The timeline's stack, front first ([Stack]); empty for Reels made before it ([Stack.legacy]). */
+    val rows: List<StackRow> = emptyList(),
 ) {
     val totalMs: Long = segments.sumOf { it.durMs }
     /** The clips the rider chose (the loop tail and the flash-forward teaser are not among them). */
@@ -571,8 +631,8 @@ data class StudioPlan(
 
     /** The plan as it plays: hidden layers, text and stickers left out. */
     fun shown(): StudioPlan =
-        if (layers.none { it.hidden } && texts.none { it.hidden } && stickers.none { it.hidden }) this
-        else copy(layers = layers.filter { !it.hidden }, texts = texts.filter { !it.hidden }, stickers = stickers.filter { !it.hidden })
+        if (layers.none { it.hidden } && texts.none { it.hidden } && stickers.none { it.hidden } && adjusts.none { it.hidden }) this
+        else copy(layers = layers.filter { !it.hidden }, texts = texts.filter { !it.hidden }, stickers = stickers.filter { !it.hidden }, adjusts = adjusts.filter { !it.hidden })
 
     /** Composition-time ranges where the rider is talking (the music dips there). */
     fun talkingRanges(): List<LongRange> {
@@ -719,7 +779,7 @@ object StudioPlanner {
             val first = segs.filterIsInstance<ClipSegment>().first()
             segs += ClipSegment(first.bit, first.inMs, TAIL_MS.coerceAtMost(first.durMs), emptyList(), hook = false, tail = true)
         }
-        return StudioPlan(segs, o.vibe)
+        return Cards.settle(StudioPlan(segs, o.vibe), Cards.back(o))
     }
 
     // ---- edits ------------------------------------------------------------------------------

@@ -62,7 +62,7 @@ fun RideRow(
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        ride.name,
+                        com.ridetrack.app.ride.RidePlaceNames.listTitle(ride.name, ride.startTimeMillis),
                         style = RtType.bodyStrong,
                         color = RtColors.TextPrimary,
                         maxLines = 1,
@@ -75,12 +75,15 @@ fun RideRow(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val bike = bikeName.takeIf { !compact }
+                    // The bike only when there's more than one (then it has a colour dot).
+                    val bike = bikeName.takeIf { !compact && bikeColor != null }
                     Text(
-                        Format.rideDate(ride.startTimeMillis) + if (bike != null) " · " else "",
+                        rideMeta(ride.startTimeMillis, ride.stats.avgSpeedMps, ride.stats.maxSpeedMps.takeIf { !compact }) + if (bike != null) " · " else "",
                         style = RtType.caption,
                         color = RtColors.TextSecondary,
-                        maxLines = 1,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (bike != null) {
                         if (bikeColor != null) {
@@ -91,26 +94,18 @@ fun RideRow(
                     }
                 }
                 Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.Bottom) {
-                    MetricValue(Format.distanceValue(ride.stats.distanceM), Units.distanceUnit, RtType.metricM)
-                    MetricValue(Format.duration(ride.durationMillis), null, RtType.metricM)
-                }
-                if (!compact) {
-                    Spacer(Modifier.height(10.dp))
-                    Row {
-                        Text("Avg ${Format.speedWithUnit(ride.stats.avgSpeedMps)}", style = RtType.caption, color = RtColors.TextSecondary)
-                        Spacer(Modifier.width(16.dp))
-                        Text("Max ${Format.speedWithUnit(ride.stats.maxSpeedMps)}", style = RtType.caption, color = RtColors.TextSecondary)
+                // Distance, time and the moments on one line; speeds are in the line above.
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Bottom) {
+                    MetricValue(Format.distanceValue(ride.stats.distanceM), Units.distanceUnit, RtType.metricS)
+                    MetricValue(Format.duration(ride.durationMillis), null, RtType.metricS)
+                    momentsCount(moments?.count ?: 0)?.let {
+                        Text(it, style = RtType.caption, color = RtColors.Primary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 2.dp))
                     }
-                }
-                momentsLine(moments?.count ?: 0)?.let {
-                    Spacer(Modifier.height(if (compact) 6.dp else 8.dp))
-                    Text(it, style = RtType.caption, color = RtColors.Primary, maxLines = 1)
                 }
             }
             Spacer(Modifier.width(14.dp))
             CardStack(
-                size = if (compact) 72.dp else 92.dp,
+                size = if (compact) 72.dp else 76.dp,
                 behind = moments?.thumbs.orEmpty(),
             ) {
                 when {
@@ -127,12 +122,23 @@ fun RideRow(
     }
 }
 
-/** "1 moment captured", "3 moments captured"; nothing for none. Pure, so it is unit-tested. */
-fun momentsLine(count: Int): String? = when {
-    count <= 0 -> null
-    count == 1 -> "1 moment captured"
-    else -> "$count moments captured"
+/** "Fri 23 Oct · 6:22 pm · avg 30, max 92 km/h" (no speeds when [maxMps] is null). Pure. */
+fun rideMeta(startMillis: Long, avgMps: Double?, maxMps: Double?, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(), locale: java.util.Locale = java.util.Locale.getDefault()): String {
+    val t = java.time.Instant.ofEpochMilli(startMillis).atZone(zone)
+    val sameYear = t.year == java.time.LocalDate.now(zone).year
+    val date = java.time.format.DateTimeFormatter.ofPattern(if (sameYear) "EEE d MMM" else "EEE d MMM yyyy", locale).format(t)
+    val time = java.time.format.DateTimeFormatter.ofPattern("h:mm a", locale).format(t).lowercase(locale)
+    val speeds = if (maxMps == null) null else "avg ${Format.speedValue(avgMps)}, max ${Format.speedValue(maxMps)} ${Units.speedUnit}"
+    return listOfNotNull(date, time, speeds).joinToString(" · ")
 }
+
+/** "1 moment", "19 moments"; nothing for none. */
+fun momentsCount(count: Int): String? = when {
+    count <= 0 -> null
+    count == 1 -> "1 moment"
+    else -> "$count moments"
+}
+
 
 /** The route picture in front, with up to two moment pictures peeking out behind it, tilted. */
 @Composable
