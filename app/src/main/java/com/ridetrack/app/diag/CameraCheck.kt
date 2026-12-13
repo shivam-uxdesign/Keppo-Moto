@@ -1,6 +1,9 @@
 package com.ridetrack.app.diag
 
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -9,6 +12,10 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.media.MediaCodec
+import android.os.BatteryManager
+import android.provider.MediaStore
+import android.util.Range
+import java.io.File
 import android.os.Build
 import android.os.PowerManager
 import android.util.Size
@@ -22,6 +29,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ConcurrentCamera
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -29,9 +37,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import com.ridetrack.app.moments.ClipWriter
+import com.ridetrack.app.moments.MomentLog
 import com.ridetrack.app.moments.VideoEncoder
 import com.ridetrack.telemetry.moments.RollingBuffer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -48,8 +62,10 @@ import kotlin.math.roundToInt
  * Test builds: what this phone lets the app do with its cameras, before dual-camera recording and
  * the 0.5× lens are built. Reads every camera's details, then films a few seconds through the same
  * path Moments uses (camera → H.264 encoder): each camera alone at 1× and at its lowest zoom, then
- * both together at 1080p and at 720p. Nothing is saved. Must not run during a ride: it takes the
- * cameras over.
+ * both together in 4:3 and in 16:9. Version 2 adds heat readings through the check, how much of
+ * the recent rides' Moments ran in low power, and two 5-second front-camera clips (frame rate
+ * left free, then held at 30) saved to Movies/Keppo camera check to compare. Must not run during
+ * a ride: it takes the cameras over.
  */
 @OptIn(ExperimentalCamera2Interop::class)
 class CameraCheck(private val context: Context) {
@@ -58,15 +74,30 @@ class CameraCheck(private val context: Context) {
     private val out = StringBuilder()
     private val verdict = mutableListOf<String>()
 
+    /** Heat readings taken through the check: seconds since start, the step, and the reading. */
+    private val heat = mutableListOf<Triple<Long, String, String>>()
+    @Volatile private var stepName = "start"
+    private val startedAt = System.currentTimeMillis()
+
     /** Runs the whole check; [onStep] gets a short line for the screen. Returns the report. */
     suspend fun run(onStep: (String) -> Unit): String = withContext(Dispatchers.Main) {
         val time = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.ENGLISH).format(Date())
-        out.appendLine("Keppo Moto camera check · $time")
+        out.appendLine("Keppo Moto camera check v2 · $time")
         out.appendLine("${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-        thermal()?.let { out.appendLine("Heat at start: $it") }
+        val startHeat = heatNow()
+        out.appendLine("Heat at start: $startHeat")
+        heatVerdict(startHeat)
         out.appendLine()
 
-        onStep("Reading camera details…")
+        fun step(text: String) {
+            stepName = text.removeSuffix("…")
+            onStep(text)
+        }
+
+        step("Reading past rides…")
+        pastRides()
+
+        step("Reading camera details…")
         val ids = staticInfo()
 
         val provider = providerOrNull()
@@ -75,22 +106,40 @@ class CameraCheck(private val context: Context) {
             return@withContext finish()
         }
         val owner = TestOwner()
-        try {
-            cameraXInfo(provider)
-            onStep("Back camera alone…")
-            single(provider, owner, CameraSelector.DEFAULT_BACK_CAMERA, "Back", ids)
-            onStep("Front camera alone…")
-            single(provider, owner, CameraSelector.DEFAULT_FRONT_CAMERA, "Front", ids)
-            onStep("Both cameras at 1080p…")
-            val ok1080 = both(provider, owner, Size(1920, 1080), tryZoom = true)
-            onStep("Both cameras at 720p…")
-            val ok720 = both(provider, owner, Size(1280, 720), tryZoom = !ok1080)
-            if (!ok1080 && !ok720) verdict.add("Both cameras together: NO (couldn't film both at once)")
-        } finally {
-            runCatching { provider.unbindAll() }
-            owner.destroy()
+        coroutineScope {
+            val sampler: Job = launch {
+                while (isActive) {
+                    heat.add(Triple((System.currentTimeMillis() - startedAt) / 1000, stepName, heatNow()))
+                    delay(HEAT_EVERY_MS)
+                }
+            }
+            try {
+                cameraXInfo(provider)
+                step("Back camera alone…")
+                single(provider, owner, CameraSelector.DEFAULT_BACK_CAMERA, "Back", ids)
+                step("Front camera alone…")
+                single(provider, owner, CameraSelector.DEFAULT_FRONT_CAMERA, "Front", ids)
+                step("Front camera: free vs 30 fps…")
+                frontFps(provider, owner)
+                step("Both cameras, 4:3…")
+                val ok43 = both(provider, owner, Size(1920, 1080), wide = false, tryZoom = true)
+                step("Both cameras, 16:9…")
+                val ok169 = both(provider, owner, Size(1920, 1080), wide = true, tryZoom = false)
+                if (!ok169) {
+                    step("Both cameras, 16:9 at 720p…")
+                    both(provider, owner, Size(1280, 720), wide = true, tryZoom = false)
+                }
+                if (!ok43 && !ok169) verdict.add("Both cameras together: NO (couldn't film both at once)")
+            } finally {
+                runCatching { provider.unbindAll() }
+                owner.destroy()
+                sampler.cancel()
+            }
         }
-        thermal()?.let { out.appendLine("Heat at end: $it") }
+        out.appendLine("Heat at end: ${heatNow()}")
+        out.appendLine()
+        out.appendLine("HEAT THROUGH THE CHECK (every ${HEAT_EVERY_MS / 1000} s)")
+        heat.forEach { (sec, what, reading) -> out.appendLine("  ${sec}s · $what · $reading") }
         finish()
     }
 
@@ -250,8 +299,8 @@ class CameraCheck(private val context: Context) {
     }
 
     /** Both cameras at once, each into its own encoder. Returns true if both filmed. */
-    private suspend fun both(p: ProcessCameraProvider, owner: TestOwner, size: Size, tryZoom: Boolean): Boolean {
-        val tag = if (size.height >= 1080) "1080p" else "720p"
+    private suspend fun both(p: ProcessCameraProvider, owner: TestOwner, size: Size, wide: Boolean, tryZoom: Boolean): Boolean {
+        val tag = (if (size.height >= 1080) "1080p" else "720p") + if (wide) " 16:9" else " 4:3"
         out.appendLine("TEST: both cameras together ($tag each)")
         val pairs = runCatching { p.availableConcurrentCameraInfos }.getOrDefault(emptyList())
         val pair = pairs.firstOrNull { pr -> pr.any { facingOf(it) == "back" } && pr.any { facingOf(it) == "front" } }
@@ -268,8 +317,8 @@ class CameraCheck(private val context: Context) {
             p.unbindAll()
             val cc: ConcurrentCamera = p.bindToLifecycle(
                 listOf(
-                    ConcurrentCamera.SingleCameraConfig(backInfo.cameraSelector, UseCaseGroup.Builder().addUseCase(back.preview(size)).build(), owner),
-                    ConcurrentCamera.SingleCameraConfig(frontInfo.cameraSelector, UseCaseGroup.Builder().addUseCase(front.preview(size)).build(), owner),
+                    ConcurrentCamera.SingleCameraConfig(backInfo.cameraSelector, UseCaseGroup.Builder().addUseCase(back.preview(size, wide)).build(), owner),
+                    ConcurrentCamera.SingleCameraConfig(frontInfo.cameraSelector, UseCaseGroup.Builder().addUseCase(front.preview(size, wide)).build(), owner),
                 ),
             )
             val b = back.awaitFirstFrame()
@@ -332,6 +381,9 @@ class CameraCheck(private val context: Context) {
 
     /** A Preview feeding a real Moments encoder, plus what each finished frame reports. */
     private inner class Probe(val label: String) {
+        /** The last ~12 s of this camera's encoded video, for saving a test clip. */
+        val buffer = RollingBuffer(12_000_000L)
+        @Volatile var rotation = 0
         @Volatile var encoder: VideoEncoder? = null
         @Volatile var resolution: Size? = null
         @Volatile var lensId: String? = null
@@ -339,13 +391,15 @@ class CameraCheck(private val context: Context) {
         @Volatile var zoom: Float? = null
         @Volatile var stab: Int? = null
 
-        fun preview(size: Size): Preview {
-            val builder = Preview.Builder().setResolutionSelector(
-                ResolutionSelector.Builder()
-                    .setResolutionStrategy(ResolutionStrategy(size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
-                    .build(),
-            )
-            Camera2Interop.Extender(builder).setSessionCaptureCallback(
+        /** [wide] asks for 16:9 (else the camera's own 4:3); [fps] holds the frame rate in that range. */
+        fun preview(size: Size, wide: Boolean = false, fps: Range<Int>? = null): Preview {
+            val selector = ResolutionSelector.Builder()
+                .setResolutionStrategy(ResolutionStrategy(size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+            if (wide) selector.setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+            val builder = Preview.Builder().setResolutionSelector(selector.build())
+            val extender = Camera2Interop.Extender(builder)
+            if (fps != null) extender.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps)
+            extender.setSessionCaptureCallback(
                 object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
                         if (Build.VERSION.SDK_INT >= 29) lensId = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
@@ -359,7 +413,7 @@ class CameraCheck(private val context: Context) {
             pv.setSurfaceProvider(main) { request ->
                 val res = request.resolution
                 val enc = try {
-                    VideoEncoder(res, if (res.height >= 1080 || res.width >= 1920) 10_000_000 else 5_000_000, RollingBuffer(5_000_000L))
+                    VideoEncoder(res, if (res.height >= 1080 || res.width >= 1920) 10_000_000 else 5_000_000, buffer)
                 } catch (e: Exception) {
                     out.appendLine("  $label: video encoder unavailable (${e.message})")
                     request.willNotProvideSurface()
@@ -368,6 +422,7 @@ class CameraCheck(private val context: Context) {
                 encoder?.release()
                 encoder = enc
                 resolution = res
+                request.setTransformationInfoListener(main) { rotation = it.rotationDegrees }
                 request.provideSurface(enc.inputSurface, main) {
                     enc.release()
                     if (encoder === enc) encoder = null
@@ -404,6 +459,15 @@ class CameraCheck(private val context: Context) {
             return Sample(resolution, if (secs > 0) frames / secs else 0.0, lensId, focal, zoom, stab)
         }
 
+        /** Saves the video from [fromMillis] to now as an MP4 in the cache; null if nothing usable. */
+        fun clip(name: String, fromMillis: Long): File? {
+            val fmt = encoder?.format ?: return null
+            val (video, _) = buffer.extract(fromMillis * 1000, System.currentTimeMillis() * 1000)
+            if (video.isEmpty()) return null
+            val f = File(File(context.cacheDir, "camera-check").apply { mkdirs() }, name)
+            return runCatching { ClipWriter.writeMp4(f, fmt, null, video, emptyList(), rotation) }.getOrNull()?.let { f }
+        }
+
         fun release() {
             encoder?.release()
             encoder = null
@@ -420,6 +484,134 @@ class CameraCheck(private val context: Context) {
             if (lensId != null) append(" · lens ${names[lensId] ?: lensId}")
             if (stab != null) append(" · stabilisation ${if (stab == 0) "off" else "on ($stab)"}")
         }
+    }
+
+    // ---- Front camera: free frame rate vs held at 30 --------------------------------------
+
+    /** Films the front camera 5 s as today (frame rate free), then 5 s held at 30 fps, saving both. */
+    private suspend fun frontFps(p: ProcessCameraProvider, owner: TestOwner) {
+        out.appendLine("TEST: front camera, frame rate free vs held at 30 (16:9)")
+        val cm = context.getSystemService(CameraManager::class.java)
+        val frontId = runCatching { cm?.cameraIdList?.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT } }.getOrNull()
+        val ranges = frontId?.let { id -> runCatching { cm?.getCameraCharacteristics(id)?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) }.getOrNull() }.orEmpty()
+        out.appendLine("  Frame-rate ranges offered: ${if (ranges.isEmpty()) "?" else ranges.joinToString { "${it.lower}–${it.upper}" }}")
+        // Held at 30: [30,30] if offered, else the 30-topped range with the highest floor.
+        val held = ranges.filter { it.upper == 30 }.maxByOrNull { it.lower } ?: Range(30, 30)
+        val saved = mutableListOf<String>()
+        for ((label, fps) in listOf("free" to null, "held ${held.lower}–${held.upper}" to held)) {
+            val probe = Probe("front $label")
+            try {
+                p.unbindAll()
+                p.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, probe.preview(Size(1920, 1080), wide = true, fps = fps))
+                if (!probe.awaitFirstFrame()) {
+                    out.appendLine("  $label: no frames within 5 s")
+                    continue
+                }
+                delay(SETTLE_MS)
+                val from = System.currentTimeMillis()
+                val m = probe.measure(CLIP_MS)
+                out.appendLine("  $label: ${m.line(emptyMap())}")
+                val name = if (fps == null) "front-free.mp4" else "front-30fps.mp4"
+                val file = probe.clip(name, from)
+                val where = file?.let { saveToMovies(it) }
+                if (where != null) saved.add(name)
+                if (file == null) out.appendLine("    (clip couldn't be saved)")
+                if (fps == null) verdict.add("Front, frame rate free: ${"%.0f".format(m.fps)} fps")
+                else verdict.add("Front, held at ${held.lower}–${held.upper}: ${"%.0f".format(m.fps)} fps${if (m.fps < 27) " (didn't hold)" else ""}")
+            } catch (e: Exception) {
+                out.appendLine("  $label failed: ${e.javaClass.simpleName}: ${e.message}")
+            } finally {
+                runCatching { p.unbindAll() }
+                runCatching { delay(400) }
+                probe.release()
+            }
+        }
+        if (saved.isNotEmpty()) {
+            out.appendLine("  Saved to Movies/Keppo camera check: ${saved.joinToString()}")
+            verdict.add("Front clips to compare: Movies/Keppo camera check (${saved.joinToString()})")
+        }
+        out.appendLine()
+    }
+
+    /** Copies [file] into the phone's Movies/Keppo camera check (seen in Photos/Files); its name there, or null. */
+    private fun saveToMovies(file: File): String? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Keppo camera check")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val uri = runCatching { resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) }.getOrNull() ?: return null
+        return try {
+            resolver.openOutputStream(uri)?.use { o -> file.inputStream().use { it.copyTo(o) } } ?: error("no stream")
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            file.name
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            null
+        } finally {
+            file.delete()
+        }
+    }
+
+    // ---- Heat -------------------------------------------------------------------------------
+
+    /** "severe · headroom 0.62 · battery 31.5 °C, not charging". */
+    private fun heatNow(): String {
+        val parts = mutableListOf<String>()
+        parts += thermal() ?: "status ?"
+        if (Build.VERSION.SDK_INT >= 30) {
+            val h = runCatching { context.getSystemService(PowerManager::class.java)?.getThermalHeadroom(10) }.getOrNull()
+            parts += "headroom ${if (h == null || h.isNaN()) "?" else "%.2f".format(h)}"
+        }
+        val battery = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        val t = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+        val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        parts += "battery ${if (t == Int.MIN_VALUE) "?" else "%.1f °C".format(t / 10.0)}, ${if (plugged) "charging" else "not charging"}"
+        return parts.joinToString(" · ")
+    }
+
+    private fun heatVerdict(reading: String) {
+        val severe = reading.startsWith("severe") || reading.startsWith("critical") || reading.startsWith("emergency")
+        verdict.add("Heat at start: $reading${if (severe) " → Moments films in low power at this level" else ""}")
+    }
+
+    // ---- Past rides -------------------------------------------------------------------------
+
+    /** From each recent ride's Moments log: video sizes filmed, low-power starts, and time at each heat level. */
+    private fun pastRides() {
+        out.appendLine("PAST RIDES (Moments logs, newest first)")
+        val logs = File(context.filesDir, "moments").listFiles().orEmpty()
+            .map { File(it, MomentLog.FILE_NAME) }
+            .filter { it.isFile }
+            .sortedByDescending { it.lastModified() }
+            .take(PAST_RIDES)
+        if (logs.isEmpty()) {
+            out.appendLine("  No Moments logs found.")
+            out.appendLine()
+            return
+        }
+        val day = SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH)
+        var ridesLow = 0
+        for (f in logs) {
+            val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
+            val binds = lines.filter { "bound " in it && " camera:" in it }
+            val lowBinds = binds.count { "(low power)" in it }
+            val sizes = lines.mapNotNull { Regex("video format: \\S+ (\\d+x\\d+)").find(it)?.groupValues?.get(1) }
+                .groupingBy { it }.eachCount()
+            // Status lines (about every 30 s while riding) carry the heat level as "thermal=N".
+            val levels = lines.mapNotNull { Regex("thermal=(\\d)").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+            val atSevere = levels.count { it >= PowerManager.THERMAL_STATUS_SEVERE }
+            if (lowBinds > 0) ridesLow++
+            out.appendLine("  Ride ${day.format(Date(f.lastModified()))} (ended): " +
+                "camera starts ${binds.size}, in low power $lowBinds · " +
+                "video ${if (sizes.isEmpty()) "?" else sizes.entries.joinToString { "${it.key}×${it.value}" }} · " +
+                "heat readings ${levels.size}, severe or worse ${if (levels.isEmpty()) "?" else "${atSevere * 100 / levels.size}%"}")
+        }
+        verdict.add("Past rides with low-power filming: $ridesLow of ${logs.size}")
+        out.appendLine()
     }
 
     // ---- Small helpers --------------------------------------------------------------------
@@ -477,5 +669,8 @@ class CameraCheck(private val context: Context) {
         const val SETTLE_MS = 1_500L
         const val MEASURE_MS = 3_000L
         const val BOTH_MS = 5_000L
+        const val CLIP_MS = 5_000L
+        const val HEAT_EVERY_MS = 3_000L
+        const val PAST_RIDES = 10
     }
 }

@@ -33,7 +33,7 @@ import com.ridetrack.app.ui.theme.RtColors
 import com.ridetrack.app.ui.theme.RtType
 import kotlinx.coroutines.launch
 
-/** Test builds: runs [CameraCheck] and shares its report (step 0 of dual camera and 0.5×). */
+/** Test builds: runs [CameraCheck] (v2) and shares its report (step 0 of dual camera and 0.5×). */
 @Composable
 fun CameraCheckSection(rideActive: Boolean) {
     val context = LocalContext.current
@@ -61,7 +61,7 @@ fun CameraCheckSection(rideActive: Boolean) {
     RtCard {
         Text("Both cameras and the wide lens", style = RtType.bodyStrong, color = RtColors.TextPrimary)
         Text(
-            "Films a few seconds from each camera, then both together, to see what this phone allows. Nothing is saved. Takes about 40 s; keep the app open.",
+            "Films a few seconds from each camera, then both together, to see what this phone allows, and reads heat and your recent rides' Moments logs. Two 5-second front-camera clips are saved to Movies/Keppo camera check to compare. Takes about a minute; keep the app open.",
             style = RtType.caption,
             color = RtColors.TextSecondary,
         )
