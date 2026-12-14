@@ -221,7 +221,7 @@ class MomentRecorder(
                 noteCalls()
                 // A missed "connected" signal, or a mic waiting out its stability hold.
                 withContext(Dispatchers.Main) { if (audio != null) micsChanged(settleMillis = 0) }
-                if (live != null && lowStorage()) liveLock.withLock { stopLive("storage almost full") }
+                if (live != null && lowStorage()) withContext(Dispatchers.IO) { liveLock.withLock { stopLive("storage almost full") } }
                 withContext(Dispatchers.Main) {
                     checkHeat("tick")
                     watchdog()
@@ -1466,7 +1466,7 @@ class MomentRecorder(
             l.rec.engineFile.delete()
             log.log("no engine sound for ${file.name}: $oneMicNow")
         }
-        log.log("video saved ($reason): ${file.name} (${saved.exportName()}) · ${whyNote(saved)} · ${length / 1000}s ${file.length() / 1024}KB · mic: ${micNow()} · " + engineNote(l.rec.engineFile.isFile) + " · " + l.rec.soundSummary())
+        log.log("video saved ($reason): ${file.name} (${saved.exportName()}) · ${whyNote(saved)} · ${length / 1000}s ${file.length() / 1024}KB · mic: ${micNow()} · " + engineNote(l.rec.engineFile.isFile) + " · " + l.rec.soundSummary() + " · disk queue peak ${l.rec.mostQueued}" + (l.pair?.let { " (other camera ${it.mostQueued})" } ?: ""))
         writeLevels(file, start, start + length)
         hub.onSaved()
         // Your own videos stay separate; event and voice videos continue the last clip.
