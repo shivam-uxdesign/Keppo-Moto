@@ -1,5 +1,6 @@
 package com.ridetrack.app.studio
 
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -1403,7 +1404,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 val rh = with(density) { ROW.roundToPx() }
                 if (y < rowScroll.value || y + rh > rowScroll.value + h) rowScroll.animateScrollTo((y - (h - rh) / 2).coerceAtLeast(0))
             }
-            Box(Modifier.fillMaxWidth().height(viewDp.dp).pinchToZoom { z -> zoom = (zoom * z).coerceIn(0.25f, 8f) }) {
+            // Clip edges and trim handles reach the screen's sides: drags there trim, not Android's swipe-back
+            // (Android honours up to 200 dp per side, the lowest part of this box).
+            Box(Modifier.fillMaxWidth().height(viewDp.dp).systemGestureExclusion().pinchToZoom { z -> zoom = (zoom * z).coerceIn(0.25f, 8f) }) {
                 BoxWithConstraints(Modifier.fillMaxWidth().verticalScroll(rowScroll)) {
                     val half = maxWidth / 2
                     val starts = TimelineEdits.starts(plan)

@@ -1,5 +1,6 @@
 package com.ridetrack.app.share
 
+import androidx.compose.foundation.systemGestureExclusion
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -587,7 +588,8 @@ private fun TrimStrip(s: RideVideoState, data: TrackData, onTrim: (Long, Long) -
         }
         // Drag near a handle to move it; drag in the middle to slide the whole part.
         Box(
-            Modifier.fillMaxSize().pointerInput(Unit) {
+            // Its handles reach the screen's edges: dragging them trims, not Android's swipe-back.
+            Modifier.fillMaxSize().systemGestureExclusion().pointerInput(Unit) {
                 var grab = 0
                 detectHorizontalDragGestures(
                     onDragStart = { o ->

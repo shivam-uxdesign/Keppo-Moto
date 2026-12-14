@@ -1,5 +1,6 @@
 package com.ridetrack.app.studio
 
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.ui.focus.focusRequester
 
 import androidx.compose.runtime.LaunchedEffect
@@ -101,7 +102,7 @@ internal fun PrecisionDial(value: Float, range: ClosedFloatingPointRange<Float>,
     var v by remember(value) { mutableFloatStateOf(value) }
     Column(Modifier.fillMaxWidth()) {
         Box(
-            Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF0E1013))
+            Modifier.fillMaxWidth().height(52.dp).systemGestureExclusion().clip(RoundedCornerShape(10.dp)).background(Color(0xFF0E1013))
                 .pointerInput(range, perPx) {
                     detectHorizontalDragGestures(onDragEnd = { end() }, onDragCancel = { end() }) { ch, dx ->
                         ch.consume()

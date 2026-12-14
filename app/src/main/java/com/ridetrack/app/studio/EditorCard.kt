@@ -1,5 +1,6 @@
 package com.ridetrack.app.studio
 
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.ime
 
 import androidx.compose.foundation.layout.WindowInsets
@@ -324,6 +325,8 @@ internal fun ReelStrip(pos0: () -> Long, totalMs: Long, cuts: List<Long>, onSeek
     val pos by rememberUpdatedState(pos0)
     Canvas(
         modifier.clip(RoundedCornerShape(6.dp))
+            // Full width: a drag from its ends scrubs, not Android's swipe-back.
+            .systemGestureExclusion()
             .semantics { contentDescription = "Drag to move through the Reel" }
             .pointerInput(totalMs) {
                 detectHorizontalDragGestures { ch, dx ->
