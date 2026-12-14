@@ -16,16 +16,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -83,7 +84,7 @@ fun DualFrame(
         val wPx = constraints.maxWidth.toFloat()
         val hPx = constraints.maxHeight.toFloat()
         val boxes = layout.boxes(wPx, hPx)
-        boxes.forEachIndexed { i, (camera, b) ->
+        boxes.forEachIndexed { i, (camera, b) -> key(camera) {
             val pop = layout.mode == DualLayout.Mode.POP && i == 1
             val bw = b.width * wPx
             val bh = b.height * hPx
@@ -137,17 +138,20 @@ fun DualFrame(
                     )
                     .clickable(indication = null, interactionSource = null, role = Role.Button, onClickLabel = "Play or pause") { onTap() },
             ) {
-                val pictureModifier = Modifier
-                    .wrapContentSize(align = Alignment.TopStart, unbounded = true)
-                    .offset { IntOffset(ox.roundToInt(), oy.roundToInt()) }
-                    .requiredSize(with(density) { pw.toDp() }, with(density) { ph.toDp() })
+                // Measured at the picture's own size and placed at its offset (the box clips it).
+                val pictureModifier = Modifier.layout { measurable, _ ->
+                    val w = pw.roundToInt().coerceAtLeast(1)
+                    val h = ph.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(bw.roundToInt().coerceAtLeast(1), bh.roundToInt().coerceAtLeast(1)) { placeable.place(ox.roundToInt(), oy.roundToInt()) }
+                }
                 when (val src = sources[camera]) {
                     is DualSource.Video -> VideoTexture(src.player, pictureModifier) { aspect = it }
                     is DualSource.Still -> StillPicture(src.file, pictureModifier) { aspect = it }
                     null -> Box(Modifier.fillMaxSize().background(RtColors.SurfaceRaised))
                 }
             }
-        }
+        } }
         // Half and half: the line between them, dragged up or down.
         if (layout.mode == DualLayout.Mode.SPLIT) {
             val y = layout.divider * hPx
@@ -191,8 +195,20 @@ private fun VideoTexture(player: ExoPlayer, modifier: Modifier, onAspect: (Float
     }
     AndroidView(
         factory = { ctx -> TextureView(ctx) },
-        update = { player.setVideoTextureView(it) },
-        onRelease = { player.clearVideoTextureView(it) },
+        // Attached once per player: setting it again builds a new video surface each time (it
+        // runs on every redraw), which froze the viewer. A view handed to another player lets go of the first.
+        update = { view ->
+            val bound = view.tag as? ExoPlayer
+            if (bound !== player) {
+                bound?.clearVideoTextureView(view)
+                player.setVideoTextureView(view)
+                view.tag = player
+            }
+        },
+        onRelease = { view ->
+            (view.tag as? ExoPlayer)?.clearVideoTextureView(view)
+            view.tag = null
+        },
         modifier = modifier,
     )
 }
