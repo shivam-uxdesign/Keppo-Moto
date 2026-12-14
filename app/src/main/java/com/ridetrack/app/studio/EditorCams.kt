@@ -152,10 +152,7 @@ internal fun CamsPanel(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DualControls(layout, onChange)
-        if (ease != null) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("To the next", style = RtType.caption, color = RtColors.TextSecondary)
-            Ease.entries.forEach { e -> KeyChip(e.label, on = e == ease, onClick = { onEase(e) }) }
-        }
+        if (ease != null) EaseRow(ease, onEase)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             KeyChip(if (keys.isEmpty()) "◆ Add point" else "◆ Point here", on = false, onClick = onAddKey)
             keys.forEachIndexed { k, (ms, here) ->
@@ -171,6 +168,15 @@ internal fun CamsPanel(
             },
             style = RtType.caption, color = RtColors.TextTertiary,
         )
+    }
+}
+
+/** How a point moves on to the next one. */
+@Composable
+internal fun EaseRow(ease: Ease, onEase: (Ease) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("To the next", style = RtType.caption, color = RtColors.TextSecondary)
+        Ease.entries.forEach { e -> KeyChip(e.label, on = e == ease, onClick = { onEase(e) }) }
     }
 }
 

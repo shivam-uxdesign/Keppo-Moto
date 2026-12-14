@@ -338,7 +338,12 @@ data class TextItem(
     val behind: Boolean = false,
     /** Its row in the stack ([StudioPlan.rows]); null until placed. */
     val row: String? = null,
+    /** Points: where it is, its size, turn and opacity over time ([ItemPoints]). */
+    val keys: List<ItemKey> = emptyList(),
 )
+
+/** A text's or overlay's place at [atMs] (ms from its start): centre [x], [y], [size], [rotation]°, [opacity]; [ease]: how it moves on to the next. */
+data class ItemKey(val atMs: Long, val x: Float, val y: Float, val size: Float, val rotation: Float, val opacity: Float = 1f, val ease: Ease = Ease.SMOOTH)
 
 /** What sits round the letters of timeline text. */
 enum class TextEffect(val label: String) { NONE("None"), SHADOW("Shadow"), NEON("Neon"), GLOW("Glow") }
@@ -427,6 +432,8 @@ data class StickerItem(
     val hidden: Boolean = false,
     /** Its row in the stack ([StudioPlan.rows]); null until placed. */
     val row: String? = null,
+    /** Points: where it is, its size and turn over time ([ItemPoints]). */
+    val keys: List<ItemKey> = emptyList(),
 )
 
 /** How a layer's corners are cut. */

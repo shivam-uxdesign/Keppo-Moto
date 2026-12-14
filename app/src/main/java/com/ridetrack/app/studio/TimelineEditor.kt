@@ -1057,12 +1057,14 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 // drawn with the video's graphics (above): here only their spot listens, and the
                 // selected one's frame shows, to move it.
                 val textsHere by remember(plan) { derivedStateOf(structuralEqualityPolicy()) { plan.texts.filter { !it.hidden && pos in it.startMs until it.endMs } } }
-                textsHere.forEach { t ->
+                textsHere.forEach { t0 ->
+                    // With points it moves: drawn (and dragged) where it is now; a move sets the point here.
+                    val t = if (t0.keys.isEmpty()) t0 else ItemPoints.text(t0, pos - t0.startMs)
                     val selected = (s.pick as? TimelinePick.Text)?.id == t.id
                     Placed(
                         t.x, t.y, t.size, t.rotation, selected,
                         onSelect = { vm.pick(TimelinePick.Text(t.id)) },
-                        onDone = { dx, dy, z, r -> vm.change("Move text") { p -> TextTools.rotate(TextTools.scale(TextTools.place(p, t.id, t.x + dx, t.y + dy), t.id, z), t.id, r) } },
+                        onDone = { dx, dy, z, r -> vm.change("Move text") { p -> ItemPoints.editText(p, t.id, pos) { k -> k.copy(x = k.x + dx, y = k.y + dy, size = k.size * z, rotation = k.rotation + r) } } },
                         ySnaps = listOf(plan.captionLook.y ?: Tok.CAPTION_Y, Tok.TOP_SAFE, Tok.BOTTOM_SAFE),
                         knob = true,
                     ) {
@@ -1083,12 +1085,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     }
                 }
                 val stickersHere by remember(plan) { derivedStateOf(structuralEqualityPolicy()) { plan.stickers.filter { !it.hidden && pos in it.startMs until it.endMs && (it.kind != StickerKind.CARD || (s.pick as? TimelinePick.Sticker)?.id == it.id) } } }
-                stickersHere.forEach { st ->
+                stickersHere.forEach { st0 ->
+                    val st = if (st0.keys.isEmpty()) st0 else ItemPoints.sticker(st0, pos - st0.startMs)
                     val selected = (s.pick as? TimelinePick.Sticker)?.id == st.id
                     Placed(
                         st.x, st.y, st.size, st.rotation, selected,
                         onSelect = { vm.pick(TimelinePick.Sticker(st.id)) },
-                        onDone = { dx, dy, z, r -> vm.change("Move sticker") { p -> TextTools.rotateSticker(TextTools.scaleSticker(TextTools.placeSticker(p, st.id, st.x + dx, st.y + dy), st.id, z), st.id, r) } },
+                        onDone = { dx, dy, z, r -> vm.change("Move sticker") { p -> ItemPoints.editSticker(p, st.id, pos) { k -> k.copy(x = k.x + dx, y = k.y + dy, size = k.size * z, rotation = k.rotation + r) } } },
                     ) {
                         StickerPreview(st, hidden = true, selected = selected, unit = boxW.value / 540f)
                     }
@@ -1248,7 +1251,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!cardPlays) SmallIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play") { if (playing) active.pause() else active.play() }
             // ◆: a point at the playhead for what's selected; hold to clear its points. A video on
-            // top: where it is. A clip: its layout with Cameras open, else its sound's level. A sound: its level.
+            // top, text or an overlay: where it is. A clip: its layout with Cameras open, else its sound's level. A sound: its level.
             val pointFor: PointTool? = when (val p = s.pick) {
                 is TimelinePick.Layer -> plan.layers.firstOrNull { it.id == p.id }?.takeIf { pos in it.startMs..it.endMs }?.let { l ->
                     PointTool(
@@ -1277,6 +1280,20 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             clear = { vm.change("Clear volume points") { TimelineEdits.clearClipCurve(it, i) }; flash = "Volume points cleared" },
                         )
                     }
+                }
+                is TimelinePick.Text -> plan.texts.firstOrNull { it.id == p.id }?.takeIf { pos in it.startMs..it.endMs }?.let { t ->
+                    PointTool(
+                        "Text point", t.keys.isNotEmpty(),
+                        add = { vm.change("Text point") { ItemPoints.addTextKey(it, t.id, pos) }; flash = "Text point at ${clock(pos)} · move, size, turn or fade it to set it" },
+                        clear = { vm.change("Clear text points") { ItemPoints.clearText(it, t.id) }; flash = "Text points cleared" },
+                    )
+                }
+                is TimelinePick.Sticker -> plan.stickers.firstOrNull { it.id == p.id }?.takeIf { pos in it.startMs..it.endMs }?.let { st ->
+                    PointTool(
+                        "Overlay point", st.keys.isNotEmpty(),
+                        add = { vm.change("Overlay point") { ItemPoints.addStickerKey(it, st.id, pos) }; flash = "Overlay point at ${clock(pos)} · move, size or turn it to set it" },
+                        clear = { vm.change("Clear overlay points") { ItemPoints.clearSticker(it, st.id) }; flash = "Overlay points cleared" },
+                    )
                 }
                 is TimelinePick.Audio -> plan.audio.firstOrNull { it.id == p.id }?.takeIf { pos in it.startMs..it.startMs + it.durMs }?.let { a ->
                     val local = pos - a.startMs
@@ -1506,6 +1523,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                                                 snap = { rr, d, dir -> blockSnap(rr, d, dir) },
                                                                 icon = Icons.Rounded.TextFields,
                                                             ) { ms, rows -> vm.change("Move text") { p -> TimelineEdits.moveText(p, t.id, ms).let { q -> if (rows != 0) Stack.moveItem(q, RowKind.TEXT, t.id, dropAt(v, rows)) else q } } }
+                                                            if (t.keys.isNotEmpty()) PointMarks(t.keys.map { t.startMs + it.atMs }, map, Color(0xFFFBBF24), selected, onGo = { k -> seekTo(t.startMs + t.keys[k].atMs) }) { k ->
+                                                                tick(); vm.change("Take out text point") { ItemPoints.removeTextKey(it, t.id, k) }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1524,6 +1544,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                                                 snap = { rr, d, dir -> blockSnap(rr, d, dir) },
                                                                 icon = Icons.Rounded.AutoAwesome,
                                                             ) { ms, rows -> vm.change("Move overlay") { p -> TextTools.shiftSticker(p, st.id, ms).let { q -> if (rows != 0) Stack.moveItem(q, RowKind.OVERLAYS, st.id, dropAt(v, rows)) else q } } }
+                                                            if (st.keys.isNotEmpty()) PointMarks(st.keys.map { st.startMs + it.atMs }, map, Color(0xFFFBBF24), selected, onGo = { k -> seekTo(st.startMs + st.keys[k].atMs) }) { k ->
+                                                                tick(); vm.change("Take out overlay point") { ItemPoints.removeStickerKey(it, st.id, k) }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -2183,23 +2206,29 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 if (openCard != null && cardText != null) {
                     val (which, tab) = openCard
                     val id = cardText.id
+                    // Where it is at the playhead (it moves between its points).
+                    val now = if (cardText.keys.isEmpty()) cardText else ItemPoints.text(cardText, pos - cardText.startMs)
+                    val onPoint = ItemPoints.near(cardText.keys, cardText.startMs, pos)
                     HalfCard(
                         title = if (which == "Transform") "Transform" else "Text",
                         tabs = if (which == "Transform") TRANSFORM_TABS else TEXT_TABS,
                         tab = tab, onTab = { t -> if (tab == "Type") { vm.endDrag("Type text"); keyboard?.hide() }; card = which to t }, onDone = { closeText() },
                         size = if (which == "Text") CardSize.K else CardSize.S, scrub = if (which == "Text") null else cardScrub,
                     ) {
-                        if (which == "Transform") TransformBody(
-                            tab, cardText.size, cardText.rotation, cardText.x, cardText.y,
-                            onSize = { v -> vm.drag { TextTools.edit(it, id, false) { t -> t.copy(size = v) } } },
-                            onRotate = { v -> vm.drag { TextTools.edit(it, id, false) { t -> t.copy(rotation = v) } } },
-                            onX = { v -> vm.drag { TextTools.edit(it, id, false) { t -> t.copy(x = v) } } },
-                            onY = { v -> vm.drag { TextTools.edit(it, id, false) { t -> t.copy(y = v) } } },
-                            onEnd = { vm.endDrag("Move text") },
-                        ) else TextCardBody(
-                            cardText, plan.vibe, tab,
+                        if (which == "Transform") Column {
+                            if (onPoint != null) EaseRow(onPoint.ease) { e -> tick(); vm.change("Point ease") { ItemPoints.easeText(it, id, pos, e) } }
+                            TransformBody(
+                                tab, now.size, now.rotation, now.x, now.y,
+                                onSize = { v -> vm.drag { ItemPoints.editText(it, id, pos) { k -> k.copy(size = v) } } },
+                                onRotate = { v -> vm.drag { ItemPoints.editText(it, id, pos) { k -> k.copy(rotation = v) } } },
+                                onX = { v -> vm.drag { ItemPoints.editText(it, id, pos) { k -> k.copy(x = v) } } },
+                                onY = { v -> vm.drag { ItemPoints.editText(it, id, pos) { k -> k.copy(y = v) } } },
+                                onEnd = { vm.endDrag("Move text") },
+                            )
+                        } else TextCardBody(
+                            now, plan.vibe, tab,
                             edit = { label, f -> tick(); vm.change(label + if (trackAll) " (track)" else "") { TextTools.edit(it, id, trackAll, f) } },
-                            onOpacity = { v -> vm.drag { TextTools.edit(it, id, trackAll) { t -> t.copy(opacity = v) } } },
+                            onOpacity = { v -> vm.drag { if (trackAll) TextTools.edit(it, id, true) { t -> t.copy(opacity = v) } else ItemPoints.editText(it, id, pos) { k -> k.copy(opacity = v) } } },
                             onOpacityEnd = { vm.endDrag("Opacity") },
                             onWords = { w -> vm.drag { TextTools.edit(it, id, false) { t -> t.copy(text = w) } } },
                         )
@@ -2214,15 +2243,18 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     fun layerAt(p: StudioPlan, id: String): Pair<LayerItem, LayerKey>? = p.layers.firstOrNull { it.id == id }?.let { l -> l to TrackEdits.keyAt(l, pos - l.startMs) }
                     when {
                         which == "Transform" && st != null -> HalfCard(title = "Transform · overlay", tabs = TRANSFORM_TABS, tab = tab, onTab = { card = which to it }, onDone = close, size = CardSize.S, scrub = cardScrub) {
-                            fun set(p: StudioPlan, f: (StickerItem) -> StickerItem) = p.copy(stickers = p.stickers.map { if (it.id == st.id) f(it) else it })
-                            TransformBody(
-                                tab, st.size, st.rotation, st.x, st.y,
-                                onSize = { v -> vm.drag { p -> set(p) { it.copy(size = v.coerceIn(0.3f, 4f)) } } },
-                                onRotate = { v -> vm.drag { p -> set(p) { it.copy(rotation = v) } } },
-                                onX = { v -> vm.drag { p -> set(p) { it.copy(x = v) } } },
-                                onY = { v -> vm.drag { p -> set(p) { it.copy(y = v) } } },
-                                onEnd = { vm.endDrag("Move overlay") },
-                            )
+                            val now = if (st.keys.isEmpty()) st else ItemPoints.sticker(st, pos - st.startMs)
+                            Column {
+                                ItemPoints.near(st.keys, st.startMs, pos)?.let { k -> EaseRow(k.ease) { e -> tick(); vm.change("Point ease") { ItemPoints.easeSticker(it, st.id, pos, e) } } }
+                                TransformBody(
+                                    tab, now.size, now.rotation, now.x, now.y,
+                                    onSize = { v -> vm.drag { p -> ItemPoints.editSticker(p, st.id, pos) { it.copy(size = v) } } },
+                                    onRotate = { v -> vm.drag { p -> ItemPoints.editSticker(p, st.id, pos) { it.copy(rotation = v) } } },
+                                    onX = { v -> vm.drag { p -> ItemPoints.editSticker(p, st.id, pos) { it.copy(x = v) } } },
+                                    onY = { v -> vm.drag { p -> ItemPoints.editSticker(p, st.id, pos) { it.copy(y = v) } } },
+                                    onEnd = { vm.endDrag("Move overlay") },
+                                )
+                            }
                         }
                         which == "Transform" && ly != null -> HalfCard(title = "Transform · video on top", tabs = TRANSFORM_TABS, tab = tab, onTab = { card = which to it }, onDone = close, size = CardSize.S, scrub = cardScrub) {
                             val k = TrackEdits.keyAt(ly, pos - ly.startMs)

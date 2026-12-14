@@ -17,8 +17,10 @@ A keyframe (a "point") sets a value at a time; between points the value eases fr
 ## Needed (not there yet)
 
 1. **One way to add points everywhere.** Built (14 Dec): ◆ in the transport bar adds a point to whatever is selected (a layer: where it is; a clip with Cameras open: its layout; any other clip: its volume; a sound: its volume); hold ◆ to clear that item's points. Every point is a ◆ on its row: layers, layout points on the clip, clip and sound volume, the voice and engine lines. Tap one to go to it, hold it to take it out. The sound lines keep their graph card; only the add and the marks are shared.
-2. **Text**: position, size, turn, opacity over time (it only has in and out animations now).
-3. **Overlays and stickers** (speed, lean, emoji, arrow, circle): position, size, turn, e.g. an arrow following a car.
+2. **Text**: built 14 Dec. Position, size, turn and opacity over time (`ItemPoints`, `TextItem.keys`).
+3. **Overlays and stickers** (speed, lean, emoji, arrow, circle, ride card): built 14 Dec. Position, size and turn over time (`StickerItem.keys`).
+
+   How: select it, ◆ adds a point at the playhead (the first also marks its start). With points, dragging, pinching or twisting it on the video, the Transform card and (text) Opacity set the point at the playhead, adding one there if there's none. Between points it moves the short way round, shaped by the earlier point's ease (Transform card, "To the next", when on a point). Taken out down to one point, or cleared: it stays where that point was. Points are kept in ms from the item's start, so moving the item in time keeps them; trimming its end doesn't move them. Opacity with "track" on still sets every text's opacity, not points.
 4. **Crop by hand**: zoom and pan points at the playhead (the data is there, `FrameKey`; only presets set it).
 5. **Video on top**: opacity and turn (points hold only position and size).
 6. **Adjust and filter over time**: e.g. lighter into a tunnel, a look fading in.

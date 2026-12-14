@@ -126,7 +126,7 @@ object ReelJson {
         put("segments", JSONArray().apply { p.plan.segments.forEach { put(segment(it)) } })
         put("texts", JSONArray().apply { p.plan.texts.forEach { t -> put(textItem(t)) } })
         put("captionLook", LookJson.caption(p.plan.captionLook))
-        put("stickers", JSONArray().apply { p.plan.stickers.forEach { st -> put(JSONObject().put("id", st.id).put("kind", st.kind.name).put("s", st.startMs).put("e", st.endMs).put("x", st.x.toDouble()).put("y", st.y.toDouble()).put("size", st.size.toDouble()).put("rot", st.rotation.toDouble()).put("t", st.text).put("hidden", st.hidden).put("row", st.row ?: JSONObject.NULL)) } })
+        put("stickers", JSONArray().apply { p.plan.stickers.forEach { st -> put(JSONObject().put("id", st.id).put("kind", st.kind.name).put("s", st.startMs).put("e", st.endMs).put("x", st.x.toDouble()).put("y", st.y.toDouble()).put("size", st.size.toDouble()).put("rot", st.rotation.toDouble()).put("t", st.text).put("hidden", st.hidden).put("row", st.row ?: JSONObject.NULL).apply { if (st.keys.isNotEmpty()) put("keys", itemKeys(st.keys)) }) } })
         put("layers", JSONArray().apply { p.plan.layers.forEach { put(layer(it)) } })
         put("audio", JSONArray().apply { p.plan.audio.forEach { put(audio(it)) } })
         put("mix", mix(p.plan.mix))
@@ -197,7 +197,7 @@ object ReelJson {
                     (0 until a.length()).mapNotNull { i ->
                         val st = a.getJSONObject(i)
                         val kind = StickerKind.entries.firstOrNull { it.name == st.optString("kind") } ?: return@mapNotNull null
-                        StickerItem(st.getString("id"), kind, st.getLong("s"), st.getLong("e"), st.optDouble("x", 0.5).toFloat(), st.optDouble("y", 0.5).toFloat(), st.optDouble("size", 1.0).toFloat(), st.optDouble("rot", 0.0).toFloat(), st.optString("t"), st.optBoolean("hidden"), row = st.optStringOrNull("row"))
+                        StickerItem(st.getString("id"), kind, st.getLong("s"), st.getLong("e"), st.optDouble("x", 0.5).toFloat(), st.optDouble("y", 0.5).toFloat(), st.optDouble("size", 1.0).toFloat(), st.optDouble("rot", 0.0).toFloat(), st.optString("t"), st.optBoolean("hidden"), row = st.optStringOrNull("row"), keys = readItemKeys(st.optJSONArray("keys")))
                     }
                 }.orEmpty(),
                 markers = o.optJSONArray("markers")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { m -> Marker(m.getString("id"), m.getLong("at"), m.optString("label")) } } }.orEmpty(),
@@ -388,7 +388,23 @@ object ReelJson {
     private fun textItem(t: TextItem) = JSONObject().put("id", t.id).put("s", t.startMs).put("e", t.endMs).put("t", t.text).put("y", t.y.toDouble())
         .put("x", t.x.toDouble()).put("size", t.size.toDouble()).put("rot", t.rotation.toDouble()).put("look", t.look.name).put("color", t.color ?: JSONObject.NULL)
         .put("align", t.align.name).put("in", t.animIn.name).put("out", t.animOut.name).put("font", t.font.name).put("hidden", t.hidden)
-        .apply { if (t.opacity < 1f) put("opacity", t.opacity.toDouble()); if (t.effect != TextEffect.NONE) put("effect", t.effect.name); if (t.behind) put("behind", true); t.row?.let { put("row", it) } }
+        .apply { if (t.opacity < 1f) put("opacity", t.opacity.toDouble()); if (t.effect != TextEffect.NONE) put("effect", t.effect.name); if (t.behind) put("behind", true); t.row?.let { put("row", it) }; if (t.keys.isNotEmpty()) put("keys", itemKeys(t.keys)) }
+
+    private fun itemKeys(keys: List<ItemKey>) = JSONArray().apply {
+        keys.forEach { k ->
+            put(JSONObject().put("at", k.atMs).put("x", k.x.toDouble()).put("y", k.y.toDouble()).put("size", k.size.toDouble()).put("rot", k.rotation.toDouble()).put("o", k.opacity.toDouble()).put("ease", k.ease.name))
+        }
+    }
+
+    private fun readItemKeys(a: JSONArray?): List<ItemKey> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { i ->
+        runCatching {
+            val k = a.getJSONObject(i)
+            ItemKey(
+                k.getLong("at"), k.getDouble("x").toFloat(), k.getDouble("y").toFloat(), k.optDouble("size", 1.0).toFloat(), k.optDouble("rot", 0.0).toFloat(),
+                k.optDouble("o", 1.0).toFloat(), Ease.entries.firstOrNull { it.name == k.optString("ease") } ?: Ease.SMOOTH,
+            )
+        }.getOrNull()
+    }.sortedBy { it.atMs }
 
     private fun readTextItem(t: JSONObject) = TextItem(
         t.getString("id"), t.getLong("s"), t.getLong("e"), t.getString("t"), t.optDouble("y", 0.3).toFloat(),
@@ -404,6 +420,7 @@ object ReelJson {
         effect = TextEffect.entries.firstOrNull { it.name == t.optString("effect") } ?: TextEffect.NONE,
         behind = t.optBoolean("behind"),
         row = t.optStringOrNull("row"),
+        keys = readItemKeys(t.optJSONArray("keys")),
     )
 
     private fun JSONObject.optDoubleOrNull(k: String): Double? = if (isNull(k) || !has(k)) null else optDouble(k)
