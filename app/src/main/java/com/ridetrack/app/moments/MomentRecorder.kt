@@ -425,6 +425,8 @@ class MomentRecorder(
         // The selfie camera slows to 16–22 fps in dim light when left free; held at 30 it stays smooth
         // (a little darker at night: the rider compared both clips on 14 Dec 2026 and chose 30).
         if (usingFront) CameraFps.steady30(context, front = true)?.let { CameraFps.apply(builder, it) }
+        // Steadied where the camera can (the phone's own choice left the back camera shaky with both filming).
+        CameraSteady.apply(context, builder, front = usingFront, label = if (usingFront) "front" else "back") { log.log(it) }
         val pv = builder.build()
         pv.setSurfaceProvider(main) { request ->
             log.log("surface requested: ${request.resolution.width}x${request.resolution.height}")
@@ -551,6 +553,7 @@ class MomentRecorder(
                     .build(),
             )
         if (otherFront) CameraFps.steady30(context, front = true)?.let { CameraFps.apply(builder, it) }
+        CameraSteady.apply(context, builder, front = otherFront, label = if (otherFront) "pair front" else "pair back") { log.log(it) }
         val pv = builder.build()
         pv.setSurfaceProvider(main) { request ->
             log.log("pair surface requested: ${request.resolution.width}x${request.resolution.height}")

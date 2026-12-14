@@ -48,8 +48,12 @@ class DualShootCamera(private val context: Context) {
         val pairInfos = runCatching { p.availableConcurrentCameraInfos }.getOrDefault(emptyList())
             .firstOrNull { l -> l.any { it.lensFacing == facingMain } && l.any { it.lensFacing == facingPair } } ?: return false
         val quality = QualitySelector.from(Quality.FHD, androidx.camera.video.FallbackStrategy.lowerQualityOrHigherThan(Quality.HD))
-        val mc = VideoCapture.withOutput(Recorder.Builder().setQualitySelector(quality).build())
-        val pc = VideoCapture.withOutput(Recorder.Builder().setQualitySelector(quality).build())
+        // Each camera steadied where it can (left alone, the back camera shook with both filming).
+        fun capture(camFront: Boolean) = VideoCapture.Builder(Recorder.Builder().setQualitySelector(quality).build())
+            .also { com.ridetrack.app.moments.CameraSteady.apply(context, it, front = camFront, label = if (camFront) "front" else "back") }
+            .build()
+        val mc = capture(front)
+        val pc = capture(!front)
         val preview = Preview.Builder().build().also { it.setSurfaceProvider(surface) }
         return runCatching {
             p.unbindAll()
