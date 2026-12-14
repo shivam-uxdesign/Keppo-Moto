@@ -115,6 +115,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -611,14 +612,35 @@ internal fun TimeLabel(pos: () -> Long, totalMs: Long, modifier: Modifier) {
     Text("${clock(pos())} / ${clock(totalMs)}", style = RtType.caption, color = RtColors.TextSecondary, modifier = modifier, textAlign = TextAlign.Center)
 }
 
-/** The Sound card's points on a row: a ◆ at each, over the blocks; tap one to open the graph. */
+/** Points inside one clip box, at [at] (0..1 of the clip): tap one to go there, hold it to take it out. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun LinePoints(points: List<VolumePoint>, map: TimeMap, ink: Color, onOpen: () -> Unit) {
-    points.forEach { p ->
+internal fun ClipPoints(at: List<Float>, strong: Boolean, onGo: (Int) -> Unit, onRemove: (Int) -> Unit) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wPx = constraints.maxWidth
+        at.forEachIndexed { k, f ->
+            Text(
+                "◆", color = if (strong) Color(0xFFFBBF24) else Color(0xCCFBBF24), fontSize = if (strong) 14.sp else 11.sp,
+                modifier = Modifier.offset { IntOffset((f * wPx).roundToInt() - 6.dp.roundToPx(), 0) }
+                    .combinedClickable(role = Role.Button, onClickLabel = "Go to this point", onLongClickLabel = "Take out this point", onLongClick = { onRemove(k) }) { onGo(k) },
+            )
+        }
+    }
+}
+
+/**
+ * Points on a timeline row, at [atMs] (Reel ms): a ◆ at each, over the blocks, the same for every
+ * kind of point. Tap one to go there, hold it to take it out. [strong]: its item is selected.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun PointMarks(atMs: List<Long>, map: TimeMap, ink: Color, strong: Boolean, onGo: (Int) -> Unit, onRemove: (Int) -> Unit) {
+    atMs.forEachIndexed { k, ms ->
+        val size = if (strong) 14.sp else 11.sp
         Text(
-            "◆", color = ink, fontSize = 11.sp,
-            modifier = Modifier.offset { IntOffset(map.x(p.atMs).roundToInt() - 5.dp.roundToPx(), 0) }.zIndex(3f)
-                .clickable(role = Role.Button, onClickLabel = "Open the voice and engine lines", onClick = onOpen),
+            "◆", color = if (strong) ink else ink.copy(alpha = 0.7f), fontSize = size,
+            modifier = Modifier.offset { IntOffset(map.x(ms).roundToInt() - (if (strong) 6 else 5).dp.roundToPx(), 0) }.zIndex(3f)
+                .combinedClickable(role = Role.Button, onClickLabel = "Go to this point", onLongClickLabel = "Take out this point", onLongClick = { onRemove(k) }) { onGo(k) },
         )
     }
 }

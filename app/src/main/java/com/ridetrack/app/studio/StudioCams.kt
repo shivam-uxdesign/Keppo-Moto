@@ -50,6 +50,14 @@ object StudioCams {
     fun points(cs: ClipSegment, base: DualLayout): List<Pair<Long, DualLayout>> =
         (motion(cs) ?: listOf(CamsKey(0, base))).map { it.atMs to it.layout }
 
+    /** How the cameras move on from point k (its ease), for [com.ridetrack.app.moments.DualMotion.at]. */
+    fun shape(keys: List<CamsKey>): (Int, Float) -> Float = { k, f -> (keys.getOrNull(k)?.ease ?: Ease.SMOOTH).of(f) }
+
+    /** How the cameras move on from the point at [clipMs]. */
+    fun easeKey(p: StudioPlan, i: Int, clipMs: Long, ease: Ease): StudioPlan = piece(p, i) { cs ->
+        cs.copy(camsKeys = cs.camsKeys.map { if (abs(it.atMs - clipMs) <= SAME_MS) it.copy(ease = ease) else it })
+    }
+
     /** The point at [clipMs] (within [SAME_MS]), if there is one. */
     fun keyNear(cs: ClipSegment, clipMs: Long): CamsKey? = cs.camsKeys.firstOrNull { abs(it.atMs - clipMs) <= SAME_MS }
 
@@ -62,7 +70,8 @@ object StudioCams {
 
     /** Piece [i] laid out as [layout] (with points: the point at [clipMs], added if none is there). */
     fun set(p: StudioPlan, i: Int, layout: DualLayout, clipMs: Long? = null): StudioPlan = piece(p, i) { cs ->
-        if (cs.camsKeys.isEmpty() || clipMs == null) cs.copy(cams = layout) else cs.copy(camsKeys = withKey(cs.camsKeys, CamsKey(clipMs, layout)))
+        if (cs.camsKeys.isEmpty() || clipMs == null) cs.copy(cams = layout)
+        else cs.copy(camsKeys = withKey(cs.camsKeys, CamsKey(clipMs, layout, keyNear(cs, clipMs)?.ease ?: Ease.SMOOTH)))
     }
 
     /**
@@ -72,7 +81,8 @@ object StudioCams {
     fun addKey(p: StudioPlan, i: Int, clipMs: Long, base: DualLayout): StudioPlan = piece(p, i) { cs ->
         val from = cs.camsKeys.ifEmpty { listOf(CamsKey(cs.inMs, cs.cams ?: base)) }
         val here = com.ridetrack.app.moments.DualMotion.layoutAt(from.map { it.atMs to it.layout }, clipMs)
-        cs.copy(camsKeys = withKey(from, CamsKey(clipMs, here)))
+        val near = from.firstOrNull { abs(it.atMs - clipMs) <= SAME_MS }
+        cs.copy(camsKeys = withKey(from, CamsKey(clipMs, here, near?.ease ?: Ease.SMOOTH)))
     }
 
     /** Takes out the point at [clipMs]; the last one left becomes the piece's layout. */

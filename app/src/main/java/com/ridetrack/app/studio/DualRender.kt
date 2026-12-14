@@ -68,7 +68,7 @@ object DualRender {
     /** A short name for a layout over time: one layout from the start is named as the layout. */
     fun tag(motion: List<CamsKey>): String =
         if (motion.size == 1 && motion[0].atMs == 0L) tag(motion[0].layout)
-        else "%08x".format(motion.joinToString("|") { "${it.atMs}:" + DualLayout.encode(it.layout) }.hashCode())
+        else "%08x".format(motion.joinToString("|") { "${it.atMs}:${it.ease.name}:" + DualLayout.encode(it.layout) }.hashCode())
 
     fun output(m: Moment): File = output(m.file)
 
@@ -110,7 +110,7 @@ object DualRender {
         val out = output(main, own)
         when {
             !isClip(main) -> withContext(Dispatchers.IO) { photo(main, layout, out) }
-            own != null && own.size > 1 -> moving(context, main, own.map { it.atMs to it.layout }, out)
+            own != null && own.size > 1 -> moving(context, main, own, out)
             else -> video(context, main, layout, out)
         }
         out
@@ -176,7 +176,8 @@ object DualRender {
      * Layout points: each camera drawn where it is at each frame by [DualPlace] (whole frames,
      * laid straight on top of each other), the cameras moving from one layout to the next.
      */
-    private suspend fun moving(context: Context, main: File, points: List<Pair<Long, DualLayout>>, out: File) {
+    private suspend fun moving(context: Context, main: File, keys: List<CamsKey>, out: File) {
+        val points = keys.map { it.atMs to it.layout }
         val mainCam = mainCamera(main)
         val pair = pairOf(main)
         val info = withContext(Dispatchers.IO) { DualPair.read(main, if (mainCam == "back") "back" else null) } ?: error("no pair info")
@@ -186,7 +187,7 @@ object DualRender {
         val first = com.ridetrack.app.moments.DualMotion.at(points, points.first().first, OUT_W.toFloat(), OUT_H.toFloat())
         val topCam = first.parts.last().camera
         val sequences = listOf(topCam, if (topCam == mainCam) info.camera else mainCam).map { camera ->
-            val fx: List<Effect> = listOf(DualPlace(camera, points, OUT_W, OUT_H, top = camera == topCam))
+            val fx: List<Effect> = listOf(DualPlace(camera, points, StudioCams.shape(keys), OUT_W, OUT_H, top = camera == topCam))
             if (camera == mainCam) {
                 EditedMediaItemSequence(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(main))).setEffects(Effects(emptyList(), fx)).build())
             } else {

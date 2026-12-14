@@ -109,6 +109,8 @@ object TrackEdits {
         setKey(l.copy(keys = l.keys + start), here)
     }
 
+    /** Takes out the layer's [k]th movement point. */
+    fun removeKey(plan: StudioPlan, id: String, k: Int) = layer(plan, id) { l -> l.copy(keys = l.keys.filterIndexed { j, _ -> j != k }) }
     fun clearKeys(plan: StudioPlan, id: String) = layer(plan, id) { it.copy(keys = emptyList()) }
 
     // ---- rows on the timeline, hiding -----------------------------------------------------------

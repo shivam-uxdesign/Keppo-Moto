@@ -319,7 +319,7 @@ object ReelJson {
             .apply { if (s.fadeInMs > 0) put("fadeIn", s.fadeInMs); if (s.fadeOutMs > 0) put("fadeOut", s.fadeOutMs) }
             // The tag names its made picture, so the sweeper keeps it while an edit uses it.
             .apply { s.cams?.let { put("cams", JSONObject(com.ridetrack.app.moments.DualLayout.encode(it))) } }
-            .apply { if (s.camsKeys.isNotEmpty()) put("camsKeys", JSONArray().apply { s.camsKeys.forEach { k -> put(JSONObject().put("at", k.atMs).put("layout", JSONObject(com.ridetrack.app.moments.DualLayout.encode(k.layout)))) } }) }
+            .apply { if (s.camsKeys.isNotEmpty()) put("camsKeys", JSONArray().apply { s.camsKeys.forEach { k -> put(JSONObject().put("at", k.atMs).put("ease", k.ease.name).put("layout", JSONObject(com.ridetrack.app.moments.DualLayout.encode(k.layout)))) } }) }
             .apply { StudioCams.motion(s)?.let { put("camsTag", StudioCams.made(it)) } }
         is TitleSegment -> JSONObject().put("type", "title").put("dur", s.durMs)
         is StatsSegment -> JSONObject().put("type", "stats").put("dur", s.durMs)
@@ -358,7 +358,7 @@ object ReelJson {
             fadeOutMs = o.optLong("fadeOut"),
             cams = o.optJSONObject("cams")?.let { com.ridetrack.app.moments.DualLayout.decode(it.toString()) },
             camsKeys = o.optJSONArray("camsKeys")?.let { a ->
-                (0 until a.length()).mapNotNull { k -> a.optJSONObject(k)?.let { p -> com.ridetrack.app.moments.DualLayout.decode(p.optJSONObject("layout")?.toString() ?: "")?.let { CamsKey(p.optLong("at"), it) } } }
+                (0 until a.length()).mapNotNull { k -> a.optJSONObject(k)?.let { p -> com.ridetrack.app.moments.DualLayout.decode(p.optJSONObject("layout")?.toString() ?: "")?.let { CamsKey(p.optLong("at"), it, Ease.entries.firstOrNull { e -> e.name == p.optString("ease") } ?: Ease.SMOOTH) } } }
             }.orEmpty(),
         )
         "title" -> TitleSegment(o.getLong("dur"))

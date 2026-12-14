@@ -16,7 +16,7 @@ A keyframe (a "point") sets a value at a time; between points the value eases fr
 
 ## Needed (not there yet)
 
-1. **One way to add points everywhere.** Today ◆ is only for layers (transport) and Cameras (card). Proposed: ◆ in the transport bar for whatever is selected that can move; points drawn as diamonds on the item in the timeline; tap one to go to it, hold to take it out.
+1. **One way to add points everywhere.** Built (14 Dec): ◆ in the transport bar adds a point to whatever is selected (a layer: where it is; a clip with Cameras open: its layout; any other clip: its volume; a sound: its volume); hold ◆ to clear that item's points. Every point is a ◆ on its row: layers, layout points on the clip, clip and sound volume, the voice and engine lines. Tap one to go to it, hold it to take it out. The sound lines keep their graph card; only the add and the marks are shared.
 2. **Text**: position, size, turn, opacity over time (it only has in and out animations now).
 3. **Overlays and stickers** (speed, lean, emoji, arrow, circle): position, size, turn, e.g. an arrow following a car.
 4. **Crop by hand**: zoom and pan points at the playhead (the data is there, `FrameKey`; only presets set it).
@@ -30,4 +30,5 @@ Not needed: captions (they follow the words), transitions (their own length), cu
 - `ClipSegment.camsKeys`: `CamsKey(atMs, layout)`, `atMs` in ms into the clip's own recording, so speed changes, Split and Other part keep points where they were filmed. Split: both parts keep the points (each part plays its stretch).
 - Between points every camera's box, reframing and corner rounding ease (slow out, slow in); a pop-up that becomes the full picture moves underneath (the bigger box is drawn under). Mode, swap, corner and size change by moving the boxes, never by a cut.
 - Made video: `DualPlace` draws each camera where it is at each frame (whole 1080×1920 frames, laid on top of each other); one video per clip and set of points (`<clip>.dual-<tag>.mp4`). Preview: the cameras live, moving the same way, until it's made.
+- Each point says how the cameras move on to the next: Ease in-out (default), Linear, Ease in, Ease out, Hold (stay, then cut). Saved with the point; part of the made video's tag.
 - To check on the phone: the two cameras' timing in a move (the other camera's frame times are assumed to be the main clip's, as in the compositor).

@@ -66,6 +66,8 @@ class TracksTest {
         assertEquals(0.30f, start.cx)
         assertTrue(abs(end.cx - 0.70f) < 0.001f, "${end.cx}")
         assertTrue(abs(mid.cx - 0.50f) < 0.001f, "${mid.cx}")
+        // Held on the timeline: that point goes, the other stays.
+        assertEquals(listOf(2_000L), TrackEdits.removeKey(p, "l1", 0).layers.single().keys.map { it.atMs })
     }
 
     @Test

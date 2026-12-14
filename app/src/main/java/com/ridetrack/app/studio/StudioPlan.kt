@@ -202,8 +202,11 @@ object Speed {
 }
 
 /** Zoom ([zoom] ≥ 1) and pan ([x], [y] in -1..1 of the room the zoom gives) at [atMs] into the segment. */
-/** A layout point on a both-camera piece: [layout] at [atMs] into the clip's own recording (so speed and splits keep it in place). */
-data class CamsKey(val atMs: Long, val layout: com.ridetrack.app.moments.DualLayout)
+/**
+ * A layout point on a both-camera piece: [layout] at [atMs] into the clip's own recording (so
+ * speed and splits keep it in place); [ease]: how the cameras move on to the next point.
+ */
+data class CamsKey(val atMs: Long, val layout: com.ridetrack.app.moments.DualLayout, val ease: Ease = Ease.SMOOTH)
 
 data class FrameKey(val atMs: Long, val zoom: Float = 1f, val x: Float = 0f, val y: Float = 0f)
 

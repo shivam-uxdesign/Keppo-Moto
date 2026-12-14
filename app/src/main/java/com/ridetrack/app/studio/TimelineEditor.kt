@@ -237,6 +237,9 @@ internal enum class AddWhat { CLIP, LAYER, REPLACE }
 /** The selected clip's tool groups. */
 internal enum class ClipTab { EDIT, SPEED, VOLUME, FRAME, SLIP, CAMS }
 
+/** What the transport bar's ◆ does for the selected item: [add] a point at the playhead, hold to [clear] them. */
+internal class PointTool(val name: String, val keyed: Boolean, val add: () -> Unit, val clear: () -> Unit)
+
 /** One frame at 30 fps. */
 internal const val FRAME_MS = 33L
 /** How many layers play their video in the preview at once (the top ones); more show a still. */
@@ -918,7 +921,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         if (main != null) {
                             val base = remember(wc.bit.momentId) { com.ridetrack.app.moments.DualLayout.read(main) }
                             androidx.compose.runtime.key(wc.bit.momentId) {
-                                CamsLive(main, wc, plan.startOf(k), wc.cams ?: base, StudioCams.points(wc, base), { pos }, active, onChange = {}, editable = false)
+                                CamsLive(main, wc, plan.startOf(k), wc.cams ?: base, StudioCams.points(wc, base), StudioCams.shape(wc.camsKeys), { pos }, active, onChange = {}, editable = false)
                             }
                         }
                     }
@@ -1104,7 +1107,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         val shown = editing?.second ?: if (cs.camsKeys.isNotEmpty()) com.ridetrack.app.moments.DualMotion.layoutAt(points, at) else cs.cams ?: base
                         // Moving between points while playing (or between them); still while being changed.
                         CamsLive(
-                            main, cs, plan.startOf(ci), shown, points, { pos }, active,
+                            main, cs, plan.startOf(ci), shown, points, StudioCams.shape(cs.camsKeys), { pos }, active,
                             onChange = { l -> camsEdit = Triple(ci, l, StudioCams.clipMs(cs, pos - plan.startOf(ci))) },
                             still = editing != null || (!playing && StudioCams.keyNear(cs, at) != null),
                         )
@@ -1244,16 +1247,55 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
             ((card != null && s.pick is TimelinePick.Text) || card?.first == "Transform" || overlaysTab != null || styleOpen || filterOpen || adding != null || cutsOpen)
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!cardPlays) SmallIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play") { if (playing) active.pause() else active.play() }
-            // ◆ only for a video on top (the one item with movement points): a point at the playhead; hold to clear them.
-            (s.pick as? TimelinePick.Layer)?.let { lp ->
-                val keyed = plan.layers.firstOrNull { it.id == lp.id }?.keys?.isNotEmpty() == true
+            // ◆: a point at the playhead for what's selected; hold to clear its points. A video on
+            // top: where it is. A clip: its layout with Cameras open, else its sound's level. A sound: its level.
+            val pointFor: PointTool? = when (val p = s.pick) {
+                is TimelinePick.Layer -> plan.layers.firstOrNull { it.id == p.id }?.takeIf { pos in it.startMs..it.endMs }?.let { l ->
+                    PointTool(
+                        "Movement point", l.keys.isNotEmpty(),
+                        add = { vm.change("Layer move point") { TrackEdits.addKey(it, l.id, pos) }; flash = "Movement point at ${clock(pos)} · move it on the video" },
+                        clear = { vm.change("Clear moves") { TrackEdits.clearKeys(it, l.id) }; flash = "Movement points cleared" },
+                    )
+                }
+                is TimelinePick.Clip -> (plan.segments.getOrNull(p.index) as? ClipSegment)?.takeIf { !it.tail }?.let { cs ->
+                    val i = p.index
+                    val local = pos - plan.startOf(i)
+                    when {
+                        local !in 0..cs.durMs -> null
+                        clipTab == ClipTab.CAMS -> PointTool(
+                            "Layout point", cs.camsKeys.isNotEmpty(),
+                            add = {
+                                val base = vm.momentFile(cs.bit.momentId)?.let { com.ridetrack.app.moments.DualLayout.read(it) } ?: com.ridetrack.app.moments.DualLayout()
+                                vm.change("Layout point") { StudioCams.addKey(it, i, StudioCams.clipMs(cs, local), base) }
+                                flash = "Layout point at ${clock(pos)} · change the layout to set it"
+                            },
+                            clear = { vm.change("Clear layout points") { StudioCams.clearKeys(it, i) }; flash = "Layout points cleared" },
+                        )
+                        else -> PointTool(
+                            "Volume point", cs.curve.isNotEmpty(),
+                            add = { vm.change("Volume point") { TimelineEdits.addClipPoint(it, i, local, VolumeCurve.at(cs.curve, local)) }; flash = "Volume point at ${clock(pos)} · drag it in Volume" },
+                            clear = { vm.change("Clear volume points") { TimelineEdits.clearClipCurve(it, i) }; flash = "Volume points cleared" },
+                        )
+                    }
+                }
+                is TimelinePick.Audio -> plan.audio.firstOrNull { it.id == p.id }?.takeIf { pos in it.startMs..it.startMs + it.durMs }?.let { a ->
+                    val local = pos - a.startMs
+                    PointTool(
+                        "Volume point", a.curve.isNotEmpty(),
+                        add = { vm.change("Volume point") { TrackEdits.addVolumePoint(it, a.id, local, VolumeCurve.at(a.curve, local), Ease.SMOOTH) }; flash = "Volume point at ${clock(pos)} · drag it in Volume" },
+                        clear = { vm.change("Clear volume points") { TrackEdits.clearCurve(it, a.id) }; flash = "Volume points cleared" },
+                    )
+                }
+                else -> null
+            }
+            pointFor?.let { pt ->
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).combinedClickable(
-                        role = Role.Button, onClickLabel = "Movement point here", onLongClickLabel = "Clear movement points",
-                        onLongClick = { if (keyed) { tick(); vm.change("Clear moves") { TrackEdits.clearKeys(it, lp.id) }; flash = "Movement points cleared" } },
-                    ) { tick(); vm.change("Layer move point") { TrackEdits.addKey(it, lp.id, pos) }; flash = "Movement point at ${clock(pos)} · move it on the video" },
+                        role = Role.Button, onClickLabel = "${pt.name} here", onLongClickLabel = "Clear ${pt.name.lowercase()}s",
+                        onLongClick = { if (pt.keyed) { tick(); pt.clear() } },
+                    ) { tick(); pt.add() },
                     contentAlignment = Alignment.Center,
-                ) { Text("◆", style = RtType.bodyStrong, color = if (keyed) RtColors.Primary else RtColors.TextPrimary) }
+                ) { Text("◆", style = RtType.bodyStrong, color = if (pt.keyed) RtColors.Primary else RtColors.TextPrimary) }
             }
             if (cardPlays) Spacer(Modifier.weight(1f)) else TimeLabel({ pos }, plan.totalMs, Modifier.weight(1f))
             // Undo; hold it for the history.
@@ -1491,6 +1533,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                                 Rows(1, "Video on top", Icons.Rounded.PictureInPicture, eye(mine.isNotEmpty() && mine.all { it.hidden }) { h -> vm.change(if (h) "Hide videos on top" else "Show videos on top") { p -> p.copy(layers = p.layers.map { if (it.row == r.id) it.copy(hidden = h) else it }) } }, move = { n -> moveRow(r, "Video on top", n) }) {
                                                     mine.forEach { l ->
                                                         val selected = (s.pick as? TimelinePick.Layer)?.id == l.id
+                                                        if (l.keys.isNotEmpty()) PointMarks(l.keys.map { l.startMs + it.atMs }, map, Color(0xFFFBBF24), selected, onGo = { k -> seekTo(l.startMs + l.keys[k].atMs) }) { k ->
+                                                            tick(); vm.change("Take out movement point") { TrackEdits.removeKey(it, l.id, k) }
+                                                        }
                                                         androidx.compose.runtime.key(l.id) {
                                                             TrackBlock(
                                                                 "Video on top" + if (l.keys.isNotEmpty()) " · moves" else "", l.startMs, l.durMs, 0, map, BlockColors.LAYER, selected, l.hidden,
@@ -1693,6 +1738,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                         when {
                                             seg is ClipSegment && !seg.tail -> {
                                                 Thumb(s.thumbs[seg.bit.momentId], Modifier.fillMaxSize())
+                                                // Layout points (both cameras), where they fall in the clip.
+                                                if (seg.camsKeys.isNotEmpty()) {
+                                                    val local = { clipMs: Long -> ((clipMs - seg.inMs) * seg.durMs / seg.sourceMs.coerceAtLeast(1)).coerceIn(0, seg.durMs) }
+                                                    ClipPoints(seg.camsKeys.map { local(it.atMs).toFloat() / seg.durMs.coerceAtLeast(1) }, selected, onGo = { k -> seekTo(starts[i] + local(seg.camsKeys[k].atMs)) }) { k ->
+                                                        tick(); vm.change("Take out layout point") { p -> StudioCams.removeKey(p, i, seg.camsKeys[k].atMs) }
+                                                    }
+                                                }
                                                 if (seg.volume == 0f) Text("Muted", style = RtType.caption, color = Color.White, modifier = Modifier.align(Alignment.BottomStart).padding(3.dp))
                                                 // The title over the ride sits on the first clip: tap it for the title's settings.
                                                 if (i == 0 && plan.titleOverMs > 0) Text(
@@ -1785,7 +1837,17 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     val muted = plan.mix.gain(TrackKind.CLIPS) == 0f
                                     val label = (if (s.engineFiles.isNotEmpty()) "Voice" else "Clip sound") + if (muted) " · muted" else ""
                                     Rows(1, "Mic 1 · Voice", Icons.Rounded.Mic, speaker(TrackKind.CLIPS)) {
-                                        LinePoints(plan.sound.lines[SoundLine.VOICE].orEmpty(), map, Color(0xFF7DD3FC)) { soundCard = "Volume" }
+                                        // Points: the voice line's (Sound card), then each clip's own volume line.
+                                        val voicePts = plan.sound.lines[SoundLine.VOICE].orEmpty()
+                                        PointMarks(voicePts.map { it.atMs }, map, Color(0xFF7DD3FC), soundCard != null, onGo = { k -> seekTo(voicePts[k].atMs) }) { k ->
+                                            tick(); vm.change("Take out voice point") { it.copy(sound = SoundLines.deletePoint(it.sound, SoundLine.VOICE, k)) }
+                                        }
+                                        voiced.forEach { (i, seg) ->
+                                            val cs = seg as ClipSegment
+                                            if (cs.curve.isNotEmpty()) PointMarks(cs.curve.map { starts[i] + it.atMs }, map, Color(0xFF38BDF8), (s.pick as? TimelinePick.Clip)?.index == i, onGo = { k -> seekTo(starts[i] + cs.curve[k].atMs) }) { k ->
+                                                tick(); vm.change("Take out volume point") { TimelineEdits.deleteClipPoint(it, i, k) }
+                                            }
+                                        }
                                         voiced.forEach { (i, seg) ->
                                             // A clip with words shows the words instead of the name (the row's icon names it).
                                             val name = if ((seg as ClipSegment).bit.lines.isNotEmpty()) (if (muted) "Muted" else "") else label
@@ -1828,11 +1890,23 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                             if (soundRowsOpen) {
+                            // A sound's own volume points, on its row.
+                            val audioPoints: @Composable (AudioItem) -> Unit = { a ->
+                                if (a.curve.isNotEmpty()) PointMarks(a.curve.map { a.startMs + it.atMs }, map, Color(0xFFA78BFA), (s.pick as? TimelinePick.Audio)?.id == a.id, onGo = { k -> seekTo(a.startMs + a.curve[k].atMs) }) { k ->
+                                    tick(); vm.change("Take out volume point") { TrackEdits.deleteVolumePoint(it, a.id, k) }
+                                }
+                            }
                             listOf(TrackKind.DETACHED, TrackKind.ENGINE).forEach { kind ->
                                 val items = plan.audio.filter { it.kind == kind }
                                 if (items.isEmpty()) return@forEach
                                 Rows(1, if (kind == TrackKind.ENGINE) "Mic 2 · Engine" else "Sound", if (kind == TrackKind.ENGINE) Icons.Rounded.TwoWheeler else Icons.Rounded.GraphicEq, speaker(kind)) {
-                                    if (kind == TrackKind.ENGINE) LinePoints(plan.sound.lines[SoundLine.ENGINE].orEmpty(), map, Color(0xFFF97316)) { soundCard = "Volume" }
+                                    if (kind == TrackKind.ENGINE) {
+                                        val enginePts = plan.sound.lines[SoundLine.ENGINE].orEmpty()
+                                        PointMarks(enginePts.map { it.atMs }, map, Color(0xFFF97316), soundCard != null, onGo = { k -> seekTo(enginePts[k].atMs) }) { k ->
+                                            tick(); vm.change("Take out engine point") { it.copy(sound = SoundLines.deletePoint(it.sound, SoundLine.ENGINE, k)) }
+                                        }
+                                    }
+                                    items.forEach { a -> audioPoints(a) }
                                     items.forEach { a ->
                                         val selected = (s.pick as? TimelinePick.Audio)?.id == a.id
                                         val muted = plan.mix.gain(kind) == 0f
@@ -1896,6 +1970,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             plan.audio.filter { it.kind == TrackKind.MUSIC }.forEach { a ->
                                 val selected = (s.pick as? TimelinePick.Audio)?.id == a.id
                                 Rows(1, "Music", Icons.Rounded.MusicNote, speaker(TrackKind.MUSIC)) {
+                                    audioPoints(a)
                                     TrackBlock(
                                         "♫ ${a.name ?: "Sound"}" + if (plan.mix.gain(TrackKind.MUSIC) == 0f) " · muted" else "", a.startMs, a.durMs, 0, map, Color(0x5534D399), selected,
                                         onClick = { vm.pick(if (selected) null else TimelinePick.Audio(a.id)) },
@@ -2628,6 +2703,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     onGoTo = { k -> seg.camsKeys.getOrNull(k)?.let { key -> active.pause(); seekTo(start + local(key.atMs)) } },
                                     onRemove = { k -> seg.camsKeys.getOrNull(k)?.let { key -> tick(); vm.change("Take out layout point") { p -> StudioCams.removeKey(p, i, key.atMs) } } },
                                     onClear = { tick(); vm.change("Clear layout points") { p -> StudioCams.clearKeys(p, i) }; flash = "Layout points cleared" },
+                                    // At a point (not the last): how the cameras move on to the next.
+                                    ease = StudioCams.keyNear(seg, at)?.takeIf { it != seg.camsKeys.last() }?.ease,
+                                    onEase = { e -> tick(); vm.change("Layout point ease") { p -> StudioCams.easeKey(p, i, at, e) } },
                                 )
                             }
                         }
