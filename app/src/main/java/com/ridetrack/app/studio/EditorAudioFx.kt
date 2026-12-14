@@ -80,7 +80,7 @@ internal fun isMusic(plan: StudioPlan, t: SoundTarget): Boolean =
 /** Where [t]'s sound is: its file, the part used (file ms), and file ms ↔ Reel ms. */
 internal class FxSpot(val uri: Uri, val fromMs: Long, val toMs: Long, val toFile: (Long) -> Long, val toReel: (Long) -> Long)
 
-private suspend fun fxSpot(vm: StudioViewModel, s: StudioState, plan: StudioPlan, t: SoundTarget): FxSpot? {
+internal suspend fun fxSpot(vm: StudioViewModel, s: StudioState, plan: StudioPlan, t: SoundTarget): FxSpot? {
     val input = vm.previewInput(plan) ?: return null
     return when (t) {
         is SoundTarget.Clip -> {
@@ -228,15 +228,7 @@ internal fun AudioFxTab(target: SoundTarget?, vm: StudioViewModel, s: StudioStat
             }
         }
         FxRow("EQ", "Shape the tone", fx.eqOn, { on -> set(if (on) "EQ on" else "EQ off") { it.copy(eqOn = on) } }) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                EqPreset.entries.forEach { pr -> CardOption(pr.label, fx.eq == pr.gains, Modifier.width(112.dp)) { set("EQ: ${pr.label}") { it.copy(eq = pr.gains) } } }
-                CardOption("Flat", fx.eq.all { it == 0f }, Modifier.width(112.dp)) { set("EQ: flat") { it.copy(eq = List(5) { 0f }) } }
-            }
-            EqCurve(fx.eq, Modifier.fillMaxWidth().height(72.dp))
-            EQ_BANDS_HZ.forEachIndexed { k, f ->
-                val d = fx.eq.getOrElse(k) { 0f }
-                FxSlider(hz(f.toFloat()), String.format(Locale.US, "%+.0f dB", d), d, -12f..12f, 1f, { v -> drag { it.copy(eq = it.eq.toMutableList().also { l -> l[k] = v }) } }, end)
-            }
+            EqGraphPanel(target, vm, s, plan, posMs)
         }
         FxRow("Even out", "Loud and quiet brought closer", fx.evenOn, { on -> set(if (on) "Even out on" else "Even out off") { it.copy(evenOn = on) } }) {
             FxSlider("Amount", "${(fx.even * 100).roundToInt()}%", fx.even, 0f..1f, 0.05f, { v -> drag { it.copy(even = v) } }, end)

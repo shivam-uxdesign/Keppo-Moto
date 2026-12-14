@@ -330,7 +330,7 @@ class StudioRenderer(private val context: Context) {
         // The Sound card: a track's line and fades on the Reel's clock, and whether it dips under the voice.
         fun line(k: TrackKind, reelMs: Long) = SoundLines.level(shape, k, reelMs, total)
         fun dips(k: TrackKind, level: Float): (Long) -> Float =
-            if (mix.duck && SoundLines.ducks(shape, k)) GainProcessor.ducking(talk, shape.duckLevel ?: level) else { _ -> 1f }
+            if (mix.duck && SoundLines.ducks(shape, k)) SoundLines.duckRamps(shape).let { (dn, up) -> GainProcessor.ducking(talk, shape.duckLevel ?: level, dn, up) } else { _ -> 1f }
         input.voice?.let { wav ->
             val g = mix.gain(TrackKind.VOICE_OVER)
             val fx = listOfNotNull(shape.voiceFx?.takeIf { it.active }?.let { FxProcessor(it, prepared["voice"], 0) })

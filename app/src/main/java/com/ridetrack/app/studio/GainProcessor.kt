@@ -45,15 +45,15 @@ class GainProcessor(private val gainAt: (Long) -> Float) : BaseAudioProcessor() 
     }
 
     companion object {
-        /** [level] inside [ranges] (ms), 1 outside, with 150 ms ramps. */
-        fun ducking(ranges: List<LongRange>, level: Float, rampMs: Long = 150): (Long) -> Float = { us ->
+        /** [level] inside [ranges] (ms), 1 outside: down over [inMs] before each range, back up over [outMs] after it. */
+        fun ducking(ranges: List<LongRange>, level: Float, inMs: Long = 150, outMs: Long = inMs): (Long) -> Float = { us ->
             val ms = us / 1000
             var g = 1f
             for (r in ranges) {
                 val k = when {
                     ms in r -> 1f
-                    ms < r.first && r.first - ms < rampMs -> 1f - (r.first - ms).toFloat() / rampMs
-                    ms > r.last && ms - r.last < rampMs -> 1f - (ms - r.last).toFloat() / rampMs
+                    ms < r.first && r.first - ms < inMs -> 1f - (r.first - ms).toFloat() / inMs
+                    ms > r.last && ms - r.last < outMs -> 1f - (ms - r.last).toFloat() / outMs
                     else -> 0f
                 }
                 g = minOf(g, 1f - (1f - level) * k)

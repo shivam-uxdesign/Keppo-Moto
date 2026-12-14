@@ -414,3 +414,44 @@ object Spectro {
     fun hzAt(y: Float, rate: Int): Float = (LO_HZ * (hiHz(rate) / LO_HZ).pow(1.0 - y)).toFloat()
     fun yOf(hz: Float, rate: Int): Float = (1.0 - ln(hz.coerceAtLeast(1f) / LO_HZ) / ln(hiHz(rate) / LO_HZ)).toFloat().coerceIn(0f, 1f)
 }
+
+/**
+ * A sound's average spectrum for the EQ graph: [bins] values across 20 Hz..20 kHz (log, as
+ * [EqGraph] draws it), each 0 (60 dB under the loudest, or above what the file holds) .. 1.
+ * Up to [frames] windows spread over the sound. Pure, unit-tested.
+ */
+object AvgSpectrum {
+    private const val N = 2048
+    private const val SPAN_DB = 60.0
+
+    fun of(x: FloatArray, rate: Int, bins: Int = 96, frames: Int = 160): FloatArray {
+        val out = FloatArray(bins)
+        if (x.size < N) return out
+        val fft = Fft(N)
+        val win = DoubleArray(N) { 0.5 - 0.5 * cos(2 * PI * it / N) }
+        val re = DoubleArray(N); val im = DoubleArray(N)
+        val power = DoubleArray(N / 2)
+        val count = minOf(frames, x.size / N).coerceAtLeast(1)
+        for (f in 0 until count) {
+            val start = ((x.size - N).toLong() * f / maxOf(1, count - 1)).toInt()
+            for (k in 0 until N) { re[k] = x[start + k] * win[k]; im[k] = 0.0 }
+            fft.transform(re, im)
+            for (k in 0 until N / 2) power[k] += re[k] * re[k] + im[k] * im[k]
+        }
+        val nyq = rate / 2.0
+        val db = DoubleArray(bins) { Double.NaN }
+        var top = -300.0
+        for (b in 0 until bins) {
+            val lo = EqGraph.hzAt(b.toFloat() / bins); val hi = EqGraph.hzAt((b + 1f) / bins)
+            if (lo >= nyq) continue
+            val a = (lo * N / rate).toInt().coerceIn(1, N / 2 - 1)
+            val e = (hi * N / rate).toInt().coerceIn(a + 1, N / 2)
+            var m = 0.0
+            for (k in a until e) m += power[k]
+            db[b] = 10 * log10(m / (e - a) / count + 1e-20)
+            top = maxOf(top, db[b])
+        }
+        for (b in 0 until bins) out[b] = if (db[b].isNaN()) 0f else ((db[b] - (top - SPAN_DB)) / SPAN_DB).coerceIn(0.0, 1.0).toFloat()
+        return out
+    }
+}

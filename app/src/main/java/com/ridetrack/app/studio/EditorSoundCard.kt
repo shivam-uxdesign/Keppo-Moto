@@ -133,8 +133,28 @@ internal fun SoundCardBody(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("How low they go", style = RtType.caption, color = RtColors.TextSecondary)
-                PrecisionDial((shape.duckLevel ?: 0.3f) * 100f, 0f..100f, 0.25f, { "${it.roundToInt()}%" }, snaps = listOf(30f), onChange = { nv -> act.dragShape { s -> s.copy(duckLevel = nv / 100f) } }, onEnd = { act.end("Dip level") })
+                Text("Dip by", style = RtType.caption, color = RtColors.TextSecondary)
+                PrecisionDial(
+                    SoundLines.duckDb(shape.duckLevel ?: SoundLines.DUCK_LEVEL), SoundLines.DUCK_FLOOR_DB..0f, 0.05f,
+                    { db -> if (db <= SoundLines.DUCK_FLOOR_DB) "Silent" else if (db >= -0.05f) "No dip" else "%.0f dB".format(java.util.Locale.US, db) },
+                    snaps = listOf(-10f),
+                    onChange = { db -> act.dragShape { s -> s.copy(duckLevel = SoundLines.duckLevelOf(kotlin.math.round(db))) } },
+                    onEnd = { act.end("Dip level") },
+                )
+                Spacer(Modifier.height(10.dp))
+                val (_, back) = SoundLines.duckRamps(shape)
+                Text("Comes back after you stop talking", style = RtType.caption, color = RtColors.TextSecondary)
+                PrecisionDial(
+                    back.toFloat(), SoundLines.DUCK_BACK_MS.first.toFloat()..SoundLines.DUCK_BACK_MS.last.toFloat(), 2f,
+                    { ms -> (if (ms < 250f) "Fast · " else if (ms > 600f) "Slow · " else "") + "%.1f s".format(java.util.Locale.US, ms / 1000f) },
+                    snaps = listOf(SoundLines.DUCK_BACK_SUGGESTED.toFloat()),
+                    onChange = { ms -> act.dragShape { s -> s.copy(duckBackMs = ((ms / 10f).roundToInt() * 10L).coerceIn(SoundLines.DUCK_BACK_MS)) } },
+                    onEnd = { act.end("Dip comes back") },
+                )
+                Text(
+                    if (shape.duckBackMs == null) "Now: 0.15 s down and up, as before. 0.4 s suits talking over the engine." else "Goes down in 0.08 s so your first word isn't dipped.",
+                    style = RtType.caption, color = RtColors.TextTertiary,
+                )
             }
         }
         "Fades" -> {

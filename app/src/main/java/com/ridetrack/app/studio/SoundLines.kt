@@ -27,6 +27,8 @@ data class SoundShape(
     val ducked: Set<TrackKind>? = null,
     /** How far they dip (0..1 of their level); null = as before. */
     val duckLevel: Float? = null,
+    /** How long they take to come back up after you stop talking (ms); null = as before (150 ms down and up). */
+    val duckBackMs: Long? = null,
     /** Each voice-over take's own sound, by its file's name. */
     val takes: Map<String, TakeSound> = emptyMap(),
     /** The music track's own volume line (Reel time; empty = steady). */
@@ -141,6 +143,28 @@ object SoundLines {
         fadeOut = if (outMs == null) s.fadeOut else s.fadeOut + kinds.associateWith { outMs.coerceIn(0, MAX_FADE_MS) },
     )
 
+    /** How far the dip goes when none is chosen (0..1 of the track's level). */
+    const val DUCK_LEVEL = 0.3f
+    /** The dip's floor in dB: at or below it the track is silent while you talk. */
+    const val DUCK_FLOOR_DB = -30f
+    /** How fast the dip goes in once "Comes back" is chosen: quick, so it never clips your first word. */
+    const val DUCK_IN_MS = 80L
+    /** Before "Comes back" was chosen: 150 ms down and up. */
+    const val DUCK_RAMP_BEFORE = 150L
+    /** "Comes back": 100 ms (fast) .. 1 s (slow); 400 ms suggested. */
+    val DUCK_BACK_MS = 100L..1_000L
+    const val DUCK_BACK_SUGGESTED = 400L
+
+    /** The dip's ramps, down and back up (ms). */
+    fun duckRamps(s: SoundShape): Pair<Long, Long> =
+        s.duckBackMs?.let { DUCK_IN_MS to it.coerceIn(DUCK_BACK_MS) } ?: (DUCK_RAMP_BEFORE to DUCK_RAMP_BEFORE)
+
+    /** A dip level (0..1) in dB, [DUCK_FLOOR_DB] for silent. */
+    fun duckDb(level: Float): Float = if (level <= 0f) DUCK_FLOOR_DB else (20 * kotlin.math.log10(level)).coerceIn(DUCK_FLOOR_DB, 0f)
+
+    /** dB back to a dip level; [DUCK_FLOOR_DB] or below is silent. */
+    fun duckLevelOf(db: Float): Float = if (db <= DUCK_FLOOR_DB) 0f else Math.pow(10.0, db.coerceAtMost(0f) / 20.0).toFloat()
+
     /** The ticked tracks dip while talking (or don't): the rest keep their choice. */
     fun duck(s: SoundShape, kinds: Set<TrackKind>, on: Boolean): SoundShape {
         val now = s.ducked ?: DUCKED_BEFORE
@@ -157,6 +181,7 @@ object SoundLines {
         if (s.fadeOut.isNotEmpty()) put("out", JSONObject().apply { s.fadeOut.forEach { (k, v) -> put(k.name, v) } })
         s.ducked?.let { d -> put("ducked", JSONArray(d.map { it.name })) }
         s.duckLevel?.let { put("duckLevel", it.toDouble()) }
+        s.duckBackMs?.let { put("duckBack", it) }
         if (s.musicLine.isNotEmpty()) put("musicLine", points(s.musicLine))
         if (s.musicOff) put("musicOff", true)
         s.voiceFx?.let { put("voiceFx", SoundFxJson.write(it)) }
@@ -185,6 +210,7 @@ object SoundLines {
             fadeOut = kinds(o.optJSONObject("out")),
             ducked = o.optJSONArray("ducked")?.let { a -> (0 until a.length()).mapNotNull { i -> TrackKind.entries.firstOrNull { it.name == a.optString(i) } }.toSet() },
             duckLevel = if (o.has("duckLevel")) o.optDouble("duckLevel").toFloat() else null,
+            duckBackMs = if (o.has("duckBack")) o.optLong("duckBack").coerceIn(DUCK_BACK_MS) else null,
             musicLine = readPoints(o.optJSONArray("musicLine")),
             musicOff = o.optBoolean("musicOff"),
             voiceFx = SoundFxJson.read(o.optJSONObject("voiceFx")),
