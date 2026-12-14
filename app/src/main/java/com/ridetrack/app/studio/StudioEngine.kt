@@ -175,6 +175,24 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
         // Both cameras: the clip as laid out, once made (the made video uses it either way).
         (clips + borrowed.values).associate { it.id to Uri.fromFile(DualRender.readyOr(it.file)) } + phone.values.associate { it.id to it.uri }
 
+    /** A moment's own file by id (moments of this ride and borrowed ones); null for a gallery video. */
+    fun momentFile(id: String): File? = (clips.firstOrNull { it.id == id } ?: borrowed[id])?.file
+
+    /** Moments filmed from both cameras, by id. */
+    fun duals(): Set<String> = (clips + borrowed.values).filter { DualRender.hasPair(it.file) }.map { it.id }.toSet()
+
+    /** The pictures already made for pieces of [plan] laid out their own way, under [StudioCams.key]. */
+    fun camsFiles(plan: StudioPlan?): Map<String, Uri> = plan?.let(StudioCams::wanted).orEmpty().mapNotNull { (id, layout) ->
+        val main = momentFile(id)?.takeIf { DualRender.hasPair(it) && DualRender.isFresh(it, layout) } ?: return@mapNotNull null
+        StudioCams.key(id, layout) to Uri.fromFile(DualRender.output(main, layout))
+    }.toMap()
+
+    /** Makes the pictures [plan]'s own layouts need, one at a time; how many were made now. */
+    suspend fun makeCams(plan: StudioPlan): Int = StudioCams.wanted(plan).count { (id, layout) ->
+        val main = momentFile(id)?.takeIf { DualRender.hasPair(it) && !DualRender.isFresh(it, layout) } ?: return@count false
+        runCatching { DualRender.make(c.appContext, main, layout) }.isSuccess
+    }
+
     /** km/h at [wall]; -1 when there's no speed for that moment (a gap in GPS): no badge then. */
     fun speedAt(wall: Long): Int = StudioNumbers.speedAt(samples, wall)
 

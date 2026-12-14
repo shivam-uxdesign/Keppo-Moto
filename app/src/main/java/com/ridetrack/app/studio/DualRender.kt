@@ -55,17 +55,28 @@ object DualRender {
     /** The made picture beside a moment's [main] file. */
     fun output(main: File): File = File(main.parentFile, main.nameWithoutExtension + if (isClip(main)) ".dual.mp4" else ".dual.jpg")
 
+    /**
+     * The made picture for a Reel's own [layout] of [main] (a clip piece laid out in the editor):
+     * `<clip>.dual-<tag>.mp4`; null = the moment's own layout, [output].
+     */
+    fun output(main: File, layout: DualLayout?): File =
+        if (layout == null) output(main) else File(main.parentFile, main.nameWithoutExtension + ".dual-" + tag(layout) + if (isClip(main)) ".mp4" else ".jpg")
+
+    /** A short name for a layout (the same layout, the same name). */
+    fun tag(layout: DualLayout): String = "%08x".format(DualLayout.encode(layout).hashCode())
+
     fun output(m: Moment): File = output(m.file)
 
     /** [main] was filmed from both cameras. */
     fun hasPair(main: File): Boolean = !main.nameWithoutExtension.endsWith(".dual") && DualPair.file(main, isClip(main)).isFile
 
     /** The made picture is newer than the moment's files and its layout. */
-    fun isFresh(main: File): Boolean {
-        val out = output(main)
+    fun isFresh(main: File, layout: DualLayout? = null): Boolean {
+        val out = output(main, layout)
         if (!out.isFile || out.length() == 0L) return false
-        val layout = DualLayout.file(main)
-        return out.lastModified() >= maxOf(main.lastModified(), DualPair.file(main, isClip(main)).lastModified(), if (layout.isFile) layout.lastModified() else 0L)
+        // A Reel's own layout is in its name; the moment's own is in its file.
+        val layoutFile = DualLayout.file(main).takeIf { layout == null }
+        return out.lastModified() >= maxOf(main.lastModified(), DualPair.file(main, isClip(main)).lastModified(), if (layoutFile?.isFile == true) layoutFile.lastModified() else 0L)
     }
 
     /** The made picture if it's up to date, else [main] itself (no waiting). */
@@ -83,12 +94,12 @@ object DualRender {
         return runCatching { make(context, main) }.getOrNull() ?: main
     }
 
-    /** Makes (or reuses) the picture for [main]; null when it has no pair. */
-    suspend fun make(context: Context, main: File): File? = lock.withLock {
+    /** Makes (or reuses) the picture for [main] in [own] (null: the moment's layout); null when it has no pair. */
+    suspend fun make(context: Context, main: File, own: DualLayout? = null): File? = lock.withLock {
         if (!hasPair(main)) return@withLock null
-        if (isFresh(main)) return@withLock output(main)
-        val layout = withContext(Dispatchers.IO) { DualLayout.read(main) }
-        val out = output(main)
+        if (isFresh(main, own)) return@withLock output(main, own)
+        val layout = own ?: withContext(Dispatchers.IO) { DualLayout.read(main) }
+        val out = output(main, own)
         if (isClip(main)) video(context, main, layout, out) else withContext(Dispatchers.IO) { photo(main, layout, out) }
         out
     }

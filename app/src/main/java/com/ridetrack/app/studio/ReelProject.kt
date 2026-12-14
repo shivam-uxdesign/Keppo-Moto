@@ -317,6 +317,8 @@ object ReelJson {
             .apply { s.cutout?.let { put("cutout", Cutouts.toJson(it)) } }
             .apply { s.fx?.let { put("fx", SoundFxJson.write(it)) } }
             .apply { if (s.fadeInMs > 0) put("fadeIn", s.fadeInMs); if (s.fadeOutMs > 0) put("fadeOut", s.fadeOutMs) }
+            // The tag names its made picture, so the sweeper keeps it while an edit uses it.
+            .apply { s.cams?.let { put("cams", JSONObject(com.ridetrack.app.moments.DualLayout.encode(it))).put("camsTag", StudioCams.made(it)) } }
         is TitleSegment -> JSONObject().put("type", "title").put("dur", s.durMs)
         is StatsSegment -> JSONObject().put("type", "stats").put("dur", s.durMs)
     }
@@ -352,6 +354,7 @@ object ReelJson {
             fx = SoundFxJson.read(o.optJSONObject("fx")),
             fadeInMs = o.optLong("fadeIn"),
             fadeOutMs = o.optLong("fadeOut"),
+            cams = o.optJSONObject("cams")?.let { com.ridetrack.app.moments.DualLayout.decode(it.toString()) },
         )
         "title" -> TitleSegment(o.getLong("dur"))
         "stats" -> StatsSegment(o.getLong("dur"))

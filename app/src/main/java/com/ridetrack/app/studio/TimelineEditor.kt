@@ -83,6 +83,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Delete
@@ -234,7 +235,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 internal enum class AddWhat { CLIP, LAYER, REPLACE }
 
 /** The selected clip's tool groups. */
-internal enum class ClipTab { EDIT, SPEED, VOLUME, FRAME, SLIP }
+internal enum class ClipTab { EDIT, SPEED, VOLUME, FRAME, SLIP, CAMS }
 
 /** One frame at 30 fps. */
 internal const val FRAME_MS = 33L
@@ -272,7 +273,18 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     val density = LocalDensity.current
     // The one preview: it plays the edit and the picture above draws the look, camera and graphics.
     val preview = remember { EditorPreview(context) }
-    val files = remember { vm.previewFiles() }
+    // The clips' pictures; again after each change (a piece laid out its own way gets its own once made).
+    var files by remember { mutableStateOf(vm.previewFiles()) }
+    // Moments filmed from both cameras (the Cameras tool shows for their pieces).
+    val duals = remember(s.timelineVersion) { vm.duals() }
+    // The Cameras card: the layout being changed (piece, layout), saved once it rests.
+    var camsEdit by remember { mutableStateOf<Pair<Int, com.ridetrack.app.moments.DualLayout>?>(null) }
+    LaunchedEffect(camsEdit) {
+        val (ci, l) = camsEdit ?: return@LaunchedEffect
+        delay(450)
+        vm.change("Cameras") { StudioCams.set(it, ci, l) }
+        camsEdit = null
+    }
     val active: Player = preview.player
     var playing by remember { mutableStateOf(false) }
     var pos by remember { mutableLongStateOf(0L) }
@@ -482,7 +494,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     /** Cutout: a clip's file and the stretch its masks cover. */
     fun cutSource(i: Int): Triple<android.net.Uri, Long, Long>? {
         val cs = (s.timeline?.segments?.getOrNull(i) as? ClipSegment)?.takeIf { CutoutMasks.fits(it) } ?: return null
-        val uri = files[cs.bit.momentId] ?: cs.bit.source?.let(android.net.Uri::parse) ?: return null
+        val uri = StudioCams.uriFor(files, cs) ?: return null
         val (a, b) = CutoutMasks.range(cs)
         return Triple(uri, a, b)
     }
@@ -562,7 +574,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { active.pause() }
     // A change (not mid-drag): play the new edit from where the playhead is.
-    LaunchedEffect(s.timelineVersion) { preview.load(current, files, pos) }
+    LaunchedEffect(s.timelineVersion) {
+        files = vm.previewFiles()
+        preview.load(current, files, pos)
+    }
     // The sound tracks besides the clips' own, mixed in the background once edits settle (the last mix plays meanwhile).
     LaunchedEffect(s.timelineVersion, s.takes, s.musicUri) {
         delay(600)
@@ -1059,6 +1074,16 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                 }
                 if (safe) SafeZones()
                 val clipSel = (s.pick as? TimelinePick.Clip)?.let { p -> (plan.segments.getOrNull(p.index) as? ClipSegment)?.takeIf { !it.tail }?.let { p.index to it } }
+                // Cameras: the piece's two cameras live, as laid out; drag to change it.
+                if (clipSel != null && clipTab == ClipTab.CAMS) {
+                    val (ci, cs) = clipSel
+                    val main = remember(cs.bit.momentId) { vm.momentFile(cs.bit.momentId) }
+                    if (main != null && cs.bit.momentId in duals) {
+                        val base = remember(cs.bit.momentId) { com.ridetrack.app.moments.DualLayout.read(main) }
+                        val shown = camsEdit?.takeIf { it.first == ci }?.second ?: cs.cams ?: base
+                        CamsLive(main, cs, plan.startOf(ci), shown, { pos }, active, onChange = { l -> camsEdit = ci to l })
+                    }
+                }
                 // Cropping: pinch, drag and twist the video itself.
                 if (clipSel != null && clipTab == ClipTab.FRAME) {
                     val (ci, cs) = clipSel
@@ -1932,6 +1957,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         leaf(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, "Volume", on = muted) { clipTab = ClipTab.VOLUME },
                         if (moving) leaf(Icons.Rounded.Speed, "Speed", on = seg?.speed != 1f || seg.speedPoints.size >= 2) { active.pause(); speedTab = if ((seg?.speedPoints?.size ?: 0) >= 2) "Curve" else "Steady"; clipTab = ClipTab.SPEED } else why(Icons.Rounded.Speed, "Speed", "A freeze frame has no speed"),
                         leaf(Icons.Rounded.Crop, "Crop", on = seg?.box != null || seg?.rotation != 0 || seg.flip) { cropTab = "Frame"; clipTab = ClipTab.FRAME },
+                        // Filmed from both cameras: half and half or pop-up, for this piece.
+                        if (seg != null && seg.bit.momentId in duals) leaf(Icons.Rounded.Cameraswitch, "Cameras", on = seg.cams != null) { active.pause(); clipTab = ClipTab.CAMS } else null,
                         leaf(Icons.Rounded.Tune, "Adjust", on = seg?.adjust != null || seg?.color?.let { it.copy(look = true) != ClipColor() } == true) { adjustTab = "Adjust"; adjustOpen = AdjustTarget.Clip(i) },
                         leafOr(Icons.Rounded.Person, "Cutout", canCut, "Cutouts work on clips that play forwards", on = seg?.cutout != null) { cutIdx = i; cutoutTab = "Cutout" },
                         leaf(Icons.Rounded.SwapHoriz, "Replace") { adding = AddWhat.REPLACE },
@@ -2540,6 +2567,22 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     onEnd = { vm.endDrag("Other part") },
                                 )
                                 Text("Drag for an earlier or later part of the same recording; its length stays.", style = RtType.caption, color = RtColors.TextTertiary)
+                            }
+                        }
+                        ClipTab.CAMS -> {
+                            val main = remember(seg.bit.momentId) { vm.momentFile(seg.bit.momentId) }
+                            val base = remember(seg.bit.momentId) { main?.let { com.ridetrack.app.moments.DualLayout.read(it) } ?: com.ridetrack.app.moments.DualLayout() }
+                            val shown = camsEdit?.takeIf { it.first == i }?.second ?: seg.cams ?: base
+                            HalfCard(
+                                title = "Cameras · clip $clipNo", tabs = emptyList(), tab = "", onTab = {}, onDone = close, size = CardSize.S,
+                                action = "Every both-camera clip" to {
+                                    tick()
+                                    camsEdit = null
+                                    vm.change("Cameras on every both-camera clip") { p -> StudioCams.setAll(p, shown) { it in duals } }
+                                    flash = "Laid out the same on every both-camera clip"
+                                },
+                            ) {
+                                CamsPanel(shown, own = seg.cams != null || camsEdit?.first == i) { l -> tick(); camsEdit = i to l }
                             }
                         }
                         ClipTab.EDIT -> Unit

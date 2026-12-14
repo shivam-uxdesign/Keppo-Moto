@@ -105,6 +105,11 @@ Also used for dual cam's front stream.
    **Storyboard Shoot mode**: with "Both cameras" on, each take films the shot's camera with sound
    and the other camera beside it (CameraX concurrent, two recorders); Keep puts the take into the
    template as one 9:16 video in the default layout. Falls back to one camera with a note.
+6. **Reel editor, Cameras** (14 Dec, studio plan row 207): a both-camera clip piece has its own
+   layout in the Reel (`ClipSegment.cams`; null = the moment's viewer layout). The Cameras tool shows
+   the viewer's controls and the two cameras live over the preview; "Every both-camera clip". Split
+   to change it partway. Each layout is made once (`<clip>.dual-<tag>.mp4`) in the background;
+   the preview plays it once made, the made Reel always.
 
 ## Check again, after Nothing OS 5 (14 Dec 2026, 2:38 AM, Android 17, pitch dark)
 - Status now **MODERATE** at rest (was SEVERE), but **headroom 0.95–0.97** on a cool phone (battery

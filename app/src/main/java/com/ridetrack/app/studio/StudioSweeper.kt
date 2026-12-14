@@ -29,18 +29,25 @@ object StudioSweeper {
     fun sweep(filesDir: File, now: Long): Int {
         val candidates = candidates(filesDir).filter { now - it.lastModified() >= MIN_AGE_MS }
         if (candidates.isEmpty()) return 0
-        val unused = candidates.associateBy { it.name }.toMutableMap()
+        val unused = candidates.groupBy { needle(it) }.toMutableMap()
         filesDir.walkTopDown().filter { it.isFile && it.name.endsWith(".json") && it.length() <= MAX_JSON_BYTES }.forEach { f ->
             if (unused.isEmpty()) return@forEach
             val text = runCatching { f.readText() }.getOrNull() ?: return@forEach
             unused.keys.removeAll { it in text }
         }
-        return unused.values.count { it.delete() }
+        return unused.values.flatten().count { it.delete() }
     }
+
+    /** A Reel's own both-camera picture is kept while any edit names its layout's tag; other files by name. */
+    private fun needle(f: File): String = DUAL_OWN.find(f.name)?.groupValues?.get(1) ?: f.name
+
+    /** `<clip>.dual-<tag>.mp4|jpg`: a clip piece laid out its own way in a Reel ([StudioCams]). */
+    private val DUAL_OWN = Regex("""\.(dual-[0-9a-f]{8})\.(mp4|jpg)$""")
 
     /** The files Studio makes for edits. */
     internal fun candidates(filesDir: File): List<File> =
         File(filesDir, "studio-stills").listFiles().orEmpty().filter { it.isFile } +
             File(filesDir, "studio-reversed").listFiles().orEmpty().filter { it.isFile } +
-            File(filesDir, "studio").listFiles().orEmpty().filter { it.isFile && it.name.startsWith("voice-") && it.name.endsWith(".pcm") }
+            File(filesDir, "studio").listFiles().orEmpty().filter { it.isFile && it.name.startsWith("voice-") && it.name.endsWith(".pcm") } +
+            File(filesDir, "moments").listFiles().orEmpty().flatMap { ride -> ride.listFiles().orEmpty().filter { it.isFile && DUAL_OWN.containsMatchIn(it.name) } }
 }

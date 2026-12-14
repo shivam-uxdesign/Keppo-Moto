@@ -126,6 +126,8 @@ class MomentRepository(private val context: Context, private val dao: MomentDao)
         dao.delete(m.id)
         withContext(Dispatchers.IO) {
             listOfNotNull(m.file, m.thumb, m.engineFile, m.pairFile, DualPair.infoFile(m.file), DualLayout.file(m.file), File(m.file.parentFile, m.file.nameWithoutExtension + ".dual.mp4"), File(m.file.parentFile, m.file.nameWithoutExtension + ".dual.jpg"), File(m.file.parentFile, "${m.file.name}.lines.json"), File(m.file.parentFile, "${m.file.name}.seen.json")).forEach { it.delete() }
+            // Its pictures made for Reels laid out their own way.
+            m.file.parentFile?.listFiles { f -> f.name.startsWith(m.file.nameWithoutExtension + ".dual-") }?.forEach { it.delete() }
         }
     }
 

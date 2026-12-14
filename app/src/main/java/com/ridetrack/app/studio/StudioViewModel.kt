@@ -768,12 +768,31 @@ class StudioViewModel(
     /** The clips' videos, for the editor's live preview. */
     fun previewFiles(): Map<String, Uri> = files()
 
-    private fun files(): Map<String, Uri> = engine.files()
+    private fun files(): Map<String, Uri> = engine.files() + engine.camsFiles(_state.value.timeline)
+
+    /** Moments filmed from both cameras, by id. */
+    fun duals(): Set<String> = engine.duals()
+
+    /** A moment's own file (for the Cameras card's live picture). */
+    fun momentFile(id: String): File? = engine.momentFile(id)
+
+    private var camsJob: kotlinx.coroutines.Job? = null
+
+    /** Pieces laid out their own way: their pictures made in the background, then the preview plays them. */
+    private fun makeCams(plan: StudioPlan) {
+        if (StudioCams.wanted(plan).isEmpty()) return
+        camsJob?.cancel()
+        camsJob = viewModelScope.launch {
+            // Let a run of changes settle first.
+            delay(700)
+            if (engine.makeCams(plan) > 0) refreshPreview()
+        }
+    }
 
     /** The source frame (not the finished Reel, so no captions) at [atMs] into the Reel. */
     private fun sourceFrame(plan: StudioPlan, atMs: Long): android.graphics.Bitmap? {
         val spot = ReelCover.spotAt(plan, atMs) ?: return null
-        val uri = files()[spot.segment.bit.momentId] ?: spot.segment.bit.source?.let(Uri::parse) ?: return null
+        val uri = StudioCams.uriFor(files(), spot.segment) ?: return null
         return ReelCover.frame(c.appContext, uri, spot.sourceMs)
     }
 
@@ -1370,6 +1389,7 @@ class StudioViewModel(
         _state.update { it.copy(timeline = h.current, canUndo = h.canUndo, canRedo = h.canRedo, steps = h.steps, timelineVersion = it.timelineVersion + if (reload) 1 else 0) }
         // Only an edit with changes is worth carrying on with later.
         if (reload && h.canUndo) writeDraft(h.current)
+        if (reload) makeCams(h.current)
     }
 
     /** One change on the timeline (one undo step, named [label] in History). */
@@ -1701,7 +1721,7 @@ class StudioViewModel(
         val seg = plan.segments.getOrNull(i) as? ClipSegment ?: return
         if (seg.tail) return
         viewModelScope.launch {
-            val uri = files()[seg.bit.momentId] ?: seg.bit.source?.let(Uri::parse) ?: return@launch say("Couldn't find that clip")
+            val uri = StudioCams.uriFor(files(), seg) ?: return@launch say("Couldn't find that clip")
             val at = seg.inMs + if (seg.still != null) 0 else (local / Speed.outPerSource(seg.speed, seg.steps)).toLong()
             val still = seg.still?.let(::File) ?: ClipMedia.still(c.appContext, uri, at) ?: return@launch say("Couldn't read that frame")
             val ms = playheadMs
@@ -1717,7 +1737,7 @@ class StudioViewModel(
         if (seg.still != null) return
         if (seg.sourceMs > ClipMedia.MAX_REVERSE_MS) return say("Reverse works on parts up to ${ClipMedia.MAX_REVERSE_MS / 1000} s: trim it first")
         viewModelScope.launch {
-            val uri = files()[seg.bit.momentId] ?: seg.bit.source?.let(Uri::parse) ?: return@launch say("Couldn't find that clip")
+            val uri = StudioCams.uriFor(files(), seg) ?: return@launch say("Couldn't find that clip")
             say("Reversing…")
             runCatching { c.reelMaker.keepRunning { ClipMedia.reverse(c.appContext, uri, seg.inMs, seg.sourceMs) } }
                 .onSuccess { f -> change("Reverse") { ClipTools.reverse(it, i, f.path) }; say(if (seg.cutout != null) "Reversed · its cutout is off while it plays backwards" else "Reversed · plays backwards in the saved video") }

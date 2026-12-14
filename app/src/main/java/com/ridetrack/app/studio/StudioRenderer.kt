@@ -110,10 +110,24 @@ class StudioRenderer(private val context: Context) {
         val files = input.files.mapValues { (_, uri) ->
             val f = uri.takeIf { it.scheme == "file" }?.path?.let(::File)
             // A both-camera picture already chosen stands for its clip.
-            val main = f?.let { if (it.nameWithoutExtension.endsWith(".dual")) File(it.parentFile, it.nameWithoutExtension.removeSuffix(".dual") + ".mp4") else it }
+            val main = f?.let(::mainOf)
             if (main != null && DualRender.hasPair(main)) Uri.fromFile(DualRender.mediaFor(context, main)) else uri
         }
-        return if (files == input.files) input else input.copy(files = files)
+        // Pieces laid out their own way in this Reel: their own pictures (a failure: the moment's).
+        val own = StudioCams.wanted(input.plan).mapNotNull { (id, layout) ->
+            val main = input.files[id]?.takeIf { it.scheme == "file" }?.path?.let(::File)?.let(::mainOf) ?: return@mapNotNull null
+            if (!DualRender.hasPair(main)) return@mapNotNull null
+            val made = runCatching { DualRender.make(context, main, layout) }.getOrNull() ?: return@mapNotNull null
+            StudioCams.key(id, layout) to Uri.fromFile(made)
+        }.toMap()
+        val all = files + own
+        return if (all == input.files) input else input.copy(files = all)
+    }
+
+    /** A moment's own file from its made both-camera picture (or the file itself). */
+    private fun mainOf(f: File): File {
+        val stem = f.nameWithoutExtension
+        return if (stem.endsWith(".dual")) File(f.parentFile, stem.removeSuffix(".dual") + "." + f.extension) else f
     }
 
     private suspend fun renderReady(input: RenderInput, output: File, onProgress: (Int) -> Unit): Result<Rendered> {
@@ -122,7 +136,7 @@ class StudioRenderer(private val context: Context) {
         masks = withContext(Dispatchers.IO) {
             plan.segments.mapIndexedNotNull { i, seg ->
                 val cs = (seg as? ClipSegment)?.takeIf { CutoutMasks.shows(it) } ?: return@mapIndexedNotNull null
-                val uri = uriOf(input, cs.bit) ?: return@mapIndexedNotNull null
+                val uri = StudioCams.uriFor(input.files, cs) ?: return@mapIndexedNotNull null
                 val (a, b) = CutoutMasks.range(cs)
                 CutoutMasks.make(context, uri, a, b)?.let { i to it }
             }.toMap()
@@ -559,7 +573,7 @@ class StudioRenderer(private val context: Context) {
             cs != null -> Speed.outMs(srcLen, cs.speed, cs.steps)
             else -> srcLen
         }
-        val uri = input.files[clip.bit.momentId] ?: clip.bit.source?.let(Uri::parse) ?: error("Clip file missing")
+        val uri = StudioCams.uriFor(input.files, clip) ?: error("Clip file missing")
         val media = when {
             // A freeze frame: the picture held.
             cs?.still != null -> MediaItem.Builder().setUri(Uri.fromFile(File(cs.still))).setMimeType(MimeTypes.IMAGE_JPEG).setImageDurationMs(dur).build()

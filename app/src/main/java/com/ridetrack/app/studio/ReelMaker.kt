@@ -360,7 +360,7 @@ class ReelMaker(
 suspend fun drawReelCover(context: Context, reels: ReelStore, p: ReelProject, files: Map<String, Uri>, route: Bitmap?): ReelProject = withContext(Dispatchers.Default) {
     fun frame(atMs: Long): Bitmap? {
         val spot = ReelCover.spotAt(p.plan, atMs) ?: return null
-        val uri = files[spot.segment.bit.momentId] ?: spot.segment.bit.source?.let(Uri::parse) ?: return null
+        val uri = StudioCams.uriFor(files, spot.segment) ?: return null
         return ReelCover.frame(context, uri, spot.sourceMs)
     }
     val at = p.coverAtMs ?: ReelCover.candidates(p.plan).mapNotNull { t ->

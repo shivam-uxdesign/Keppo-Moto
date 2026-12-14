@@ -110,6 +110,8 @@ data class ClipSegment(
     /** Its own sound fading in at its start and out at its end (ms; 0 = none). */
     val fadeInMs: Long = 0,
     val fadeOutMs: Long = 0,
+    /** Filmed from both cameras: this piece's own layout (half and half or pop-up); null = as the moment is laid out in its viewer. */
+    val cams: com.ridetrack.app.moments.DualLayout? = null,
 ) : Segment {
     /** How much of the clip this plays, in its own ms (more than [durMs] when sped up). */
     val sourceMs: Long get() = if (still != null) 0 else Speed.sourceMs(durMs, speed, steps)

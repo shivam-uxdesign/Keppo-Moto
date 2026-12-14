@@ -135,7 +135,7 @@ class EditorPreview(context: Context) {
                 is TitleSegment -> first to (first.inMs - seg.durMs).coerceAtLeast(0)
                 is StatsSegment -> last to 0L
             }
-            val uri = files[clip.bit.momentId] ?: clip.bit.source?.let(Uri::parse) ?: return
+            val uri = StudioCams.uriFor(files, clip) ?: return
             val dur = seg.durMs.coerceAtLeast(MIN_MS)
             val stillFile = cs?.still?.let(::File)?.takeIf { it.isFile }
             val reversed = cs?.reverse?.let(::File)?.takeIf { it.isFile }
