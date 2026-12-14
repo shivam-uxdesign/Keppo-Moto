@@ -277,12 +277,12 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
     var files by remember { mutableStateOf(vm.previewFiles()) }
     // Moments filmed from both cameras (the Cameras tool shows for their pieces).
     val duals = remember(s.timelineVersion) { vm.duals() }
-    // The Cameras card: the layout being changed (piece, layout), saved once it rests.
-    var camsEdit by remember { mutableStateOf<Pair<Int, com.ridetrack.app.moments.DualLayout>?>(null) }
+    // The Cameras card: the layout being changed (piece, layout, ms into its clip where), saved once it rests.
+    var camsEdit by remember { mutableStateOf<Triple<Int, com.ridetrack.app.moments.DualLayout, Long>?>(null) }
     LaunchedEffect(camsEdit) {
-        val (ci, l) = camsEdit ?: return@LaunchedEffect
+        val (ci, l, at) = camsEdit ?: return@LaunchedEffect
         delay(450)
-        vm.change("Cameras") { StudioCams.set(it, ci, l) }
+        vm.change("Cameras") { StudioCams.set(it, ci, l, at) }
         camsEdit = null
     }
     val active: Player = preview.player
@@ -918,7 +918,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         if (main != null) {
                             val base = remember(wc.bit.momentId) { com.ridetrack.app.moments.DualLayout.read(main) }
                             androidx.compose.runtime.key(wc.bit.momentId) {
-                                CamsLive(main, wc, plan.startOf(k), wc.cams ?: base, { pos }, active, onChange = {}, editable = false)
+                                CamsLive(main, wc, plan.startOf(k), wc.cams ?: base, StudioCams.points(wc, base), { pos }, active, onChange = {}, editable = false)
                             }
                         }
                     }
@@ -1098,8 +1098,16 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     val main = remember(cs.bit.momentId) { vm.momentFile(cs.bit.momentId) }
                     if (main != null && cs.bit.momentId in duals) {
                         val base = remember(cs.bit.momentId) { com.ridetrack.app.moments.DualLayout.read(main) }
-                        val shown = camsEdit?.takeIf { it.first == ci }?.second ?: cs.cams ?: base
-                        CamsLive(main, cs, plan.startOf(ci), shown, { pos }, active, onChange = { l -> camsEdit = ci to l })
+                        val points = StudioCams.points(cs, base)
+                        val at = StudioCams.clipMs(cs, pos - plan.startOf(ci))
+                        val editing = camsEdit?.takeIf { it.first == ci }
+                        val shown = editing?.second ?: if (cs.camsKeys.isNotEmpty()) com.ridetrack.app.moments.DualMotion.layoutAt(points, at) else cs.cams ?: base
+                        // Moving between points while playing (or between them); still while being changed.
+                        CamsLive(
+                            main, cs, plan.startOf(ci), shown, points, { pos }, active,
+                            onChange = { l -> camsEdit = Triple(ci, l, StudioCams.clipMs(cs, pos - plan.startOf(ci))) },
+                            still = editing != null || (!playing && StudioCams.keyNear(cs, at) != null),
+                        )
                     }
                 }
                 // Cropping: pinch, drag and twist the video itself.
@@ -2590,7 +2598,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         ClipTab.CAMS -> {
                             val main = remember(seg.bit.momentId) { vm.momentFile(seg.bit.momentId) }
                             val base = remember(seg.bit.momentId) { main?.let { com.ridetrack.app.moments.DualLayout.read(it) } ?: com.ridetrack.app.moments.DualLayout() }
-                            val shown = camsEdit?.takeIf { it.first == i }?.second ?: seg.cams ?: base
+                            val points = StudioCams.points(seg, base)
+                            val start = plan.startOf(i)
+                            val at = StudioCams.clipMs(seg, pos - start)
+                            val shown = camsEdit?.takeIf { it.first == i }?.second
+                                ?: if (seg.camsKeys.isNotEmpty()) com.ridetrack.app.moments.DualMotion.layoutAt(points, at) else seg.cams ?: base
+                            // A point's place in the piece (Reel time from its start), and back.
+                            fun local(clipMs: Long) = ((clipMs - seg.inMs) * seg.durMs / seg.sourceMs.coerceAtLeast(1)).coerceIn(0, seg.durMs)
                             HalfCard(
                                 title = "Cameras · clip $clipNo", tabs = emptyList(), tab = "", onTab = {}, onDone = close, size = CardSize.S,
                                 action = "Every both-camera clip" to {
@@ -2600,7 +2614,21 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     flash = "Laid out the same on every both-camera clip"
                                 },
                             ) {
-                                CamsPanel(shown, own = seg.cams != null || camsEdit?.first == i) { l -> tick(); camsEdit = i to l }
+                                CamsPanel(
+                                    shown,
+                                    own = seg.cams != null || seg.camsKeys.isNotEmpty() || camsEdit?.first == i,
+                                    keys = seg.camsKeys.map { k -> local(k.atMs) to (kotlin.math.abs(k.atMs - at) <= StudioCams.SAME_MS) },
+                                    onChange = { l -> tick(); camsEdit = Triple(i, l, at) },
+                                    onAddKey = {
+                                        tick()
+                                        camsEdit = null
+                                        vm.change("Layout point") { p -> StudioCams.addKey(p, i, at, base) }
+                                        flash = "Point at ${clock(pos - start)} · change the layout to set it"
+                                    },
+                                    onGoTo = { k -> seg.camsKeys.getOrNull(k)?.let { key -> active.pause(); seekTo(start + local(key.atMs)) } },
+                                    onRemove = { k -> seg.camsKeys.getOrNull(k)?.let { key -> tick(); vm.change("Take out layout point") { p -> StudioCams.removeKey(p, i, key.atMs) } } },
+                                    onClear = { tick(); vm.change("Clear layout points") { p -> StudioCams.clearKeys(p, i) }; flash = "Layout points cleared" },
+                                )
                             }
                         }
                         ClipTab.EDIT -> Unit

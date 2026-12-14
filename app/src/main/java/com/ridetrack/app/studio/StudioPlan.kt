@@ -112,6 +112,8 @@ data class ClipSegment(
     val fadeOutMs: Long = 0,
     /** Filmed from both cameras: this piece's own layout (half and half or pop-up); null = as the moment is laid out in its viewer. */
     val cams: com.ridetrack.app.moments.DualLayout? = null,
+    /** Layout points: the cameras move from one layout to the next over the piece (empty = [cams] throughout). */
+    val camsKeys: List<CamsKey> = emptyList(),
 ) : Segment {
     /** How much of the clip this plays, in its own ms (more than [durMs] when sped up). */
     val sourceMs: Long get() = if (still != null) 0 else Speed.sourceMs(durMs, speed, steps)
@@ -200,6 +202,9 @@ object Speed {
 }
 
 /** Zoom ([zoom] ≥ 1) and pan ([x], [y] in -1..1 of the room the zoom gives) at [atMs] into the segment. */
+/** A layout point on a both-camera piece: [layout] at [atMs] into the clip's own recording (so speed and splits keep it in place). */
+data class CamsKey(val atMs: Long, val layout: com.ridetrack.app.moments.DualLayout)
+
 data class FrameKey(val atMs: Long, val zoom: Float = 1f, val x: Float = 0f, val y: Float = 0f)
 
 /** A clip's colour: each -1..1 around 0 (as filmed); [look] keeps the style's own grade on top. */

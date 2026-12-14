@@ -59,11 +59,16 @@ object DualRender {
      * The made picture for a Reel's own [layout] of [main] (a clip piece laid out in the editor):
      * `<clip>.dual-<tag>.mp4`; null = the moment's own layout, [output].
      */
-    fun output(main: File, layout: DualLayout?): File =
-        if (layout == null) output(main) else File(main.parentFile, main.nameWithoutExtension + ".dual-" + tag(layout) + if (isClip(main)) ".mp4" else ".jpg")
+    fun output(main: File, motion: List<CamsKey>?): File =
+        if (motion == null) output(main) else File(main.parentFile, main.nameWithoutExtension + ".dual-" + tag(motion) + if (isClip(main)) ".mp4" else ".jpg")
 
     /** A short name for a layout (the same layout, the same name). */
     fun tag(layout: DualLayout): String = "%08x".format(DualLayout.encode(layout).hashCode())
+
+    /** A short name for a layout over time: one layout from the start is named as the layout. */
+    fun tag(motion: List<CamsKey>): String =
+        if (motion.size == 1 && motion[0].atMs == 0L) tag(motion[0].layout)
+        else "%08x".format(motion.joinToString("|") { "${it.atMs}:" + DualLayout.encode(it.layout) }.hashCode())
 
     fun output(m: Moment): File = output(m.file)
 
@@ -71,11 +76,11 @@ object DualRender {
     fun hasPair(main: File): Boolean = !main.nameWithoutExtension.endsWith(".dual") && DualPair.file(main, isClip(main)).isFile
 
     /** The made picture is newer than the moment's files and its layout. */
-    fun isFresh(main: File, layout: DualLayout? = null): Boolean {
-        val out = output(main, layout)
+    fun isFresh(main: File, motion: List<CamsKey>? = null): Boolean {
+        val out = output(main, motion)
         if (!out.isFile || out.length() == 0L) return false
         // A Reel's own layout is in its name; the moment's own is in its file.
-        val layoutFile = DualLayout.file(main).takeIf { layout == null }
+        val layoutFile = DualLayout.file(main).takeIf { motion == null }
         return out.lastModified() >= maxOf(main.lastModified(), DualPair.file(main, isClip(main)).lastModified(), if (layoutFile?.isFile == true) layoutFile.lastModified() else 0L)
     }
 
@@ -94,13 +99,20 @@ object DualRender {
         return runCatching { make(context, main) }.getOrNull() ?: main
     }
 
-    /** Makes (or reuses) the picture for [main] in [own] (null: the moment's layout); null when it has no pair. */
-    suspend fun make(context: Context, main: File, own: DualLayout? = null): File? = lock.withLock {
+    /**
+     * Makes (or reuses) the picture for [main] in [own] (a Reel's layout over time; null: the
+     * moment's layout); null when it has no pair. A photo takes the first layout.
+     */
+    suspend fun make(context: Context, main: File, own: List<CamsKey>? = null): File? = lock.withLock {
         if (!hasPair(main)) return@withLock null
         if (isFresh(main, own)) return@withLock output(main, own)
-        val layout = own ?: withContext(Dispatchers.IO) { DualLayout.read(main) }
+        val layout = own?.first()?.layout ?: withContext(Dispatchers.IO) { DualLayout.read(main) }
         val out = output(main, own)
-        if (isClip(main)) video(context, main, layout, out) else withContext(Dispatchers.IO) { photo(main, layout, out) }
+        when {
+            !isClip(main) -> withContext(Dispatchers.IO) { photo(main, layout, out) }
+            own != null && own.size > 1 -> moving(context, main, own.map { it.atMs to it.layout }, out)
+            else -> video(context, main, layout, out)
+        }
         out
     }
 
@@ -154,6 +166,47 @@ object DualRender {
         }
         val composition = Composition.Builder(sequences)
             .setVideoCompositorSettings(Placer(ordered.map { it.second }))
+            .build()
+        val tmp = File(out.parentFile, out.nameWithoutExtension + ".making.mp4")
+        export(context, composition, tmp)
+        if (!tmp.renameTo(out)) { tmp.copyTo(out, overwrite = true); tmp.delete() }
+    }
+
+    /**
+     * Layout points: each camera drawn where it is at each frame by [DualPlace] (whole frames,
+     * laid straight on top of each other), the cameras moving from one layout to the next.
+     */
+    private suspend fun moving(context: Context, main: File, points: List<Pair<Long, DualLayout>>, out: File) {
+        val mainCam = mainCamera(main)
+        val pair = pairOf(main)
+        val info = withContext(Dispatchers.IO) { DualPair.read(main, if (mainCam == "back") "back" else null) } ?: error("no pair info")
+        val mainLen = ClipMedia.lengthMs(main) ?: error("clip unreadable")
+        val pairLen = ClipMedia.lengthMs(pair) ?: error("pair unreadable")
+        // On top: the camera that starts in front (the pop-up, or the lower half).
+        val first = com.ridetrack.app.moments.DualMotion.at(points, points.first().first, OUT_W.toFloat(), OUT_H.toFloat())
+        val topCam = first.parts.last().camera
+        val sequences = listOf(topCam, if (topCam == mainCam) info.camera else mainCam).map { camera ->
+            val fx: List<Effect> = listOf(DualPlace(camera, points, OUT_W, OUT_H, top = camera == topCam))
+            if (camera == mainCam) {
+                EditedMediaItemSequence(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(main))).setEffects(Effects(emptyList(), fx)).build())
+            } else {
+                val items = ArrayList<EditedMediaItem>()
+                val wait = info.offsetMillis.coerceAtLeast(0)
+                if (wait > 0) items += filler(context, wait, fx)
+                val from = (-info.offsetMillis).coerceAtLeast(0).coerceAtMost(pairLen)
+                val to = (from + mainLen - wait).coerceIn(from, pairLen)
+                items += EditedMediaItem.Builder(
+                    MediaItem.Builder().setUri(Uri.fromFile(pair))
+                        .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from).setEndPositionMs(to).build())
+                        .build(),
+                ).setRemoveAudio(true).setEffects(Effects(emptyList(), fx)).build()
+                val short = mainLen - wait - (to - from)
+                if (short > 50) items += filler(context, short, fx)
+                EditedMediaItemSequence(items)
+            }
+        }
+        val composition = Composition.Builder(sequences)
+            .setVideoCompositorSettings(Placer(List(2) { DualLayout.Box(0f, 0f, 1f, 1f) }))
             .build()
         val tmp = File(out.parentFile, out.nameWithoutExtension + ".making.mp4")
         export(context, composition, tmp)

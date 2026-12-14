@@ -50,6 +50,8 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import com.ridetrack.app.moments.ClipWriter
 import com.ridetrack.app.moments.DualLayout
+import com.ridetrack.app.moments.DualPose
+import androidx.compose.ui.zIndex
 import com.ridetrack.app.ui.theme.RtColors
 import com.ridetrack.app.ui.theme.RtType
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +78,8 @@ fun DualFrame(
     editable: Boolean = true,
     onChange: (DualLayout) -> Unit = {},
     onTap: () -> Unit = {},
+    /** Where the cameras are right now, for a frame of (width, height), when moving between layout points (Reels); null = as [layout]. */
+    pose: ((Float, Float) -> DualPose)? = null,
 ) {
     val current by rememberUpdatedState(layout)
     val change by rememberUpdatedState(onChange)
@@ -83,9 +87,15 @@ fun DualFrame(
         val density = LocalDensity.current
         val wPx = constraints.maxWidth.toFloat()
         val hPx = constraints.maxHeight.toFloat()
-        val boxes = layout.boxes(wPx, hPx)
-        boxes.forEachIndexed { i, (camera, b) -> key(camera) {
-            val pop = layout.mode == DualLayout.Mode.POP && i == 1
+        val now = pose?.invoke(wPx, hPx) ?: DualPose.of(layout, wPx, hPx)
+        // Each camera stays in its place in the composition (its video view isn't moved); which
+        // is on top is its z order.
+        val order = now.parts.map { it.camera }
+        now.parts.sortedBy { it.camera }.forEach { part -> key(part.camera) {
+            val camera = part.camera
+            val b = part.box
+            val pop = part.round > 0.5f
+            val corner = (14 * part.round).dp
             val bw = b.width * wPx
             val bh = b.height * hPx
             var aspect by remember(camera) { mutableFloatStateOf(9f / 16f) }
@@ -93,16 +103,18 @@ fun DualFrame(
             val s = maxOf(bw / aspect, bh)
             val pw = s * aspect
             val ph = s
-            val (panX, panY) = layout.pan(camera)
+            val panX = part.panX
+            val panY = part.panY
             val ox = (bw - pw) / 2f * (1f + panX)
             val oy = (bh - ph) / 2f * (1f + panY)
             var dragAt by remember { mutableStateOf<Pair<Float, Float>?>(null) }
             Box(
                 Modifier
+                    .zIndex(order.indexOf(camera).toFloat())
                     .offset { IntOffset((b.left * wPx).roundToInt(), (b.top * hPx).roundToInt()) }
                     .then(dragAt?.let { d -> Modifier.offset { IntOffset(d.first.roundToInt(), d.second.roundToInt()) } } ?: Modifier)
                     .size(with(density) { bw.toDp() }, with(density) { bh.toDp() })
-                    .then(if (pop) Modifier.clip(RoundedCornerShape(14.dp)).border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(14.dp)) else Modifier.clip(RoundedCornerShape(0.dp)))
+                    .then(if (part.round > 0f) Modifier.clip(RoundedCornerShape(corner)).border(1.5.dp, Color.White.copy(alpha = 0.85f * part.round), RoundedCornerShape(corner)) else Modifier.clip(RoundedCornerShape(0.dp)))
                     .then(
                         if (!editable) Modifier
                         else if (pop) Modifier.pointerInput(Unit) {
@@ -153,10 +165,11 @@ fun DualFrame(
             }
         } }
         // Half and half: the line between them, dragged up or down.
-        if (layout.mode == DualLayout.Mode.SPLIT) {
+        if (pose == null && layout.mode == DualLayout.Mode.SPLIT) {
             val y = layout.divider * hPx
             Box(
                 Modifier
+                    .zIndex(3f)
                     .offset { IntOffset(0, (y - with(density) { 14.dp.toPx() }).roundToInt()) }
                     .fillMaxWidth()
                     .height(28.dp)

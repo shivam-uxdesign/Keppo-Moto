@@ -1,6 +1,25 @@
 package com.ridetrack.app.studio
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import com.ridetrack.app.moments.DualMotion
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
@@ -31,20 +50,46 @@ import kotlin.math.abs
 internal fun mainCameraOf(main: File): String = if (DualPair.read(main, null)?.camera == "front") "back" else "front"
 
 /**
- * The Cameras card's live picture over the preview: the clip piece's two cameras as [layout],
- * kept in step with the edit (it plays while the edit plays, shows the frame at the playhead
- * otherwise). Drag the line, a half or the pop-up as in the viewer; every change to [onChange].
+ * The two cameras live over the preview, kept in step with the edit (they play while the edit
+ * plays, show the frame at the playhead otherwise). With layout [points] (clip ms, layout) they
+ * move as the made video will; [layout] is what a drag changes (and while [still], all that
+ * shows). Drag the line, a half or the pop-up as in the viewer; every change to [onChange].
  */
 @Composable
-internal fun CamsLive(main: File, cs: ClipSegment, segStart: Long, layout: DualLayout, pos: () -> Long, edit: Player, onChange: (DualLayout) -> Unit, modifier: Modifier = Modifier, editable: Boolean = true) {
+internal fun CamsLive(
+    main: File,
+    cs: ClipSegment,
+    segStart: Long,
+    layout: DualLayout,
+    points: List<Pair<Long, DualLayout>>,
+    pos: () -> Long,
+    edit: Player,
+    onChange: (DualLayout) -> Unit,
+    modifier: Modifier = Modifier,
+    editable: Boolean = true,
+    still: Boolean = false,
+) {
     val context = LocalContext.current
     val clip = main.extension.equals("mp4", true)
     val mainCam = remember(main) { mainCameraOf(main) }
     val info = remember(main) { DualPair.read(main, mainCam) }
     val pairFile = remember(main) { DualPair.file(main, clip) }
     val otherCam = info?.camera ?: if (mainCam == "back") "front" else "back"
+    val piece by rememberUpdatedState(cs)
+    val start by rememberUpdatedState(segStart)
+    // Where the playhead is in the clip's own recording, every frame (the cameras move with it).
+    var clipNow by remember { mutableLongStateOf(StudioCams.clipMs(cs, pos() - segStart)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            withFrameNanos { }
+            clipNow = StudioCams.clipMs(piece, pos() - start)
+        }
+    }
+    val moving = points.size > 1 && !still
+    val pose: ((Float, Float) -> com.ridetrack.app.moments.DualPose)? =
+        if (moving) { w, h -> DualMotion.at(points, clipNow, w, h) } else null
     if (!clip) {
-        DualFrame(layout, mapOf(mainCam to DualSource.Still(main), otherCam to DualSource.Still(pairFile)), modifier.fillMaxSize(), editable = editable, onChange = onChange)
+        DualFrame(layout, mapOf(mainCam to DualSource.Still(main), otherCam to DualSource.Still(pairFile)), modifier.fillMaxSize(), editable = editable, onChange = onChange, pose = pose)
         return
     }
     val players = remember(main) {
@@ -57,14 +102,10 @@ internal fun CamsLive(main: File, cs: ClipSegment, segStart: Long, layout: DualL
         }
     }
     DisposableEffect(players) { onDispose { players.forEach { it.release() } } }
-    val piece by rememberUpdatedState(cs)
-    val start by rememberUpdatedState(segStart)
     LaunchedEffect(players) {
         while (true) {
             val p = piece
-            // Reel time to the clip's own time (a freeze frame holds its first frame).
-            val local = (pos() - start).coerceIn(0, p.durMs)
-            val mainMs = p.inMs + if (p.still != null || p.durMs <= 0) 0 else local * p.sourceMs / p.durMs
+            val mainMs = StudioCams.clipMs(p, pos() - start)
             val wants = listOf(mainMs, info?.pairAt(mainMs) ?: mainMs)
             players.forEachIndexed { k, pl ->
                 val want = wants[k]
@@ -85,18 +126,63 @@ internal fun CamsLive(main: File, cs: ClipSegment, segStart: Long, layout: DualL
         modifier.fillMaxSize(),
         editable = editable,
         onChange = onChange,
+        pose = pose,
     )
 }
 
-/** The Cameras card: half and half or pop-up, swap, pop-up size, reset; drags on the picture above. */
+/**
+ * The Cameras card: half and half or pop-up, swap, pop-up size, reset; drags on the picture
+ * above. Layout points: ◆ adds one at the playhead (the cameras move from point to point);
+ * with points, a change sets the point at the playhead. Each point: tap to go to it, ✕ to take
+ * it out. [keys] are (ms into the piece, at the playhead?).
+ */
 @Composable
-internal fun CamsPanel(layout: DualLayout, own: Boolean, onChange: (DualLayout) -> Unit) {
+internal fun CamsPanel(
+    layout: DualLayout,
+    own: Boolean,
+    keys: List<Pair<Long, Boolean>>,
+    onChange: (DualLayout) -> Unit,
+    onAddKey: () -> Unit,
+    onGoTo: (Int) -> Unit,
+    onRemove: (Int) -> Unit,
+    onClear: () -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DualControls(layout, onChange)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            KeyChip(if (keys.isEmpty()) "◆ Add point" else "◆ Point here", on = false, onClick = onAddKey)
+            keys.forEachIndexed { k, (ms, here) ->
+                KeyChip("◆ ${clock(ms)}", on = here, onClick = { onGoTo(k) }, onRemove = { onRemove(k) })
+            }
+            if (keys.size > 1) KeyChip("Clear", on = false, onClick = onClear)
+        }
         Text(
-            (if (own) "This piece's own layout, for this Reel only. " else "As laid out in the clip's viewer until you change it here. ") +
-                "Drag the line, a half or the pop-up on the picture. Split the clip to change it partway.",
+            when {
+                keys.size > 1 -> "Points: the cameras move from one layout to the next. Go to a point (or anywhere) and change the layout to set it there."
+                own -> "This piece's own layout, for this Reel only. ◆ adds a point, to move the cameras over the piece."
+                else -> "As laid out in the clip's viewer until you change it here. Drag the line, a half or the pop-up on the picture."
+            },
             style = RtType.caption, color = RtColors.TextTertiary,
         )
+    }
+}
+
+@Composable
+private fun KeyChip(text: String, on: Boolean, onClick: () -> Unit, onRemove: (() -> Unit)? = null) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (on) RtColors.Primary.copy(alpha = 0.18f) else RtColors.SurfaceRaised)
+            .border(1.dp, if (on) RtColors.Primary else RtColors.Outline, RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 12.dp, end = if (onRemove != null) 4.dp else 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = RtType.caption, color = if (on) RtColors.Primary else RtColors.TextPrimary)
+        if (onRemove != null) {
+            Box(Modifier.padding(start = 4.dp).size(22.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Take out this point", onClick = onRemove), contentAlignment = Alignment.Center) {
+                Text("✕", style = RtType.caption, color = RtColors.TextSecondary)
+            }
+        }
     }
 }
