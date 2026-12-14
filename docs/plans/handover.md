@@ -19,7 +19,7 @@ the short version: how we work, what's open, and what's next.
 
 ## Builds
 
-- `git fetch --unshallow` first: the version code counts commits (last sent: 585, both cameras from d9e950b; next: mic auto-swap and player sound fixes, #210–212).
+- `git fetch --unshallow` first: the version code counts commits (last sent: 590, keppo-moto-9fbd975: mic auto-swap with Undo and the player sound fixes, #210–212, on top of 585's both cameras).
 - `./gradlew :app:assembleReleaseTest -PabiFilter=arm64-v8a`
 - Verify before sending: versionCode above the last; signing cert SHA-256 starts `140f5eab`
   (test builds use the committed `app/signing/debug.keystore`; its SHA-1 is
