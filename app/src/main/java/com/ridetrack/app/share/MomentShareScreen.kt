@@ -37,6 +37,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -884,6 +885,9 @@ private fun TrimBar(
             Modifier
                 .fillMaxWidth()
                 .height(48.dp)
+                // The handles sit at the screen's edges: without this, dragging one is Android's
+                // swipe-back (14 Dec 2026: "back gets triggered all the time instead of cropping").
+                .systemGestureExclusion()
                 .clip(RoundedCornerShape(10.dp))
                 .background(RtColors.Surface),
         ) {
@@ -926,26 +930,31 @@ private fun TrimBar(
                 onDrag = { dx -> onStart(trim.startMillis + toMs(dx)) },
                 onDone = onDone,
                 label = "Trim start",
+                atStart = true,
             )
             TrimHandle(
-                x = endDp - 14.dp,
+                x = endDp - HANDLE_TOUCH,
                 onDrag = { dx -> onEnd(trim.endMillis + toMs(dx)) },
                 onDone = onDone,
                 label = "Trim end",
+                atStart = false,
             )
         }
     }
 }
 
+/** How wide a trim handle takes touches: the coloured bar is 14 dp, a thumb needs more. */
+private val HANDLE_TOUCH = 36.dp
+
+/** A trim handle: the coloured bar at the kept part's edge ([atStart]: its left edge), and a wider touch area inside it. */
 @Composable
-private fun TrimHandle(x: Dp, onDrag: (Float) -> Unit, onDone: () -> Unit, label: String) {
+private fun TrimHandle(x: Dp, onDrag: (Float) -> Unit, onDone: () -> Unit, label: String, atStart: Boolean) {
     val drag = rememberUpdatedState(onDrag)
     Box(
         Modifier
             .offset(x = x)
-            .width(14.dp)
+            .width(HANDLE_TOUCH)
             .fillMaxHeight()
-            .background(RtColors.Primary, RoundedCornerShape(6.dp))
             .semantics { contentDescription = label }
             .pointerInput(Unit) {
                 // Each step moves the handle from where it is now.
@@ -954,9 +963,11 @@ private fun TrimHandle(x: Dp, onDrag: (Float) -> Unit, onDone: () -> Unit, label
                     drag.value(dx)
                 }
             },
-        contentAlignment = Alignment.Center,
+        contentAlignment = if (atStart) Alignment.CenterStart else Alignment.CenterEnd,
     ) {
-        Box(Modifier.width(2.dp).height(16.dp).background(RtColors.OnPrimary, RoundedCornerShape(1.dp)))
+        Box(Modifier.width(14.dp).fillMaxHeight().background(RtColors.Primary, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(2.dp).height(16.dp).background(RtColors.OnPrimary, RoundedCornerShape(1.dp)))
+        }
     }
 }
 
