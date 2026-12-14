@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -114,6 +115,14 @@ class RideRecordingService : LifecycleService() {
         val r = MomentRecorder(this, this, c.moments, c.momentsHub, settings, active.landscapeMount, c.appScope, active.rideId, c.errors)
         recorder = r
         r.start()
+        // The app swapped the mics (or Undo): keep it for the next ride.
+        lifecycleScope.launch {
+            c.momentsHub.swapSetting.collect { swap ->
+                if (swap == null) return@collect
+                val now = c.settings.settings.first().moments
+                if (now.swapMics != swap) c.settings.setMoments(now.copy(swapMics = swap))
+            }
+        }
         // Again when a stop turns into a break (got off the bike): the camera then rests sooner.
         lifecycleScope.launch {
             kotlinx.coroutines.flow.combine(session.state, session.manuallyPaused, session.frame) { st, manual, f ->

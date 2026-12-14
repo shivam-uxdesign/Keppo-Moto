@@ -78,6 +78,8 @@ class MomentRecorder(
     private val errors: com.ridetrack.app.diag.ErrorLog? = null,
 ) {
     private val buffer = RollingBuffer()
+    /** Which side is the helmet mic: the setting, until the app swaps them mid-ride (or Undo). */
+    @Volatile private var swapNow = settings.swapMics
     /** Joins a clip that starts where (or soon after) the last one ended into it, right after it's saved. */
     private val merger = MomentMerger(context, repo)
     private val mergeLock = kotlinx.coroutines.sync.Mutex()
@@ -233,6 +235,12 @@ class MomentRecorder(
         watchPower()
         hub.onLog = { log.log(it) }
         hub.trace = trace
+        // The mics found the wrong way round mid-ride: swap them from the next chunk (and Undo).
+        hub.onSwapMics = {
+            swapNow = !swapNow
+            audio?.swap = swapNow
+            swapNow
+        }
         if (trace != null) log.log("voice trace on: ${VoiceTrace.FILE_NAME} (tester build)")
         hub.onReconnectMic = {
             scope.launch(Dispatchers.Main) {
@@ -304,6 +312,7 @@ class MomentRecorder(
             hub.onReconnectMic = null
             hub.onLog = null
             hub.trace = null
+            hub.onSwapMics = null
             micCheck?.cancel()
         }
         stopAudio()
@@ -770,7 +779,7 @@ class MomentRecorder(
         }
         audio = try {
             // Both channels of a USB-C receiver: its second transmitter can be the engine mic.
-            AudioEncoder(context, buffer, device, onLevel = hub::reportLevel, vad = vad, onClipping = hub::reportClipping, twoMics = settings.twoMics && mic.type == MicType.USB, swap = settings.swapMics,
+            AudioEncoder(context, buffer, device, onLevel = hub::reportLevel, vad = vad, onClipping = hub::reportClipping, twoMics = settings.twoMics && mic.type == MicType.USB, swap = swapNow,
                 engineVad = if (settings.twoMics && mic.type == MicType.USB) engineVad else null,
                 onEngineVoice = hub::reportEngineVoice,
                 onHigh = hub::reportHigh,
@@ -781,9 +790,10 @@ class MomentRecorder(
                 // The engine mic's level, for revs and exhaust pops (only when the two mics really differ).
                 onChannels = { l, r ->
                     val enc = audio
-                    val voiceDb = if (settings.swapMics) r else l
-                    val engineDb = if (settings.swapMics) l else r
-                    // Roles are fixed by the settings (Swap); this only says whether the receiver mixes them.
+                    val sw = enc?.swap ?: swapNow
+                    val voiceDb = if (sw) r else l
+                    val engineDb = if (sw) l else r
+                    // Roles come from the Swap setting (or the app's swap mid-ride); this only says whether the receiver mixes them.
                     val kind = when {
                         enc == null -> TwoMicKind.LISTENING
                         enc.twoDifferent -> TwoMicKind.TWO

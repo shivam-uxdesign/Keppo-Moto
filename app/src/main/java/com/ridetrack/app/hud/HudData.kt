@@ -86,6 +86,8 @@ data class HudData(
     val twoMics: com.ridetrack.app.moments.TwoMicLevels? = null,
     /** What set off the recording now (voice, a rev…): its mic's label lights up. */
     val triggers: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet(),
+    /** The app swapped the two mics this ride: a note with Undo stays under the buttons until tapped. */
+    val micsSwapped: Boolean = false,
 ) {
     companion object {
         fun from(

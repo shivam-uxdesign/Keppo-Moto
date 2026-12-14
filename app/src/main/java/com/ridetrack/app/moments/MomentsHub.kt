@@ -232,12 +232,18 @@ class MomentsHub {
         _twoMics.value = TwoMicLevels(voiceDb, engineDb, kind)
         // The helmet mic against the engine mic says who's talking; only once they're known to be two
         // different mics (one mic on both sides, mixed or as a backup copy, only differs in noise).
+        if (liftResetPending) {
+            liftResetPending = false
+            twoMicLift.reset()
+        }
         val l = if (kind == TwoMicKind.TWO) twoMicLift.onLevels(System.currentTimeMillis(), voiceDb, engineDb) else null
         lift = if (_voiceOnEngineSide.value) null else l
     }
 
     private val twoMicLift = com.ridetrack.telemetry.moments.TwoMicLift()
     @Volatile private var lift: Float? = null
+    /** The mics' roles just changed: the helmet-vs-engine baselines start again (on the audio thread). */
+    @Volatile private var liftResetPending = false
 
     /** The engine side's voice probability, from the second voice detector (two mics). */
     @Volatile private var engineVoice: Float? = null
@@ -276,12 +282,60 @@ class MomentsHub {
     /** The latest chunk passed the voice detector (the HUD says when loudness alone isn't enough). */
     val voiceLike: StateFlow<Boolean> = _voiceLike.asStateFlow()
 
-    private val roleCheck = com.ridetrack.telemetry.moments.MicRoleCheck()
+    private val roleCheck = com.ridetrack.telemetry.moments.MicRoleCheck(
+        needMillis = com.ridetrack.telemetry.moments.MicRoleCheck.AUTO_NEED_MILLIS,
+        ratio = com.ridetrack.telemetry.moments.MicRoleCheck.AUTO_RATIO,
+    )
+
+    /**
+     * Swaps which receiver side is the helmet mic, live, and returns the new Swap setting (set by
+     * the recorder while a ride runs; null = no ride, nothing to swap).
+     */
+    @Volatile var onSwapMics: (() -> Boolean)? = null
+    /** The app swapped the mics once this ride; a second "swapped" means something else is wrong. */
+    @Volatile private var autoSwapped = false
+    /** The rider pressed Undo: they know their mics, so no more checks this ride. */
+    @Volatile private var rolesDecided = false
+
+    private val _micSwapBanner = MutableStateFlow(false)
+    /** The app swapped the mics: the pop-up says so, with Undo, until the rider taps Undo or OK. */
+    val micSwapBanner: StateFlow<Boolean> = _micSwapBanner.asStateFlow()
+
+    private val _swapSetting = MutableStateFlow<Boolean?>(null)
+    /** The Swap setting after a change this ride (the app's swap or Undo), to save for the next ride; null = unchanged. */
+    val swapSetting: StateFlow<Boolean?> = _swapSetting.asStateFlow()
+
+    /** Undo on the pop-up: puts the mics back as they were set, and stops checking them this ride. */
+    fun undoMicSwap() {
+        val swap = onSwapMics ?: return
+        rolesDecided = true
+        val now = swap()
+        restartLifts()
+        _swapSetting.value = now
+        _micSwapBanner.value = false
+        log("two mics: Undo pressed: the mics are back as set (helmet on Mic ${if (now) 2 else 1}); no more automatic swaps this ride")
+    }
+
+    /** OK on the pop-up: the swap stays, the note goes. */
+    fun dismissMicSwap() {
+        if (!_micSwapBanner.value) return
+        _micSwapBanner.value = false
+        log("two mics: swap note dismissed (the swap stays)")
+    }
+
+    private fun restartLifts() {
+        synchronized(roleCheck) { roleCheck.reset() }
+        lift = null
+        liftResetPending = true
+        synchronized(highBackground) { highLift.reset() }
+        latestHighLift = null
+    }
+
     private val _voiceOnEngineSide = MutableStateFlow(false)
     /**
-     * The voice keeps being heard on the side set as Engine and not on the Voice side: the mics
-     * are set the wrong way round (Settings › Moments › Two mics › Swap). The app doesn't swap them
-     * itself; meanwhile the helmet-against-engine comparison is off (it would read revs as talking).
+     * The voice keeps being heard on the side set as Engine and not on the Voice side, even after
+     * the app swapped them (or with nothing to swap): the helmet-against-engine comparison is off
+     * for the rest of the ride (it would read revs as talking).
      */
     val voiceOnEngineSide: StateFlow<Boolean> = _voiceOnEngineSide.asStateFlow()
 
@@ -335,9 +389,18 @@ class MomentsHub {
                 if (levels.size > MAX_LEVELS) levels.subList(0, levels.size - MAX_LEVELS).clear()
             }
         }
-        engineVoice?.let { ev ->
+        engineVoice?.takeIf { !rolesDecided }?.let { ev ->
             val swapped = synchronized(roleCheck) { roleCheck.onChunk(chunkMillis, voice, ev) } == com.ridetrack.telemetry.moments.MicRoleCheck.Verdict.SWAPPED
-            if (swapped && !_voiceOnEngineSide.value) {
+            val swap = onSwapMics
+            if (swapped && !autoSwapped && swap != null) {
+                // The helmet mic is on the side set as Engine: swap them now, from this chunk on.
+                autoSwapped = true
+                val now = swap()
+                restartLifts()
+                _swapSetting.value = now
+                _micSwapBanner.value = true
+                log("two mics: the voice kept coming in on the side set as Engine, not on the Voice side: swapped the mics now (helmet on Mic ${if (now) 2 else 1}); saved for the next ride, Undo on the pop-up")
+            } else if (swapped && !_voiceOnEngineSide.value) {
                 _voiceOnEngineSide.value = true
                 lift = null
                 log("two mics: the voice is heard on Mic 2 (set as Engine), not on Mic 1: the mics look swapped. Helmet-vs-engine check off for this ride; swap them in Settings › Moments › Two mics")
@@ -440,6 +503,10 @@ class MomentsHub {
         writing = false
         synchronized(roleCheck) { roleCheck.reset() }
         _voiceOnEngineSide.value = false
+        autoSwapped = false
+        rolesDecided = false
+        _micSwapBanner.value = false
+        _swapSetting.value = null
         _liftDistrusted.value = 0L
         clipStart = null
         _state.value = MomentState()

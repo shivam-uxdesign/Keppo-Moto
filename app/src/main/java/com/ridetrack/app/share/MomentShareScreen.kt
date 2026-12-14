@@ -544,6 +544,7 @@ fun MomentShareScreen(rideId: String, momentId: String, onBack: () -> Unit) {
     val trimNow by rememberUpdatedState(s.trim)
     val soundNow by rememberUpdatedState(s.sound)
     val mutedNow by rememberUpdatedState(muted)
+    val engineSync = remember { com.ridetrack.app.moments.EngineTrackSync() }
     LaunchedEffect(player) {
         // Plays only the kept part, round and round, at the levels and fades that will be shared.
         while (true) {
@@ -560,8 +561,7 @@ fun MomentShareScreen(rideId: String, momentId: String, onBack: () -> Unit) {
             player.volume = if (mutedNow) 0f else (soundNow.voice * fade).coerceIn(0f, 1f)
             if (soundNow.engine != null) {
                 enginePlayer.volume = if (mutedNow) 0f else (soundNow.engineLevel * fade).coerceIn(0f, 1f)
-                if (enginePlayer.playWhenReady != player.playWhenReady) enginePlayer.playWhenReady = player.playWhenReady
-                if (kotlin.math.abs(enginePlayer.currentPosition - pos) > 120) enginePlayer.seekTo(pos)
+                engineSync.keepInStep(player, enginePlayer, pos)
             } else {
                 enginePlayer.volume = 0f
             }

@@ -217,23 +217,26 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
     val pairPlayer = remember { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE; volume = 0f } }
     DisposableEffect(pairPlayer) { onDispose { pairPlayer.release() } }
     var pairInfo by remember { mutableStateOf<com.ridetrack.app.moments.DualPair.Info?>(null) }
-    var listen by remember { mutableStateOf(Listen.BOTH) }
+    // Your voice first: with Both, the engine mic (louder at speed) buried it.
+    var listen by remember { mutableStateOf(Listen.VOICE) }
+    val engineSync = remember { com.ridetrack.app.moments.EngineTrackSync() }
     // What you said: cleaned (fillers and false starts out) or word for word.
     var asSaid by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     LaunchedEffect(muted, listen, hasEngine) {
         player.volume = if (muted || (hasEngine && listen == Listen.ENGINE)) 0f else 1f
-        enginePlayer.volume = if (muted || !hasEngine || listen == Listen.VOICE) 0f else 1f
+        enginePlayer.volume = when {
+            muted || !hasEngine || listen == Listen.VOICE -> 0f
+            listen == Listen.BOTH -> ENGINE_UNDER_VOICE
+            else -> 1f
+        }
     }
     LaunchedEffect(player) {
         while (true) {
             positionMs = player.currentPosition.coerceAtLeast(0)
             durationMs = player.duration.takeIf { it > 0 } ?: durationMs
             isPlaying = player.playWhenReady
-            if (hasEngine) {
-                if (enginePlayer.playWhenReady != player.playWhenReady) enginePlayer.playWhenReady = player.playWhenReady
-                if (kotlin.math.abs(enginePlayer.currentPosition - positionMs) > 120) enginePlayer.seekTo(positionMs)
-            }
+            if (hasEngine) engineSync.keepInStep(player, enginePlayer, positionMs)
             pairInfo?.let { info ->
                 if (pairPlayer.playWhenReady != player.playWhenReady) pairPlayer.playWhenReady = player.playWhenReady
                 val want = info.pairAt(positionMs)
@@ -377,7 +380,7 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                                 eventColor = momentColor(current),
                                 muted = muted,
                                 onToggle = { player.playWhenReady = !player.playWhenReady },
-                                onSeek = { ms -> player.seekTo(ms); positionMs = ms },
+                                onSeek = { ms -> player.seekTo(ms); positionMs = ms; if (hasEngine) engineSync.follow(enginePlayer, ms) },
                                 onMute = { muted = !muted },
                             )
                         }
@@ -554,6 +557,8 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
 }
 
 private const val POSITION_TICK_MS = 100L
+/** With "Both", the engine mic plays this loud under your voice. */
+private const val ENGINE_UNDER_VOICE = 0.4f
 
 /** Which of a two-mic clip's mics to hear. */
 private enum class Listen(val label: String) { VOICE("Your voice"), ENGINE("Engine"), BOTH("Both") }

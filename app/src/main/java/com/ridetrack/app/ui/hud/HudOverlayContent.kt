@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -65,6 +66,10 @@ interface HudControlActions {
     fun reconnectMic()
     /** "Filled up": noted for the amount after the ride. */
     fun filledUp() {}
+    /** The app swapped the mics: put them back as they were set. */
+    fun undoMicSwap() {}
+    /** The app swapped the mics: keep it, hide the note. */
+    fun dismissMicSwap() {}
 }
 
 @Composable
@@ -94,6 +99,7 @@ fun HudOverlayContent(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         VideoButtons(data, actions, Modifier.onGloballyPositioned { onButtonsTop(it.positionInRoot().y) })
                         data.savedNote?.let { SavedNote(it) }
+                        if (data.micsSwapped) MicSwapNote(onUndo = actions::undoMicSwap, onOk = actions::dismissMicSwap)
                     }
                 }
             } else {
@@ -170,6 +176,52 @@ private fun VideoButtons(data: HudData, actions: HudControlActions, modifier: Mo
                 }
             }
         }
+    }
+}
+
+/**
+ * The app found the helmet mic on the side set as Engine and swapped them: says so, and stays
+ * (a one-off note is easy to miss while riding) until Undo or OK.
+ */
+@Composable
+private fun MicSwapNote(onUndo: () -> Unit, onOk: () -> Unit) {
+    val haptics = rememberHaptics()
+    Column(
+        Modifier
+            .padding(top = 10.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xEB0C0C0E))
+            .border(1.dp, RtColors.Warning.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "Mics were swapped · your voice was on the engine side. Fixed",
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            color = Color.White,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            NoteButton("Undo", "Undo the mic swap") { haptics.tick(); onUndo() }
+            NoteButton("OK", "Keep the mic swap") { haptics.tick(); onOk() }
+        }
+    }
+}
+
+@Composable
+private fun NoteButton(text: String, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, fontSize = 13.sp, color = RtColors.Primary, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
     }
 }
 

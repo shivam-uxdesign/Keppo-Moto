@@ -82,6 +82,8 @@ class HudController(
             moments.reconnectMic()
             overlay.closeControls()
         }
+        override fun undoMicSwap() = moments.undoMicSwap()
+        override fun dismissMicSwap() = moments.dismissMicSwap()
         override fun filledUp() {
             com.ridetrack.app.fuel.FilledUp.now(context)
             overlay.closeControls()
@@ -184,13 +186,18 @@ class HudController(
         }
 
         scope.launch {
-            // The voice keeps turning up on the side set as Engine: the mics are the wrong way round.
-            // Said once, and remembered so Settings offers the swap after the ride.
+            // The voice keeps turning up on the side set as Engine even after the app swapped the mics
+            // (or with no ride to swap them in): said once, and remembered so Settings offers the swap.
             moments.voiceOnEngineSide.collect { swapped ->
                 if (!swapped) return@collect
-                note.value = "Your voice is on Mic 2 · the mics look swapped. Swap them in Settings › Moments after the ride" to System.currentTimeMillis()
+                note.value = "Your voice is on the engine side · check the mics in Settings › Moments after the ride" to System.currentTimeMillis()
                 MicRolePrefs.setVoiceOnMic2(context, true)
             }
+        }
+
+        scope.launch {
+            // The app swapped the mics: the note with Undo shows at once and stays until tapped.
+            moments.micSwapBanner.collect { refreshData() }
         }
 
         scope.launch {
@@ -270,6 +277,7 @@ class HudController(
             speaking = moments.speaking.value,
             voiceLike = moments.voiceLike.value,
             twoMics = moments.twoMics.value,
+            micsSwapped = moments.micSwapBanner.value,
         )
     }
 
