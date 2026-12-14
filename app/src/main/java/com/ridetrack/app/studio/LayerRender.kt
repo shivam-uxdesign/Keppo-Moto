@@ -149,8 +149,8 @@ internal class LayerCompositor(private val layers: List<LayerItem>, private val 
             .setBackgroundFrameAnchor(k.cx * 2f - 1f, 1f - k.cy * 2f)
             .setOverlayFrameAnchor(0f, 0f)
             .setScale(k.w, k.w)
-            .setRotationDegrees(l.rotation)
-            .setAlphaScale(l.opacity * fade)
+            .setRotationDegrees(k.rotation)
+            .setAlphaScale(k.opacity * fade)
             .build()
     }
 }
@@ -183,10 +183,10 @@ internal class LayerDrawer(private val context: Context, private val layers: Lis
                 LayerShape.CIRCLE -> minOf(w, h) / 2f
             }
             c.save()
-            c.rotate(l.rotation, rect.centerX(), rect.centerY())
+            c.rotate(k.rotation, rect.centerX(), rect.centerY())
             val clip = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
             c.clipPath(clip)
-            paint.alpha = (255 * l.opacity * (minOf(local, l.endMs - reelMs) / 150f).coerceIn(0f, 1f)).roundToInt()
+            paint.alpha = (255 * k.opacity * (minOf(local, l.endMs - reelMs) / 150f).coerceIn(0f, 1f)).roundToInt()
             // Centre-crop the frame into the layer's box.
             val scale = maxOf(rect.width() / bmp.width, rect.height() / bmp.height)
             val sw = rect.width() / scale
@@ -198,7 +198,7 @@ internal class LayerDrawer(private val context: Context, private val layers: Lis
                 frame.strokeWidth = Tok.BORDER * c.width / 540f
                 frame.alpha = (Tok.BORDER_A * 255).roundToInt()
                 c.save()
-                c.rotate(l.rotation, rect.centerX(), rect.centerY())
+                c.rotate(k.rotation, rect.centerX(), rect.centerY())
                 c.drawRoundRect(rect, radius, radius, frame)
                 c.restore()
             }

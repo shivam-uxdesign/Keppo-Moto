@@ -24,19 +24,20 @@ import com.ridetrack.app.moments.DualMotion
 internal class DualPlace(
     private val camera: String,
     private val points: List<Pair<Long, DualLayout>>,
+    private val shape: (Int, Float) -> Float,
     private val outW: Int,
     private val outH: Int,
     private val top: Boolean,
 ) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(camera, points, outW, outH, top)
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = Program(camera, points, shape, outW, outH, top)
 
     /** What one frame of [camera] draws, in output pixels (y down); see [DualPlace]. */
     data class Frame(val box: FloatArray, val crop: FloatArray, val radius: Float, val border: Float, val hole: FloatArray?, val holeRadius: Float)
 
     companion object {
         /** [camera]'s frame at [ms] (a picture of [aspect] = width/height) in an [outW]×[outH] frame. */
-        fun frame(points: List<Pair<Long, DualLayout>>, camera: String, ms: Long, aspect: Float, outW: Int, outH: Int, top: Boolean): Frame? {
-            val pose = DualMotion.at(points, ms, outW.toFloat(), outH.toFloat())
+        fun frame(points: List<Pair<Long, DualLayout>>, camera: String, ms: Long, aspect: Float, outW: Int, outH: Int, top: Boolean, shape: (Int, Float) -> Float = { _, f -> DualMotion.ease(f) }): Frame? {
+            val pose = DualMotion.at(points, ms, outW.toFloat(), outH.toFloat(), shape)
             val part = pose.part(camera) ?: return null
             val b = part.box
             val box = floatArrayOf(b.left * outW, b.top * outH, b.width * outW, b.height * outH)
@@ -55,6 +56,7 @@ internal class DualPlace(
     private class Program(
         private val camera: String,
         private val points: List<Pair<Long, DualLayout>>,
+        private val shape: (Int, Float) -> Float,
         private val outW: Int,
         private val outH: Int,
         private val top: Boolean,
@@ -75,7 +77,7 @@ internal class DualPlace(
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
             try {
-                val f = frame(points, camera, presentationTimeUs / 1000, aspect, outW, outH, top)
+                val f = frame(points, camera, presentationTimeUs / 1000, aspect, outW, outH, top, shape)
                 program.use()
                 program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
                 program.setFloatsUniform("uSize", floatArrayOf(outW.toFloat(), outH.toFloat()))

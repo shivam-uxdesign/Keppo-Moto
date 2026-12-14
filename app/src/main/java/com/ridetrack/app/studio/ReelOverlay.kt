@@ -87,7 +87,7 @@ object ReelOverlay {
         for (r in plan.rows.asReversed()) {
             if (!which(r)) continue
             when (r.kind) {
-                RowKind.TEXT -> plan.texts.forEach { t -> if (t.row == r.id && global in t.startMs until t.endMs) art.drawTextItem(c, plan.vibe, t, global - t.startMs, t.endMs - t.startMs) }
+                RowKind.TEXT -> plan.texts.forEach { t -> if (t.row == r.id && global in t.startMs until t.endMs) art.drawTextItem(c, plan.vibe, ItemPoints.text(t, global - t.startMs), global - t.startMs, t.endMs - t.startMs) }
                 RowKind.OVERLAYS -> if (input != null && live != null) stickers(c, art, plan, global, input, live) { it.row == r.id }
                 RowKind.LAYERS -> layers?.draw(c, global, r.id)
                 RowKind.LIVE -> if (input != null && live != null) liveRow(c, art, plan, i, localMs, durMs, input, live)
@@ -186,8 +186,9 @@ object ReelOverlay {
     private fun stickers(c: Canvas, art: StudioArt, plan: StudioPlan, global: Long, input: RenderInput, live: Live, only: (StickerItem) -> Boolean = { true }) {
         plan.stickers.forEach { st ->
             if (global !in st.startMs until st.endMs || !only(st)) return@forEach
-            if (st.kind == StickerKind.CARD) input.shareCard?.let { d -> art.share.drawCard(c, art.w, art.h, st, d, global - st.startMs) }
-            else art.drawSticker(c, st, global - st.startMs, live.kmh, live.lean, plan.vibe)
+            val now = ItemPoints.sticker(st, global - st.startMs)
+            if (st.kind == StickerKind.CARD) input.shareCard?.let { d -> art.share.drawCard(c, art.w, art.h, now, d, global - st.startMs) }
+            else art.drawSticker(c, now, global - st.startMs, live.kmh, live.lean, plan.vibe)
         }
     }
 }

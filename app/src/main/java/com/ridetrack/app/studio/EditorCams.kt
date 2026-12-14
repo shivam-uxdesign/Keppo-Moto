@@ -62,6 +62,7 @@ internal fun CamsLive(
     segStart: Long,
     layout: DualLayout,
     points: List<Pair<Long, DualLayout>>,
+    shape: (Int, Float) -> Float,
     pos: () -> Long,
     edit: Player,
     onChange: (DualLayout) -> Unit,
@@ -87,7 +88,7 @@ internal fun CamsLive(
     }
     val moving = points.size > 1 && !still
     val pose: ((Float, Float) -> com.ridetrack.app.moments.DualPose)? =
-        if (moving) { w, h -> DualMotion.at(points, clipNow, w, h) } else null
+        if (moving) { w, h -> DualMotion.at(points, clipNow, w, h, shape) } else null
     if (!clip) {
         DualFrame(layout, mapOf(mainCam to DualSource.Still(main), otherCam to DualSource.Still(pairFile)), modifier.fillMaxSize(), editable = editable, onChange = onChange, pose = pose)
         return
@@ -146,9 +147,12 @@ internal fun CamsPanel(
     onGoTo: (Int) -> Unit,
     onRemove: (Int) -> Unit,
     onClear: () -> Unit,
+    ease: Ease? = null,
+    onEase: (Ease) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DualControls(layout, onChange)
+        if (ease != null) EaseRow(ease, onEase)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             KeyChip(if (keys.isEmpty()) "◆ Add point" else "◆ Point here", on = false, onClick = onAddKey)
             keys.forEachIndexed { k, (ms, here) ->
@@ -164,6 +168,15 @@ internal fun CamsPanel(
             },
             style = RtType.caption, color = RtColors.TextTertiary,
         )
+    }
+}
+
+/** How a point moves on to the next one. */
+@Composable
+internal fun EaseRow(ease: Ease, onEase: (Ease) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("To the next", style = RtType.caption, color = RtColors.TextSecondary)
+        Ease.entries.forEach { e -> KeyChip(e.label, on = e == ease, onClick = { onEase(e) }) }
     }
 }
 

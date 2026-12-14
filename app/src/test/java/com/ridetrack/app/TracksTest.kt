@@ -66,6 +66,10 @@ class TracksTest {
         assertEquals(0.30f, start.cx)
         assertTrue(abs(end.cx - 0.70f) < 0.001f, "${end.cx}")
         assertTrue(abs(mid.cx - 0.50f) < 0.001f, "${mid.cx}")
+        // Held on the timeline: that point goes; the one left is where it stays.
+        val one = TrackEdits.removeKey(p, "l1", 0).layers.single()
+        assertTrue(one.keys.isEmpty())
+        assertTrue(abs(one.cx - 0.70f) < 0.001f, "${one.cx}")
     }
 
     @Test

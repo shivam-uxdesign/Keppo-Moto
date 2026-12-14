@@ -202,10 +202,13 @@ object Speed {
 }
 
 /** Zoom ([zoom] ≥ 1) and pan ([x], [y] in -1..1 of the room the zoom gives) at [atMs] into the segment. */
-/** A layout point on a both-camera piece: [layout] at [atMs] into the clip's own recording (so speed and splits keep it in place). */
-data class CamsKey(val atMs: Long, val layout: com.ridetrack.app.moments.DualLayout)
+/**
+ * A layout point on a both-camera piece: [layout] at [atMs] into the clip's own recording (so
+ * speed and splits keep it in place); [ease]: how the cameras move on to the next point.
+ */
+data class CamsKey(val atMs: Long, val layout: com.ridetrack.app.moments.DualLayout, val ease: Ease = Ease.SMOOTH)
 
-data class FrameKey(val atMs: Long, val zoom: Float = 1f, val x: Float = 0f, val y: Float = 0f)
+data class FrameKey(val atMs: Long, val zoom: Float = 1f, val x: Float = 0f, val y: Float = 0f, val ease: Ease = Ease.SMOOTH)
 
 /** A clip's colour: each -1..1 around 0 (as filmed); [look] keeps the style's own grade on top. */
 data class ClipColor(
@@ -335,7 +338,12 @@ data class TextItem(
     val behind: Boolean = false,
     /** Its row in the stack ([StudioPlan.rows]); null until placed. */
     val row: String? = null,
+    /** Points: where it is, its size, turn and opacity over time ([ItemPoints]). */
+    val keys: List<ItemKey> = emptyList(),
 )
+
+/** A text's or overlay's place at [atMs] (ms from its start): centre [x], [y], [size], [rotation]°, [opacity]; [ease]: how it moves on to the next. */
+data class ItemKey(val atMs: Long, val x: Float, val y: Float, val size: Float, val rotation: Float, val opacity: Float = 1f, val ease: Ease = Ease.SMOOTH)
 
 /** What sits round the letters of timeline text. */
 enum class TextEffect(val label: String) { NONE("None"), SHADOW("Shadow"), NEON("Neon"), GLOW("Glow") }
@@ -424,13 +432,18 @@ data class StickerItem(
     val hidden: Boolean = false,
     /** Its row in the stack ([StudioPlan.rows]); null until placed. */
     val row: String? = null,
+    /** Points: where it is, its size and turn over time ([ItemPoints]). */
+    val keys: List<ItemKey> = emptyList(),
 )
 
 /** How a layer's corners are cut. */
 enum class LayerShape(val label: String) { RECT("Square"), ROUNDED("Rounded"), CIRCLE("Circle") }
 
-/** Where a layer is at [atMs] (ms from the layer's start): its centre (0..1 of the frame) and width (0..1). */
-data class LayerKey(val atMs: Long, val cx: Float, val cy: Float, val w: Float)
+/**
+ * Where a layer is at [atMs] (ms from the layer's start): its centre (0..1 of the frame), width
+ * (0..1), turn (degrees) and [opacity]; [ease]: how it moves on to the next.
+ */
+data class LayerKey(val atMs: Long, val cx: Float, val cy: Float, val w: Float, val rotation: Float = 0f, val opacity: Float = 1f, val ease: Ease = Ease.SMOOTH)
 
 /**
  * A video over the main clips (picture-in-picture, a split half, a stack): [inMs] into its clip,

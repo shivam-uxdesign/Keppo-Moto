@@ -49,8 +49,11 @@ data class DualPose(val parts: List<Part>) {
  * to the next (slow out, slow in). Before the first and after the last, that point holds. Pure.
  */
 object DualMotion {
-    /** The pose at [ms], from points (ms, layout) sorted by time. */
-    fun at(points: List<Pair<Long, DualLayout>>, ms: Long, frameW: Float, frameH: Float): DualPose {
+    /**
+     * The pose at [ms], from points (ms, layout) sorted by time; [shape] (point index, 0..1 of
+     * the way to the next) gives how far the move has got (default: slow out, slow in).
+     */
+    fun at(points: List<Pair<Long, DualLayout>>, ms: Long, frameW: Float, frameH: Float, shape: (Int, Float) -> Float = { _, f -> ease(f) }): DualPose {
         require(points.isNotEmpty())
         if (points.size == 1 || ms <= points.first().first) return DualPose.of(points.first().second, frameW, frameH)
         if (ms >= points.last().first) return DualPose.of(points.last().second, frameW, frameH)
@@ -58,7 +61,7 @@ object DualMotion {
         val (t1, l1) = points[b - 1]
         val (t2, l2) = points[b]
         val f = ((ms - t1).toFloat() / (t2 - t1).coerceAtLeast(1)).coerceIn(0f, 1f)
-        return DualPose.lerp(DualPose.of(l1, frameW, frameH), DualPose.of(l2, frameW, frameH), ease(f))
+        return DualPose.lerp(DualPose.of(l1, frameW, frameH), DualPose.of(l2, frameW, frameH), shape(b - 1, f))
     }
 
     /** The point's layout in force at [ms]: the last one at or before it (the first, before any). */

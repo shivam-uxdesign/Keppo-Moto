@@ -6,6 +6,7 @@ import com.ridetrack.app.moments.DualPose
 import com.ridetrack.app.studio.Bit
 import com.ridetrack.app.studio.CamsKey
 import com.ridetrack.app.studio.DualPlace
+import com.ridetrack.app.studio.Ease
 import com.ridetrack.app.studio.ClipSegment
 import com.ridetrack.app.studio.ReelJson
 import com.ridetrack.app.studio.ReelProject
@@ -114,6 +115,33 @@ class StudioCamsTest {
         assertEquals("front", mid.parts.last().camera)
         assertEquals(split, DualMotion.layoutAt(pts, 2_000))
         assertEquals(pop, DualMotion.layoutAt(pts, 3_000))
+    }
+
+    @Test fun eachPointSaysHowTheCamerasMoveOn() {
+        var p = StudioCams.addKey(StudioCams.set(plan(), 0, DualLayout()), 0, 3_000, DualLayout())
+        p = StudioCams.set(p, 0, pop, 3_000)
+        val smooth = StudioCams.made((p.segments[0] as ClipSegment).camsKeys)
+        // Hold from the start: no move until the next point, then a cut.
+        p = StudioCams.easeKey(p, 0, 1_000, Ease.HOLD)
+        val keys = (p.segments[0] as ClipSegment).camsKeys
+        assertEquals(listOf(Ease.HOLD, Ease.SMOOTH), keys.map { it.ease })
+        assertNotEquals(smooth, StudioCams.made(keys))
+        val pts = keys.map { it.atMs to it.layout }
+        val shape = StudioCams.shape(keys)
+        assertEquals(DualPose.of(DualLayout(), 1080f, 1920f), DualMotion.at(pts, 2_900, 1080f, 1920f, shape))
+        assertEquals(DualPose.of(pop, 1080f, 1920f), DualMotion.at(pts, 3_000, 1080f, 1920f, shape))
+        // Linear: halfway in time is halfway in place, like smooth; ease-in lags behind.
+        val inn = StudioCams.shape(keys.map { it.copy(ease = Ease.IN) })
+        val a = DualPose.of(DualLayout(), 1080f, 1920f).part("front")!!.box.top
+        val b = DualPose.of(pop, 1080f, 1920f).part("front")!!.box.top
+        val quarter = DualMotion.at(pts, 2_000, 1080f, 1920f, inn).part("front")!!.box.top
+        assertEquals(a + (b - a) * 0.25f, quarter, 1e-3f)
+        // Saved and read back with the ease.
+        val r = ReelProject(
+            id = "r", rideId = null, createdAt = 1, updatedAt = 1, title = "t", series = "", episode = 1, hookLine = "", postCaption = "", story = null,
+            options = StudioOptions(), musicUri = null, musicName = null, plan = p, takes = emptyList(), tips = emptyList(), durationMs = p.totalMs,
+        )
+        assertEquals(r, ReelJson.read(ReelJson.write(r)))
     }
 
     @Test fun madeVideoPlacesEachCamera() {
