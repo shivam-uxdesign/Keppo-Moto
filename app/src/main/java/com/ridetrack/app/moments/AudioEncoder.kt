@@ -42,8 +42,8 @@ class AudioEncoder(
      * the other (the engine mic) into the buffer's second track. False = one mic, mono.
      */
     twoMics: Boolean = false,
-    /** The voice mic is on the right channel (the rider swapped them in the mic test). */
-    private val swap: Boolean = false,
+    /** The voice mic is on the right channel (the rider swapped them in the mic test); see [swap]. */
+    swap: Boolean = false,
     /** Each chunk: (wall time, samples at full scale, samples) on the voice mic, for "overloaded by wind". */
     private val onClipping: ((Long, Int, Int) -> Unit)? = null,
     /** Each chunk with two mics: (left dBFS, right dBFS). */
@@ -63,6 +63,14 @@ class AudioEncoder(
     /** Chunks the voice checks skipped in the last 10 s because they fell behind (the recording kept them). */
     private val onChecksBehind: ((Long) -> Unit)? = null,
 ) {
+    /**
+     * The voice mic is on the right channel. Changes live (the app found the mics swapped mid-ride):
+     * read once per chunk, so a chunk's voice and engine always come from one side each.
+     */
+    @Volatile var swap: Boolean = swap
+    /** [swap] as the last chunk read it (that chunk's engine side). */
+    private var chunkSwap = swap
+
     private val dewindWindows = VoiceWindows(SAMPLE_RATE)
     // Wind roar sits mostly below 250 Hz; a voice hardly does.
     private val dewindBand = VoiceBand(SAMPLE_RATE, 250.0, 7_000.0)
@@ -191,7 +199,7 @@ class AudioEncoder(
                             at = (nowMicros + offsetMicros) / 1000,
                             startMillis = nowMicros / 1000 + wallOffsetMillis - samples * 1000L / SAMPLE_RATE,
                             voice = voice,
-                            engine = if (stereo) (if (swap) left else right).copyOf(samples) else null,
+                            engine = if (stereo) (if (chunkSwap) left else right).copyOf(samples) else null,
                             n = samples,
                             leftDb = lastLeftDb,
                             rightDb = lastRightDb,
@@ -310,8 +318,10 @@ class AudioEncoder(
         lastLeftDb = lDb
         lastRightDb = rDb
         onChannels?.invoke(lDb, rDb)
-        val voice = if (swap) right else left
-        val engine = if (swap) left else right
+        val sw = swap
+        chunkSwap = sw
+        val voice = if (sw) right else left
+        val engine = if (sw) left else right
         val vb = voiceBuf.order(java.nio.ByteOrder.nativeOrder())
         for (i in 0 until n) vb.putShort(voice[i])
         vb.flip()
