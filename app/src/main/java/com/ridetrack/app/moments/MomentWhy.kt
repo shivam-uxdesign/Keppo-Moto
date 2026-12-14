@@ -2,6 +2,7 @@ package com.ridetrack.app.moments
 
 import com.ridetrack.telemetry.model.RideEventType
 import com.ridetrack.telemetry.moments.SpeechGate
+import com.ridetrack.telemetry.moments.VoiceGate
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -22,6 +23,9 @@ data class MomentWhy(
     /** The rules that counted ("voice", "lift", "high"). */
     val rules: Set<String> = emptySet(),
     val speedKmh: Float? = null,
+    /** The voice gate: how crisp the helmet mic sounded, against the speed's bar (dB). */
+    val crispDb: Float? = null,
+    val barDb: Float? = null,
     /** Why there's no separate engine sound, when the receiver sent one mic on both sides; null = not so. */
     val oneMic: String? = null,
 ) {
@@ -30,6 +34,8 @@ data class MomentWhy(
         VOICE,
         /** Only the two-mic checks: the helmet mic louder than the engine mic (could be wind). */
         VOICE_TWO_MIC,
+        /** The helmet mic sounded crisp (speech's 1–4 kHz) for the speed, without the detector. */
+        VOICE_CRISP,
         ENGINE_REV,
         MANUAL,
         GPS_LOST,
@@ -38,7 +44,7 @@ data class MomentWhy(
     }
 
     /** True when the numbers behind it were recorded (newer clips). */
-    val heard: Boolean get() = aboveDb != null
+    val heard: Boolean get() = aboveDb != null || crispDb != null
 
     /** The numbers behind it, for the export: "voice 0.82 · +7 dB over wind · high +4 dB · wind 1.00 · rules voice+high". */
     fun numbers(): String = listOfNotNull(
@@ -46,6 +52,8 @@ data class MomentWhy(
         aboveDb?.let { "${signed(it)} dB over background" },
         liftDb?.let { "lift ${signed(it)} dB" },
         highLiftDb?.let { "high ${signed(it)} dB" },
+        crispDb?.let { "crisp ${"%.1f".format(Locale.US, it)} dB" },
+        barDb?.let { "bar ${"%.1f".format(Locale.US, it)} dB" },
         wind?.let { "wind ${"%.2f".format(Locale.US, it)}" },
         rules.takeIf { it.isNotEmpty() }?.let { "rules ${it.joinToString("+")}" },
         speedKmh?.let { "${it.roundToInt()} km/h" },
@@ -59,6 +67,17 @@ data class MomentWhy(
             voice = h.voice,
             liftDb = h.liftDb,
             highLiftDb = h.highLiftDb,
+            wind = wind,
+            rules = h.rules.map { it.key }.toSet(),
+            speedKmh = speedKmh,
+        )
+
+        /** Talking started it: what the voice gate heard then. */
+        fun voice(h: VoiceGate.Heard, speedKmh: Float?, wind: Float?): MomentWhy = MomentWhy(
+            starter = if (VoiceGate.Rule.VOICE in h.rules) Starter.VOICE else Starter.VOICE_CRISP,
+            voice = h.voice,
+            crispDb = h.crispDb,
+            barDb = h.barDb,
             wind = wind,
             rules = h.rules.map { it.key }.toSet(),
             speedKmh = speedKmh,
@@ -85,6 +104,7 @@ data class MomentWhy(
             val what = when (w.starter) {
                 Starter.VOICE -> if (w.heard) "Your voice · clearly heard" else "Your voice"
                 Starter.VOICE_TWO_MIC -> "Your voice? · helmet mic louder than engine mic, could be wind"
+                Starter.VOICE_CRISP -> "Your voice · crisp on the helmet mic"
                 Starter.ENGINE_REV -> "Engine rev"
                 Starter.MANUAL -> "You pressed record"
                 Starter.GPS_LOST -> "GPS lost"
@@ -99,6 +119,7 @@ data class MomentWhy(
             return when (w.starter) {
                 Starter.VOICE -> "voice"
                 Starter.VOICE_TWO_MIC -> "voice?"
+                Starter.VOICE_CRISP -> "voice"
                 Starter.ENGINE_REV -> "engine rev"
                 Starter.MANUAL -> "you pressed record"
                 Starter.GPS_LOST -> "gps lost"
@@ -122,6 +143,8 @@ data class MomentWhy(
             w.voice?.let { "voice" to num(it) },
             w.liftDb?.let { "lift" to num(it) },
             w.highLiftDb?.let { "high" to num(it) },
+            w.crispDb?.let { "crisp" to num(it) },
+            w.barDb?.let { "bar" to num(it) },
             w.wind?.let { "wind" to num(it) },
             w.rules.takeIf { it.isNotEmpty() }?.let { "rules" to it.joinToString("+") },
             w.speedKmh?.let { "kmh" to num(it) },
@@ -140,6 +163,8 @@ data class MomentWhy(
                 voice = map["voice"]?.toFloatOrNull(),
                 liftDb = map["lift"]?.toFloatOrNull(),
                 highLiftDb = map["high"]?.toFloatOrNull(),
+                crispDb = map["crisp"]?.toFloatOrNull(),
+                barDb = map["bar"]?.toFloatOrNull(),
                 wind = map["wind"]?.toFloatOrNull(),
                 rules = map["rules"]?.split('+')?.filter { it.isNotEmpty() }?.toSet() ?: emptySet(),
                 speedKmh = map["kmh"]?.toFloatOrNull(),

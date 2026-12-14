@@ -81,6 +81,13 @@ data class HudData(
     /** The voice detector hears a voice now; when not, loudness alone doesn't film (the meter says so). */
     val voiceLike: Boolean = true,
     val voiceMarginDb: Float = 9f,
+    /**
+     * The real start check, when a ride is listening: the share of the last second that sounded
+     * like talking (0..1), against [voiceShareNeeded] (60% to start, 15% to keep filming). When set,
+     * the meter shows this instead of [micLevelDb].
+     */
+    val voiceShare: Float? = null,
+    val voiceShareNeeded: Float = 0.6f,
     val speaking: Boolean = false,
     /** Both mics' levels while a two-transmitter receiver records (a meter per mic). */
     val twoMics: com.ridetrack.app.moments.TwoMicLevels? = null,

@@ -196,14 +196,21 @@ private val PHONE_MIC_BLUE = Color(0xFF60A5FA)
 @Composable
 private fun VoiceMeter(data: HudData, c: HudColors) {
     val level = data.micLevelDb
+    val share = data.voiceShare
     fun frac(db: Float) = ((db - METER_MIN_DB) / (METER_MAX_DB - METER_MIN_DB)).coerceIn(0f, 1f)
-    val fill = level?.let(::frac) ?: 0f
-    val tick = frac(data.voiceMarginDb)
+    // While a ride listens, the bar is the voice gate's own check: the share of the last second
+    // that sounded like talking, with the mark where it starts (or keeps) filming.
+    val fill = share?.coerceIn(0f, 1f) ?: level?.let(::frac) ?: 0f
+    val tick = if (share != null) data.voiceShareNeeded else frac(data.voiceMarginDb)
     // Loud enough but not voice-like: say so, rather than a bar past the mark that does nothing.
-    val blocked = !data.speaking && !data.voiceLike && level != null && level >= data.voiceMarginDb
+    val blocked = share == null && !data.speaking && !data.voiceLike && level != null && level >= data.voiceMarginDb
     val color = when { data.speaking -> DarkPalette.primary; blocked -> Color(0xFFFBBF24); else -> c.muted }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) {
-        contentDescription = if (level == null) "Mic off" else "Mic ${level.toInt()} dB above background, films at ${data.voiceMarginDb.toInt()} dB" + if (blocked) ", but it doesn't sound like a voice" else ""
+        contentDescription = when {
+            share != null -> "Mic: ${(share * 100).toInt()} percent of the last second sounded like talking, films at ${(data.voiceShareNeeded * 100).toInt()} percent"
+            level == null -> "Mic off"
+            else -> "Mic ${level.toInt()} dB above background, films at ${data.voiceMarginDb.toInt()} dB" + if (blocked) ", but it doesn't sound like a voice" else ""
+        }
     }) {
         Text(if (blocked) "NOT VOICE" else "MIC", style = hudLabel, color = color)
         Spacer(Modifier.width(6.dp))

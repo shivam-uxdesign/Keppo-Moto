@@ -8,6 +8,7 @@ import com.ridetrack.app.moments.exportName
 import com.ridetrack.app.moments.withWhy
 import com.ridetrack.telemetry.model.RideEventType
 import com.ridetrack.telemetry.moments.SpeechGate
+import com.ridetrack.telemetry.moments.VoiceGate
 import java.io.File
 import java.time.ZoneOffset
 import kotlin.test.Test
@@ -78,4 +79,19 @@ class MomentWhyTest {
         assertEquals("07-09-52 VOICE+ENGINE_REV", clip(linkedSetOf(RideEventType.VOICE, RideEventType.ENGINE_REV)).exportName(ZoneOffset.UTC))
         assertEquals("07-09-52 MANUAL", clip(emptySet(), MomentSource.MANUAL).exportName(ZoneOffset.UTC))
     }
+
+    @Test
+    fun theVoiceGateSaysCrispOrVoiceAndKeepsItsNumbers() {
+        val crisp = MomentWhy.voice(VoiceGate.Heard(setOf(VoiceGate.Rule.CRISP), 0.1f, -6.5f, -8f), 80f, 1f)
+        assertEquals(MomentWhy.Starter.VOICE_CRISP, crisp.starter)
+        val m = clip(setOf(RideEventType.VOICE), why = crisp)
+        assertEquals("Your voice · crisp on the helmet mic · 80 km/h", MomentWhy.line(m, "80 km/h"))
+        assertEquals("voice", MomentWhy.key(m))
+        assertEquals(crisp, MomentWhy.decode(MomentWhy.encode(crisp)))
+        assertEquals(true, crisp.heard)
+        assertEquals(true, crisp.numbers().contains("crisp -6.5 dB · bar -8.0 dB"))
+        val voice = MomentWhy.voice(VoiceGate.Heard(setOf(VoiceGate.Rule.VOICE, VoiceGate.Rule.CRISP), 0.9f, -3f, -6f), 5f, 0f)
+        assertEquals("Your voice · clearly heard", MomentWhy.line(clip(setOf(RideEventType.VOICE), why = voice), null))
+    }
 }
+

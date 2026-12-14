@@ -33,8 +33,11 @@ class AudioEncoder(
     private val buffer: RollingBuffer,
     private val device: AudioDeviceInfo? = null,
     private val onHeadsetLost: () -> Unit = {},
-    /** Each chunk: (wall time, dBFS in the voice range, chunk length in ms, voice probability 0..1). */
-    private val onLevel: ((Long, Float, Long, Float) -> Unit)? = null,
+    /**
+     * Each chunk: (wall time, dBFS in the voice range, chunk length in ms, voice probability 0..1,
+     * the voice mic's whole-band level and its 1–4 kHz level, dBFS: how crisp it sounds, see VoiceGate).
+     */
+    private val onLevel: ((Long, Float, Long, Float, Float, Float) -> Unit)? = null,
     /** Silero, for "Film when I speak"; null = no voice check (probability reads 1). */
     private val vad: SileroVad? = null,
     /**
@@ -273,12 +276,9 @@ class AudioEncoder(
         }
         onLevel?.let { report ->
             val at = c.at
-            report(at, voiceBand.levelDb(samples) { i -> v[i] / 32768.0 }, samples * 1000L / SAMPLE_RATE, voice(v, samples))
-            var highDb = Float.NaN
-            onHigh?.let { high ->
-                highDb = voiceHigh.levelDb(samples) { i -> v[i] / 32768.0 }
-                high(at, highDb, if (twoDifferent) lastEngineHigh else null)
-            }
+            val highDb = voiceHigh.levelDb(samples) { i -> v[i] / 32768.0 }
+            report(at, voiceBand.levelDb(samples) { i -> v[i] / 32768.0 }, samples * 1000L / SAMPLE_RATE, voice(v, samples), wholeDb(v, samples), highDb)
+            onHigh?.let { high -> high(at, highDb, if (twoDifferent) lastEngineHigh else null) }
             var clipped = 0
             onClipping?.let { clip ->
                 clipped = clipWatch.count({ i -> v[i] }, samples)
@@ -295,6 +295,13 @@ class AudioEncoder(
     }
 
     private val clipWatch = com.ridetrack.telemetry.moments.ClipWatch()
+
+    /** The voice mic's whole-band level (dBFS), measured as the two-mic split measures each side. */
+    private fun wholeDb(v: ShortArray, samples: Int): Float {
+        var sum = 0.0
+        for (i in 0 until samples) sum += v[i].toDouble() * v[i]
+        return com.ridetrack.telemetry.moments.TwoMics.db(sum, samples)
+    }
 
     /** Each mic's peak, average, full-scale samples and clipping events, second by second (for each clip's sound check). */
     val voiceLevels = com.ridetrack.telemetry.moments.MicLevels()

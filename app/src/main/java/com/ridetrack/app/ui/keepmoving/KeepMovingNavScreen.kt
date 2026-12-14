@@ -308,8 +308,9 @@ private fun StatusChip(icon: ImageVector?, text: String, fg: Color, bg: Color) {
 private fun MicBars(d: HudData?) {
     val hears = d?.speaking == true
     val micLevel = d?.micLevelDb
-    val micFill = micLevel?.let { ((it - 0f) / 24f).coerceIn(0f, 1f) } ?: 0f
-    val tick = d?.let { (it.voiceMarginDb / 24f).coerceIn(0f, 1f) }
+    val share = d?.voiceShare
+    val micFill = share?.coerceIn(0f, 1f) ?: micLevel?.let { ((it - 0f) / 24f).coerceIn(0f, 1f) } ?: 0f
+    val tick = d?.let { if (share != null) it.voiceShareNeeded else (it.voiceMarginDb / 24f).coerceIn(0f, 1f) }
     val two = d?.twoMics
     fun dbfs(db: Float) = ((db + 60f) / 60f).coerceIn(0f, 1f)
     val mono = two?.kind == TwoMicKind.MONO

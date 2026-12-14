@@ -36,4 +36,12 @@ class EngineRevsTest {
         val two = drone + List(10) { -14f } + List(100) { -30f } + List(10) { -14f } + drone
         assertEquals(1, run(two).size)
     }
+
+    @Test
+    fun `a call's silence isn't learned, so the engine after it is no rev`() {
+        val drone = List(200) { -30f }
+        // A call holds the mic: the receiver sends silence for 30 s, then the engine is back.
+        val call = List(600) { -96f }
+        assertTrue(run(drone + call + drone).isEmpty())
+    }
 }

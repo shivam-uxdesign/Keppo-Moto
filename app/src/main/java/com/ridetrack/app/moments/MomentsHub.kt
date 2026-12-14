@@ -236,7 +236,7 @@ class MomentsHub {
             liftResetPending = false
             twoMicLift.reset()
         }
-        val l = if (kind == TwoMicKind.TWO) twoMicLift.onLevels(System.currentTimeMillis(), voiceDb, engineDb) else null
+        val l = if (kind == TwoMicKind.TWO && voiceDb > com.ridetrack.telemetry.moments.VoiceGate.SILENT_DB) twoMicLift.onLevels(System.currentTimeMillis(), voiceDb, engineDb) else null
         lift = if (_voiceOnEngineSide.value) null else l
     }
 
@@ -263,6 +263,9 @@ class MomentsHub {
     private var highPeak: Float? = null
     private var highLiftPeak: Float? = null
     fun reportHigh(timeMillis: Long, voiceDb: Float, engineDb: Float?) = synchronized(highBackground) {
+        // A silent mic (a call has it, the receiver dropped out) teaches nothing: after it, the
+        // usual level would sit far too low and everything would stand out.
+        if (voiceDb <= com.ridetrack.telemetry.moments.VoiceGate.SILENT_DB) return@synchronized
         val bg = if (_speaking.value) highBackground.current else highBackground.onLevel(timeMillis, voiceDb)
         highPeak = maxOf(highPeak ?: -99f, voiceDb - bg)
         latestHighLift = engineDb?.let { e -> highLift.onLevels(timeMillis, voiceDb, e).also { highLiftPeak = maxOf(highLiftPeak ?: -99f, it) } }
@@ -380,11 +383,15 @@ class MomentsHub {
     fun drainEngine(): List<Triple<Long, Float, Long>> = synchronized(engine) { engine.toList().also { engine.clear() } }
 
     /** From the audio thread: one chunk's level. The session drains them for speech detection. */
-    fun reportLevel(timeMillis: Long, levelDb: Float, chunkMillis: Long, voice: Float) {
+    fun reportLevel(timeMillis: Long, levelDb: Float, chunkMillis: Long, voice: Float, wholeDb: Float = 0f, highDb: Float = Float.NaN) {
+        val silent = wholeDb <= com.ridetrack.telemetry.moments.VoiceGate.SILENT_DB
+        val crisp = if (highDb.isNaN()) null else com.ridetrack.telemetry.moments.VoiceGate.crispDb(highDb, wholeDb)
         val chunk = synchronized(levels) {
-            val bg = if (_speaking.value) background.current else background.onLevel(timeMillis, levelDb)
+            // Not learned while talking, nor from a silent mic (a call's silence would make the
+            // ride's sound look loud for a while after it).
+            val bg = if (_speaking.value || silent) background.current else background.onLevel(timeMillis, levelDb)
             val two = _twoMics.value?.kind != TwoMicKind.MONO && !_voiceOnEngineSide.value
-            VoiceChunk(timeMillis, levelDb, bg, chunkMillis, voice, lift.takeIf { two }, latestHighLift.takeIf { two }).also {
+            VoiceChunk(timeMillis, levelDb, bg, chunkMillis, voice, lift.takeIf { two }, latestHighLift.takeIf { two }, wholeDb, crisp).also {
                 levels += it
                 if (levels.size > MAX_LEVELS) levels.subList(0, levels.size - MAX_LEVELS).clear()
             }
@@ -423,6 +430,8 @@ class MomentsHub {
     @Volatile var marginDb: Float = 0f
     @Volatile var liftMinDb: Float = com.ridetrack.telemetry.moments.VoiceInWind.LIFT_DB
     @Volatile var liftAllowed: Boolean = true
+    /** The rider's sensitivity as a shift of the crisp bar (VoiceGate), for the trace's rules column. */
+    @Volatile var crispShiftDb: Float = 0f
 
     /** From the audio thread, after the chunk's other reports: one row of the voice trace. */
     fun reportTrace(a: TraceAudio) {
@@ -430,11 +439,8 @@ class MomentsHub {
         val chunk = synchronized(levels) { levels.lastOrNull() } ?: lastTraced
         lastTraced = chunk
         val rules = chunk?.let { c ->
-            val wind = com.ridetrack.telemetry.moments.VoiceInWind.wind(c.backgroundDb, speedKmh)
-            com.ridetrack.telemetry.moments.SpeechGate.rules(
-                c.aboveDb, com.ridetrack.telemetry.moments.VoiceInWind.margin(marginDb, wind), c.voice,
-                com.ridetrack.telemetry.moments.VoiceInWind.voiceMin(wind), c.liftDb?.takeIf { liftAllowed }, c.highLiftDb, liftMinDb, highMinDb, speedKmh,
-            ).joinToString("+") { it.key }
+            val bar = com.ridetrack.telemetry.moments.VoiceGate.barDb(speedKmh) + crispShiftDb
+            com.ridetrack.telemetry.moments.VoiceGate.rules(c.voice, c.crispDb, bar, c.wholeDb).joinToString("+") { it.key }
         }.orEmpty()
         t.row(a, chunk, speedKmh, _wind.value, engineVoice, _twoMics.value?.kind, _speaking.value, rules)
     }
@@ -468,6 +474,13 @@ class MomentsHub {
     val speaking: StateFlow<Boolean> = _speaking.asStateFlow()
     fun setSpeaking(on: Boolean) {
         _speaking.value = on
+    }
+
+    private val _voiceShare = MutableStateFlow(VoiceShare(0f, 0.6f))
+    /** How much of the last second the voice gate counted, and the share it needs now (the HUD meter). */
+    val voiceShare: StateFlow<VoiceShare> = _voiceShare.asStateFlow()
+    fun setVoiceShare(share: Float, needed: Float) {
+        _voiceShare.value = VoiceShare(share, needed)
     }
 
     fun setLowQuality(on: Boolean) {
@@ -512,6 +525,7 @@ class MomentsHub {
         _state.value = MomentState()
         clearLevel()
         _speaking.value = false
+        _voiceShare.value = VoiceShare(0f, 0.6f)
         _live.value = null
         _viewfinder.value = null
         pendingTypes = emptySet()
@@ -553,6 +567,21 @@ data class TwoMicLevels(val voiceDb: Float, val engineDb: Float, val kind: TwoMi
  * One audio chunk: its level in the voice range and the background then (dBFS), how voice-like
  * it is (0..1), and with two mics how much the helmet mic stands out from the engine mic ([liftDb]).
  */
-data class VoiceChunk(val timeMillis: Long, val levelDb: Float, val backgroundDb: Float, val chunkMillis: Long, val voice: Float = 1f, val liftDb: Float? = null, val highLiftDb: Float? = null) {
+/** The voice gate's share of the last second counted as talking (0..1), and the share that starts or keeps a video. */
+data class VoiceShare(val share: Float, val needed: Float)
+
+data class VoiceChunk(
+    val timeMillis: Long,
+    val levelDb: Float,
+    val backgroundDb: Float,
+    val chunkMillis: Long,
+    val voice: Float = 1f,
+    val liftDb: Float? = null,
+    val highLiftDb: Float? = null,
+    /** The helmet mic's whole-band level (dBFS); at or under VoiceGate.SILENT_DB it heard nothing. */
+    val wholeDb: Float = 0f,
+    /** How crisp the helmet mic sounds: its 1–4 kHz level minus its whole band (dB); null when silent. */
+    val crispDb: Float? = null,
+) {
     val aboveDb: Float get() = levelDb - backgroundDb
 }

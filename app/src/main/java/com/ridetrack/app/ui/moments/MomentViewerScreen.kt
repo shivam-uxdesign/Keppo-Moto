@@ -48,6 +48,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -425,6 +426,9 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                     }
                 }
 
+                // When you talked: marked by hand while it plays, to check the voice start against.
+                if (clip) TalkMarker(current, positionMs, durationMs) { ms -> player.seekTo(ms); positionMs = ms; if (hasEngine) engineSync.follow(enginePlayer, ms) }
+
                 // What you said: cleaned to read, or word for word; tap to write or fix it.
                 if (clip) {
                     var writing by remember(current.id) { mutableStateOf(false) }
@@ -561,6 +565,85 @@ private const val POSITION_TICK_MS = 100L
 private const val ENGINE_UNDER_VOICE = 0.4f
 
 /** Which of a two-mic clip's mics to hear. */
+/**
+ * "When you talked": tap Start as talking (or singing, laughing) begins and End as it stops,
+ * while the clip plays. The marks sit on a strip under the buttons, are saved next to the clip
+ * and go in the ride export, so the voice start can be scored against what really happened.
+ */
+@Composable
+private fun TalkMarker(m: Moment, positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var marks by remember(m.id) { mutableStateOf<List<com.ridetrack.app.moments.TalkMarks.Span>>(emptyList()) }
+    var from by remember(m.id) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(m.id) { marks = withContext(Dispatchers.IO) { com.ridetrack.app.moments.TalkMarks.read(m.file) } }
+    fun save(new: List<com.ridetrack.app.moments.TalkMarks.Span>) {
+        marks = new
+        scope.launch(Dispatchers.IO) { runCatching { com.ridetrack.app.moments.TalkMarks.write(m.file, new) } }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("WHEN YOU TALKED", style = RtType.label, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
+        val start = from
+        if (start != null) {
+            Pill("Cancel", false) { from = null }
+            Spacer(Modifier.width(6.dp))
+        }
+        Pill(if (start == null) "Start talking" else "End · from ${Format.clock(start)}", start != null) {
+            if (start == null) {
+                from = positionMs
+            } else {
+                save(com.ridetrack.app.moments.TalkMarks.add(marks, start, positionMs))
+                from = null
+            }
+        }
+    }
+    // The strip: the marked talking in the accent colour, the playhead in white.
+    val total = durationMs.coerceAtLeast(1)
+    val accent = RtColors.Primary
+    val pending = from
+    androidx.compose.foundation.Canvas(
+        Modifier.fillMaxWidth().height(10.dp).semantics {
+            contentDescription = "Talking marked: ${marks.size} parts, ${Format.clock(com.ridetrack.app.moments.TalkMarks.total(marks))} in all"
+        },
+    ) {
+        val w = size.width
+        drawRect(Color.White.copy(alpha = 0.12f))
+        marks.forEach { sp ->
+            val x0 = w * sp.startMs / total
+            val x1 = w * sp.endMs / total
+            drawRect(accent, topLeft = androidx.compose.ui.geometry.Offset(x0, 0f), size = androidx.compose.ui.geometry.Size((x1 - x0).coerceAtLeast(2f), size.height))
+        }
+        if (pending != null) {
+            val x0 = w * minOf(pending, positionMs) / total
+            val x1 = w * maxOf(pending, positionMs) / total
+            drawRect(accent.copy(alpha = 0.45f), topLeft = androidx.compose.ui.geometry.Offset(x0, 0f), size = androidx.compose.ui.geometry.Size((x1 - x0).coerceAtLeast(2f), size.height))
+        }
+        val x = (w * positionMs / total).coerceIn(0f, w - 2f)
+        drawRect(Color.White, topLeft = androidx.compose.ui.geometry.Offset(x, 0f), size = androidx.compose.ui.geometry.Size(2f, size.height))
+    }
+    if (marks.isEmpty() && pending == null) {
+        Text("Tap Start talking as you begin talking, singing or laughing, and End as you stop. Goes in the ride export.", style = RtType.caption, color = RtColors.TextSecondary)
+    } else if (marks.isNotEmpty()) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            marks.forEach { sp ->
+                Row(
+                    Modifier.background(RtColors.Primary.copy(alpha = 0.15f), RoundedCornerShape(50)).padding(start = 10.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${Format.clock(sp.startMs)}–${Format.clock(sp.endMs)}",
+                        style = RtType.caption, color = RtColors.TextPrimary,
+                        modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Play from here") { onSeek(sp.startMs) }.padding(vertical = 6.dp),
+                    )
+                    Text(
+                        "✕", style = RtType.caption, color = RtColors.TextSecondary,
+                        modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Remove this mark") { save(com.ridetrack.app.moments.TalkMarks.remove(marks, sp)) }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 private enum class Listen(val label: String) { VOICE("Your voice"), ENGINE("Engine"), BOTH("Both") }
 
 /** One number at the frame on screen: label over value. */

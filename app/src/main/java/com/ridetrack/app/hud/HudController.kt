@@ -275,6 +275,8 @@ class HudController(
             },
             voiceMarginDb = VoiceInWind.margin(voice.value.second.marginDb, moments.wind.value),
             speaking = moments.speaking.value,
+            voiceShare = moments.voiceShare.value.share,
+            voiceShareNeeded = moments.voiceShare.value.needed,
             voiceLike = moments.voiceLike.value,
             twoMics = moments.twoMics.value,
             micsSwapped = moments.micSwapBanner.value,

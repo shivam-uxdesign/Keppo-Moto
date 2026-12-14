@@ -623,14 +623,15 @@ private fun VoiceLevel(sensitivity: VoiceSensitivity, mic: String?, rideActive: 
     val canListen = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     DisposableEffect(rideActive, mic, canListen) {
         val background = BackgroundLevel()
-        val gate = SpeechGate()
+        val gate = com.ridetrack.telemetry.moments.VoiceGate()
         val vad = if (!rideActive && canListen) SileroVad.load(context) else null
         val meter = if (!rideActive && canListen) {
             runCatching {
                 val device = Microphones.resolve(context, MicChoice.decode(mic))
-                AudioEncoder(context, RollingBuffer(2_000_000L), device, vad = vad, onLevel = { t, db, len, voice ->
+                AudioEncoder(context, RollingBuffer(2_000_000L), device, vad = vad, onLevel = { t, db, len, voice, whole, high ->
                     val above = db - background.onLevel(t, db)
-                    localSpeaking = gate.onLevel(t, above, len, margin, voice)
+                    // The same check as on a ride, as if stopped (no speed off the bike).
+                    localSpeaking = gate.onLevel(t, len, voice, com.ridetrack.telemetry.moments.VoiceGate.crispDb(high, whole), whole, null)
                     localLevel = above
                 })
             }.getOrNull()

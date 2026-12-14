@@ -23,6 +23,15 @@ class EngineRevs(
 
     /** One chunk of the engine mic: its level (dBFS) at [timeMillis]. Returns a rev when one has just held long enough. */
     fun onLevel(timeMillis: Long, levelDb: Float, chunkMillis: Long): RideEvent? {
+        // A silent mic (a call has it, the receiver dropped out) isn't the engine going quiet:
+        // learning it made the engine's usual sound read +50…66 dB when the call ended, a "rev"
+        // every 15 s for a minute (14 Dec: 7 false clips after two calls). Start afresh after it.
+        if (levelDb <= SILENT_DB) {
+            background = null
+            aboveSince = null
+            peak = 0f
+            return null
+        }
         val bg = background ?: levelDb.also { background = it }
         val above = levelDb - bg
         // The engine's usual level follows slowly (about 5 s), and not up into a rev.
@@ -39,5 +48,10 @@ class EngineRevs(
         lastEvent = timeMillis
         aboveSince = null
         return RideEvent(RideEventType.ENGINE_REV, since, null, null, null, peak.toDouble())
+    }
+
+    private companion object {
+        /** At or under this the engine mic hears nothing at all. */
+        const val SILENT_DB = -80f
     }
 }

@@ -79,6 +79,7 @@ object ExportShare {
                             if (runCatching { com.ridetrack.app.transcribe.ClipAudio.extract(m.file, voice) }.getOrDefault(false)) putFile("$stem voice.m4a", voice)
                             voice.delete()
                             if (m.engineFile.isFile) putFile("$stem engine.m4a", m.engineFile)
+                            com.ridetrack.app.moments.TalkMarks.file(m.file).takeIf { it.isFile }?.let { putFile("$stem talk.csv", it) }
                             index.append(indexRow(stem.substringAfterLast('/'), m))
                         }
                         if (index.length > INDEX_HEADER.length) put("${folder}audio/index.csv", index.toString())
@@ -125,6 +126,11 @@ object ExportShare {
 
     private fun json(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
 
+    private fun talkJson(m: Moment): String =
+        com.ridetrack.app.moments.TalkMarks.read(m.file).joinToString(", ", "[", "]") {
+            "{\"startMs\": ${it.startMs}, \"endMs\": ${it.endMs}, \"start\": \"${java.time.Instant.ofEpochMilli(m.videoStartMillis + it.startMs)}\", \"end\": \"${java.time.Instant.ofEpochMilli(m.videoStartMillis + it.endMs)}\"}"
+        }
+
     private fun momentsJson(list: List<Moment>): String = list.joinToString(",\n", "[\n", "\n]\n") { m ->
         "  {\"kind\": \"${m.kind}\", \"types\": \"${m.types.joinToString("+")}\", \"time\": \"${java.time.Instant.ofEpochMilli(m.timeMillis)}\", " +
             // When the video's first frame was filmed (the audio files start there too); null for photos and older clips.
@@ -135,7 +141,9 @@ object ExportShare {
             "\"name\": \"${json(m.exportName())}\", \"trigger\": \"${json(com.ridetrack.app.moments.MomentWhy.key(m))}\", " +
             "\"why\": ${com.ridetrack.app.moments.MomentWhy.line(m, null)?.let { "\"${json(it)}\"" } ?: "null"}, " +
             "\"numbers\": \"${json(com.ridetrack.app.moments.MomentWhy.of(m).numbers())}\", " +
-            "\"engineTrack\": ${m.engineFile.isFile}, \"oneMic\": ${m.why?.oneMic?.let { "\"${json(it)}\"" } ?: "null"}, " +
+            "\"engineTrack\": ${m.engineFile.isFile}, " +
+            // Where the rider marked talking (from the clip's first frame, and as ride time).
+            "\"talk\": ${talkJson(m)}, \"oneMic\": ${m.why?.oneMic?.let { "\"${json(it)}\"" } ?: "null"}, " +
             // Both cameras: the other camera's file and how it lines up (its frame at clip time t is at t - offset).
             "\"pair\": ${if (m.hasPair) com.ridetrack.app.moments.DualPair.read(m.file, m.camera)?.let { "{\"camera\": \"${it.camera}\", \"file\": \"${m.pairFile.name}\", \"offsetMs\": ${it.offsetMillis}}" } ?: "null" else "null"}}"
     }

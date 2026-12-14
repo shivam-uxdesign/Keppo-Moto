@@ -126,12 +126,18 @@ data class MomentSettings(
  * overall ([liftDb]) and in the voice's crisp band ([highDb]). The middle step (stored as STRICT,
  * the old default) is what was measured on the 20 Oct ride.
  */
-enum class VoiceSensitivity(val label: String, val marginDb: Float, val liftDb: Float, val highDb: Float) {
-    MOST("Most sensitive", 10f, 4f, 2f),
-    NORMAL("Sensitive", 12f, 5f, 2.5f),
-    STRICT("Balanced", 16f, 6f, 3f),
-    STRICTER("Strict", 18f, 7f, 5f),
-    STRICTEST("Strictest", 20f, 8f, 7f),
+/**
+ * How readily "Film when I speak" hears the rider. [crispShiftDb] moves the voice gate's crisp bar
+ * (VoiceGate; negative = hears more): Strictest is the bar measured on the rider's own rides, the
+ * others hear a little more. [marginDb], [liftDb] and [highDb] are the older loudness and two-mic
+ * checks, now only logged and shown.
+ */
+enum class VoiceSensitivity(val label: String, val marginDb: Float, val liftDb: Float, val highDb: Float, val crispShiftDb: Float) {
+    MOST("Most sensitive", 10f, 4f, 2f, -2f),
+    NORMAL("Sensitive", 12f, 5f, 2.5f, -1.5f),
+    STRICT("Balanced", 16f, 6f, 3f, -1f),
+    STRICTER("Strict", 18f, 7f, 5f, -0.5f),
+    STRICTEST("Strictest", 20f, 8f, 7f, 0f),
     ;
 
     companion object {
