@@ -778,6 +778,11 @@ class StudioViewModel(
 
     private var camsJob: kotlinx.coroutines.Job? = null
 
+    init {
+        // A clip's both-camera picture made in the background: the preview plays it from now on.
+        engine.onDualMade = { refreshPreview() }
+    }
+
     /** Pieces laid out their own way: their pictures made in the background, then the preview plays them. */
     private fun makeCams(plan: StudioPlan) {
         if (StudioCams.wanted(plan).isEmpty()) return

@@ -20,6 +20,16 @@ object StudioCams {
     fun uriFor(files: Map<String, Uri>, cs: ClipSegment): Uri? =
         cs.cams?.let { files[key(cs.bit.momentId, it)] } ?: files[cs.bit.momentId] ?: cs.bit.source?.let(Uri::parse)
 
+    /**
+     * Piece [cs] (filmed from both cameras) has its picture made: its own layout's, or the
+     * moment's (`<clip>.dual.mp4`) when it has none. Until then the preview shows the cameras live.
+     */
+    fun ready(files: Map<String, Uri>, cs: ClipSegment): Boolean =
+        if (cs.cams != null) files.containsKey(key(cs.bit.momentId, cs.cams))
+        else files[cs.bit.momentId]?.lastPathSegment?.let { DUAL_MADE.containsMatchIn(it) } == true
+
+    private val DUAL_MADE = Regex("""\.dual\.(mp4|jpg)$""")
+
     /** Piece [i] laid out as [layout]. */
     fun set(p: StudioPlan, i: Int, layout: DualLayout): StudioPlan {
         val cs = p.segments.getOrNull(i) as? ClipSegment ?: return p

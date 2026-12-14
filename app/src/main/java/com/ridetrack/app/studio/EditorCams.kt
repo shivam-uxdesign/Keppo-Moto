@@ -36,7 +36,7 @@ internal fun mainCameraOf(main: File): String = if (DualPair.read(main, null)?.c
  * otherwise). Drag the line, a half or the pop-up as in the viewer; every change to [onChange].
  */
 @Composable
-internal fun CamsLive(main: File, cs: ClipSegment, segStart: Long, layout: DualLayout, pos: () -> Long, edit: Player, onChange: (DualLayout) -> Unit, modifier: Modifier = Modifier) {
+internal fun CamsLive(main: File, cs: ClipSegment, segStart: Long, layout: DualLayout, pos: () -> Long, edit: Player, onChange: (DualLayout) -> Unit, modifier: Modifier = Modifier, editable: Boolean = true) {
     val context = LocalContext.current
     val clip = main.extension.equals("mp4", true)
     val mainCam = remember(main) { mainCameraOf(main) }
@@ -44,7 +44,7 @@ internal fun CamsLive(main: File, cs: ClipSegment, segStart: Long, layout: DualL
     val pairFile = remember(main) { DualPair.file(main, clip) }
     val otherCam = info?.camera ?: if (mainCam == "back") "front" else "back"
     if (!clip) {
-        DualFrame(layout, mapOf(mainCam to DualSource.Still(main), otherCam to DualSource.Still(pairFile)), modifier.fillMaxSize(), editable = true, onChange = onChange)
+        DualFrame(layout, mapOf(mainCam to DualSource.Still(main), otherCam to DualSource.Still(pairFile)), modifier.fillMaxSize(), editable = editable, onChange = onChange)
         return
     }
     val players = remember(main) {
@@ -83,7 +83,7 @@ internal fun CamsLive(main: File, cs: ClipSegment, segStart: Long, layout: DualL
         layout,
         mapOf(mainCam to DualSource.Video(players[0]), otherCam to DualSource.Video(players[1])),
         modifier.fillMaxSize(),
-        editable = true,
+        editable = editable,
         onChange = onChange,
     )
 }

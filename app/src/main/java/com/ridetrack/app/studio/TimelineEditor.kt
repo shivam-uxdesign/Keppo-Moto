@@ -904,6 +904,24 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(Looks.matrix(plan.vibe, cs?.color, s.options.filter, s.options.filterAmount))),
                         )
                     }
+                    // Both cameras, while the piece's picture is still being made: the two cameras
+                    // live in its layout, so the preview shows them straight away (the made picture
+                    // takes over once ready; speed curves, crop and cutout show then).
+                    val camsWait by remember(plan, files, duals) {
+                        derivedStateOf(structuralEqualityPolicy()) {
+                            val (k, _) = TimelineEdits.at(plan, pos)
+                            (plan.segments.getOrNull(k) as? ClipSegment)?.takeIf { !it.tail && it.reverse == null && it.bit.momentId in duals && !StudioCams.ready(files, it) }?.let { k to it }
+                        }
+                    }
+                    if (clipTab != ClipTab.CAMS) camsWait?.let { (k, wc) ->
+                        val main = remember(wc.bit.momentId) { vm.momentFile(wc.bit.momentId) }
+                        if (main != null) {
+                            val base = remember(wc.bit.momentId) { com.ridetrack.app.moments.DualLayout.read(main) }
+                            androidx.compose.runtime.key(wc.bit.momentId) {
+                                CamsLive(main, wc, plan.startOf(k), wc.cams ?: base, { pos }, active, onChange = {}, editable = false)
+                            }
+                        }
+                    }
                     }
                     }
                 }

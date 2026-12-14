@@ -98,7 +98,13 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
         refreshBits()
         // Both cameras: each such clip made into one picture in its layout, ready for the preview.
         clips.filter { DualRender.hasPair(it.file) && !DualRender.isFresh(it.file) }.takeIf { it.isNotEmpty() }?.let { duals ->
-            c.appScope.launch { duals.forEach { m -> runCatching { DualRender.make(c.appContext, m.file) } } }
+            c.appScope.launch {
+                duals.forEach { m ->
+                    runCatching { DualRender.make(c.appContext, m.file) }
+                        .onSuccess { onDualMade?.invoke() }
+                        .onFailure { e -> c.errors.record("Studio both cameras", "Couldn't put a clip's two cameras together", e) }
+                }
+            }
         }
         return null
     }
@@ -190,8 +196,13 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
     /** Makes the pictures [plan]'s own layouts need, one at a time; how many were made now. */
     suspend fun makeCams(plan: StudioPlan): Int = StudioCams.wanted(plan).count { (id, layout) ->
         val main = momentFile(id)?.takeIf { DualRender.hasPair(it) && !DualRender.isFresh(it, layout) } ?: return@count false
-        runCatching { DualRender.make(c.appContext, main, layout) }.isSuccess
+        runCatching { DualRender.make(c.appContext, main, layout) }
+            .onFailure { e -> if (e !is kotlinx.coroutines.CancellationException) c.errors.record("Studio both cameras", "Couldn't make a clip's camera layout", e) }
+            .getOrNull() != null
     }
+
+    /** A clip's both-camera picture was made in the background (the preview can play it now). */
+    var onDualMade: (() -> Unit)? = null
 
     /** km/h at [wall]; -1 when there's no speed for that moment (a gap in GPS): no badge then. */
     fun speedAt(wall: Long): Int = StudioNumbers.speedAt(samples, wall)
