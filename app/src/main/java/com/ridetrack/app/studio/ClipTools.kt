@@ -117,26 +117,58 @@ object ClipTools {
         val b = keys.indexOfFirst { it.atMs >= localMs }
         val k1 = keys[b - 1]
         val k2 = keys[b]
-        val f = (localMs - k1.atMs).toFloat() / (k2.atMs - k1.atMs).coerceAtLeast(1)
-        val e = f * f * (3 - 2 * f)
-        return FrameKey(localMs, k1.zoom + (k2.zoom - k1.zoom) * e, k1.x + (k2.x - k1.x) * e, k1.y + (k2.y - k1.y) * e)
+        val e = k1.ease.of((localMs - k1.atMs).toFloat() / (k2.atMs - k1.atMs).coerceAtLeast(1))
+        return FrameKey(localMs, k1.zoom + (k2.zoom - k1.zoom) * e, k1.x + (k2.x - k1.x) * e, k1.y + (k2.y - k1.y) * e, k1.ease)
     }
 
     /**
      * Zooms by [dZoom] and pans by [dx], [dy] at [localMs] (a key there; the first key change also
      * holds the start where it was, so it moves from there).
      */
-    fun reframe(plan: StudioPlan, i: Int, localMs: Long, dZoom: Float = 0f, dx: Float = 0f, dy: Float = 0f, fixed: Boolean = false): StudioPlan {
+    fun reframe(plan: StudioPlan, i: Int, localMs: Long, dZoom: Float = 0f, dx: Float = 0f, dy: Float = 0f, fixed: Boolean = false, byHand: Boolean = false): StudioPlan {
         val s = clip(plan, i) ?: return plan
         val t = localMs.coerceIn(0, s.durMs)
         val here = frameAt(s, t)
-        // A fixed crop may make the video smaller than the picture (it then sits on dark).
-        val k = FrameKey(t, (here.zoom + dZoom).coerceIn(if (fixed) MIN_ZOOM else 1f, 3f), (here.x + dx).coerceIn(-1f, 1f), (here.y + dy).coerceIn(-1f, 1f))
+        // A crop by hand may make the video smaller than the picture (it then sits on dark).
+        val k = FrameKey(t, (here.zoom + dZoom).coerceIn(if (fixed || byHand) MIN_ZOOM else 1f, 3f), (here.x + dx).coerceIn(-1f, 1f), (here.y + dy).coerceIn(-1f, 1f))
         // A crop (no move): one key for the whole clip.
         if (fixed || s.frame.isEmpty() && t < 100) return with(plan, i, s.copy(frame = listOf(k.copy(atMs = 0))))
         val start = if (s.frame.isEmpty()) listOf(FrameKey(0)) else emptyList()
-        val keys = (s.frame + start).filter { abs(it.atMs - t) > 100 } + k
+        val near = s.frame.firstOrNull { abs(it.atMs - t) <= 100 }
+        val keys = (s.frame + start).filter { abs(it.atMs - t) > 100 } + k.copy(atMs = near?.atMs ?: t, ease = near?.ease ?: Ease.SMOOTH)
         return with(plan, i, s.copy(frame = keys.sortedBy { it.atMs }))
+    }
+
+    /** The crop moves: a point at [localMs] where it is now (the first also keeps the start). */
+    fun addFramePoint(plan: StudioPlan, i: Int, localMs: Long): StudioPlan {
+        val s = clip(plan, i) ?: return plan
+        val t = localMs.coerceIn(0, s.durMs)
+        val here = frameAt(s, t)
+        val start = if (s.frame.isEmpty()) listOf(FrameKey(0)) else if (s.frame.size == 1) listOf(s.frame.first().copy(atMs = 0)) else emptyList()
+        val keys = (s.frame.drop(if (s.frame.size == 1) 1 else 0) + start).filter { abs(it.atMs - t) > 100 } + here.copy(atMs = t)
+        return with(plan, i, s.copy(frame = keys.sortedBy { it.atMs }))
+    }
+
+    /** The crop moves between points ([frame] has more than one). */
+    fun moving(s: ClipSegment): Boolean = s.frame.size > 1
+
+    /** Takes out crop point [k]; the one left is the crop for the whole clip. */
+    fun removeFramePoint(plan: StudioPlan, i: Int, k: Int): StudioPlan {
+        val s = clip(plan, i) ?: return plan
+        val rest = s.frame.filterIndexed { j, _ -> j != k }
+        return with(plan, i, s.copy(frame = rest.singleOrNull()?.let { listOf(it.copy(atMs = 0)) } ?: rest))
+    }
+
+    /** No more moving: the crop stays as at the first point. */
+    fun clearFramePoints(plan: StudioPlan, i: Int): StudioPlan {
+        val s = clip(plan, i) ?: return plan
+        return with(plan, i, s.copy(frame = s.frame.firstOrNull()?.let { listOf(it.copy(atMs = 0)) }.orEmpty()))
+    }
+
+    /** How the crop moves on from the point at [localMs]. */
+    fun easeFrame(plan: StudioPlan, i: Int, localMs: Long, ease: Ease): StudioPlan {
+        val s = clip(plan, i) ?: return plan
+        return with(plan, i, s.copy(frame = s.frame.map { if (abs(it.atMs - localMs) <= 100) it.copy(ease = ease) else it }))
     }
 
     fun clearFrame(plan: StudioPlan, i: Int): StudioPlan = clip(plan, i)?.let { with(plan, i, it.copy(frame = emptyList(), box = null)) } ?: plan

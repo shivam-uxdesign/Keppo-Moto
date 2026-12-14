@@ -208,7 +208,7 @@ object Speed {
  */
 data class CamsKey(val atMs: Long, val layout: com.ridetrack.app.moments.DualLayout, val ease: Ease = Ease.SMOOTH)
 
-data class FrameKey(val atMs: Long, val zoom: Float = 1f, val x: Float = 0f, val y: Float = 0f)
+data class FrameKey(val atMs: Long, val zoom: Float = 1f, val x: Float = 0f, val y: Float = 0f, val ease: Ease = Ease.SMOOTH)
 
 /** A clip's colour: each -1..1 around 0 (as filmed); [look] keeps the style's own grade on top. */
 data class ClipColor(
@@ -439,8 +439,11 @@ data class StickerItem(
 /** How a layer's corners are cut. */
 enum class LayerShape(val label: String) { RECT("Square"), ROUNDED("Rounded"), CIRCLE("Circle") }
 
-/** Where a layer is at [atMs] (ms from the layer's start): its centre (0..1 of the frame) and width (0..1). */
-data class LayerKey(val atMs: Long, val cx: Float, val cy: Float, val w: Float)
+/**
+ * Where a layer is at [atMs] (ms from the layer's start): its centre (0..1 of the frame), width
+ * (0..1), turn (degrees) and [opacity]; [ease]: how it moves on to the next.
+ */
+data class LayerKey(val atMs: Long, val cx: Float, val cy: Float, val w: Float, val rotation: Float = 0f, val opacity: Float = 1f, val ease: Ease = Ease.SMOOTH)
 
 /**
  * A video over the main clips (picture-in-picture, a split half, a stack): [inMs] into its clip,

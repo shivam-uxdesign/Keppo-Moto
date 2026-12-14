@@ -309,7 +309,7 @@ object ReelJson {
             .put("box", s.box?.let { b -> JSONObject().put("w", b.w.toDouble()).put("h", b.h.toDouble()).put("cx", b.cx.toDouble()).put("cy", b.cy.toDouble()).put("aspect", b.aspect?.toDouble() ?: JSONObject.NULL) } ?: JSONObject.NULL)
             .put("speedPoints", org.json.JSONArray().apply { s.speedPoints.forEach { pt -> put(JSONObject().put("at", pt.at.toDouble()).put("speed", pt.speed.toDouble())) } }).put("reverse", s.reverse ?: JSONObject.NULL).put("still", s.still ?: JSONObject.NULL)
             .put("rotation", s.rotation).put("flip", s.flip)
-            .put("frame", JSONArray().apply { s.frame.forEach { k -> put(JSONObject().put("at", k.atMs).put("z", k.zoom.toDouble()).put("x", k.x.toDouble()).put("y", k.y.toDouble())) } })
+            .put("frame", JSONArray().apply { s.frame.forEach { k -> put(JSONObject().put("at", k.atMs).put("z", k.zoom.toDouble()).put("x", k.x.toDouble()).put("y", k.y.toDouble()).apply { if (k.ease != Ease.SMOOTH) put("ease", k.ease.name) }) } })
             .put("color", JSONObject().put("exp", s.color.exposure.toDouble()).put("con", s.color.contrast.toDouble()).put("sat", s.color.saturation.toDouble()).put("warm", s.color.warmth.toDouble()).put("look", s.color.look))
             .put("transition", s.transition?.let { LookJson.transition(it) } ?: JSONObject.NULL)
             .apply { if (s.curve.isNotEmpty()) put("curve", curve(s.curve)) }
@@ -347,7 +347,7 @@ object ReelJson {
             still = o.optStringOrNull("still"),
             rotation = o.optInt("rotation", 0),
             flip = o.optBoolean("flip"),
-            frame = o.optJSONArray("frame")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { k -> FrameKey(k.getLong("at"), k.getDouble("z").toFloat(), k.getDouble("x").toFloat(), k.getDouble("y").toFloat()) } } }.orEmpty(),
+            frame = o.optJSONArray("frame")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { k -> FrameKey(k.getLong("at"), k.getDouble("z").toFloat(), k.getDouble("x").toFloat(), k.getDouble("y").toFloat(), Ease.entries.firstOrNull { it.name == k.optString("ease") } ?: Ease.SMOOTH) } } }.orEmpty(),
             color = o.optJSONObject("color")?.let { c -> ClipColor(c.optDouble("exp", 0.0).toFloat(), c.optDouble("con", 0.0).toFloat(), c.optDouble("sat", 0.0).toFloat(), c.optDouble("warm", 0.0).toFloat(), c.optBoolean("look", true)) } ?: ClipColor(),
             transition = o.optJSONObject("transition")?.let { LookJson.transition(it) },
             curve = readCurve(o.optJSONArray("curve")),
@@ -428,7 +428,7 @@ object ReelJson {
     private fun layer(l: LayerItem) = JSONObject().put("id", l.id).put("bit", bit(l.bit)).put("in", l.inMs).put("start", l.startMs).put("dur", l.durMs)
         .put("cx", l.cx.toDouble()).put("cy", l.cy.toDouble()).put("w", l.w.toDouble()).put("aspect", l.aspect.toDouble()).put("rotation", l.rotation.toDouble())
         .put("shape", l.shape.name).put("opacity", l.opacity.toDouble()).put("border", l.border).put("volume", l.volume.toDouble()).put("hidden", l.hidden)
-        .put("keys", JSONArray().apply { l.keys.forEach { k -> put(JSONObject().put("at", k.atMs).put("cx", k.cx.toDouble()).put("cy", k.cy.toDouble()).put("w", k.w.toDouble())) } })
+        .put("keys", JSONArray().apply { l.keys.forEach { k -> put(JSONObject().put("at", k.atMs).put("cx", k.cx.toDouble()).put("cy", k.cy.toDouble()).put("w", k.w.toDouble()).put("rot", k.rotation.toDouble()).put("o", k.opacity.toDouble()).put("ease", k.ease.name)) } })
         .apply { l.adjust?.let { put("adjust", Adjusts.toJson(it)) }; l.row?.let { put("row", it) } }
 
     private fun readLayer(o: JSONObject) = LayerItem(
@@ -436,7 +436,13 @@ object ReelJson {
         cx = o.optDouble("cx", 0.72).toFloat(), cy = o.optDouble("cy", 0.22).toFloat(), w = o.optDouble("w", 0.42).toFloat(), aspect = o.optDouble("aspect", 0.5625).toFloat(),
         rotation = o.optDouble("rotation", 0.0).toFloat(), shape = LayerShape.entries.firstOrNull { it.name == o.optString("shape") } ?: LayerShape.ROUNDED,
         opacity = o.optDouble("opacity", 1.0).toFloat(), border = o.optBoolean("border", true), volume = o.optDouble("volume", 0.0).toFloat(),
-        keys = o.optJSONArray("keys")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { k -> LayerKey(k.getLong("at"), k.getDouble("cx").toFloat(), k.getDouble("cy").toFloat(), k.getDouble("w").toFloat()) } } }.orEmpty(),
+        keys = o.optJSONArray("keys")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { k -> LayerKey(
+                        k.getLong("at"), k.getDouble("cx").toFloat(), k.getDouble("cy").toFloat(), k.getDouble("w").toFloat(),
+                        // Points saved before they held turn and opacity: the layer's own.
+                        k.optDouble("rot", o.optDouble("rotation", 0.0)).toFloat(), k.optDouble("o", o.optDouble("opacity", 1.0)).toFloat(),
+                        Ease.entries.firstOrNull { it.name == k.optString("ease") } ?: Ease.SMOOTH,
+                    )
+                } } }.orEmpty(),
         hidden = o.optBoolean("hidden"),
         adjust = o.optJSONObject("adjust")?.let { runCatching { Adjusts.fromJson(it) }.getOrNull() },
         row = o.optStringOrNull("row"),

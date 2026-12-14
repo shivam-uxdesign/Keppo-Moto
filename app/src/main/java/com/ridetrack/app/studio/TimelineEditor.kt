@@ -1137,7 +1137,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     val c = crop
                                     crop = CropLive()
                                     if (c == CropLive()) return@awaitEachGesture
-                                    val here = ClipTools.frameAt(cs, 0)
+                                    // With crop points, the point at the playhead; else one crop for the whole clip.
+                                    val moves = ClipTools.moving(cs)
+                                    val local = if (moves) (pos - plan.startOf(ci)).coerceIn(0, cs.durMs) else 0L
+                                    val here = ClipTools.frameAt(cs, local)
                                     // Pinch out past the picture's edge to make the video smaller (it sits on dark).
                                     val z = (here.zoom * c.z).coerceIn(ClipTools.MIN_ZOOM, 3f)
                                     val room = ClipTools.room(z, cs.box != null || z < 1f)
@@ -1145,7 +1148,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                     val dy = if (room > 0f) -c.y / (hPx * room) else 0f
                                     val turns = Math.floorMod((c.r / 90f).roundToInt(), 4)
                                     vm.change("Crop") { p ->
-                                        var q = ClipTools.reframe(p, ci, 0, dZoom = z - here.zoom, dx = dx, dy = dy, fixed = true)
+                                        var q = if (moves) ClipTools.reframe(p, ci, local, dZoom = z - here.zoom, dx = dx, dy = dy, byHand = true)
+                                        else ClipTools.reframe(p, ci, 0, dZoom = z - here.zoom, dx = dx, dy = dy, fixed = true)
                                         repeat(turns) { q = ClipTools.rotate(q, ci) }
                                         q
                                     }
@@ -1265,6 +1269,11 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     val local = pos - plan.startOf(i)
                     when {
                         local !in 0..cs.durMs -> null
+                        clipTab == ClipTab.FRAME -> PointTool(
+                            "Crop point", ClipTools.moving(cs),
+                            add = { vm.change("Crop point") { ClipTools.addFramePoint(it, i, local) }; flash = "Crop point at ${clock(pos)} · pinch and drag the video to set it" },
+                            clear = { vm.change("Clear crop points") { ClipTools.clearFramePoints(it, i) }; flash = "Crop points cleared · the crop stays as at the first" },
+                        )
                         clipTab == ClipTab.CAMS -> PointTool(
                             "Layout point", cs.camsKeys.isNotEmpty(),
                             add = {
@@ -1280,6 +1289,13 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             clear = { vm.change("Clear volume points") { TimelineEdits.clearClipCurve(it, i) }; flash = "Volume points cleared" },
                         )
                     }
+                }
+                is TimelinePick.Adjust -> plan.adjusts.firstOrNull { it.id == p.id }?.takeIf { pos in it.startMs..it.endMs }?.let { b ->
+                    PointTool(
+                        "Adjust point", b.keys.isNotEmpty(),
+                        add = { vm.change("Adjust point") { Adjusts.addKey(it, b.id, pos) }; flash = "Adjust point at ${clock(pos)} · change the look in Edit to set it" },
+                        clear = { vm.change("Clear adjust points") { Adjusts.clearKeys(it, b.id) }; flash = "Adjust points cleared · the look stays as at the first" },
+                    )
                 }
                 is TimelinePick.Text -> plan.texts.firstOrNull { it.id == p.id }?.takeIf { pos in it.startMs..it.endMs }?.let { t ->
                     PointTool(
@@ -1761,6 +1777,10 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                         when {
                                             seg is ClipSegment && !seg.tail -> {
                                                 Thumb(s.thumbs[seg.bit.momentId], Modifier.fillMaxSize())
+                                                // Crop points, where they fall in the clip.
+                                                if (ClipTools.moving(seg)) ClipPoints(seg.frame.map { it.atMs.toFloat() / seg.durMs.coerceAtLeast(1) }, selected, onGo = { k -> seekTo(starts[i] + seg.frame[k].atMs) }) { k ->
+                                                    tick(); vm.change("Take out crop point") { p -> ClipTools.removeFramePoint(p, i, k) }
+                                                }
                                                 // Layout points (both cameras), where they fall in the clip.
                                                 if (seg.camsKeys.isNotEmpty()) {
                                                     val local = { clipMs: Long -> ((clipMs - seg.inMs) * seg.durMs / seg.sourceMs.coerceAtLeast(1)).coerceIn(0, seg.durMs) }
@@ -1848,6 +1868,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                                 trim = TimelinePick.Adjust(ad.id),
                                                 snap = { r, d, dir -> blockSnap(r, d, dir) },
                                             ) { ms, _ -> vm.change("Move adjustment") { p -> Adjusts.shift(p, ad.id, ms) } }
+                                            if (ad.keys.isNotEmpty()) PointMarks(ad.keys.map { ad.startMs + it.atMs }, map, Color(0xFFFBBF24), selected, onGo = { k -> seekTo(ad.startMs + ad.keys[k].atMs) }) { k ->
+                                                tick(); vm.change("Take out adjust point") { Adjusts.removeKey(it, ad.id, k) }
+                                            }
                                         }
                                     }
                                 }
@@ -2258,21 +2281,28 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         }
                         which == "Transform" && ly != null -> HalfCard(title = "Transform · video on top", tabs = TRANSFORM_TABS, tab = tab, onTab = { card = which to it }, onDone = close, size = CardSize.S, scrub = cardScrub) {
                             val k = TrackEdits.keyAt(ly, pos - ly.startMs)
+                            Column {
+                            // On a point: how it moves on to the next.
+                            ly.keys.firstOrNull { kotlin.math.abs(ly.startMs + it.atMs - pos) <= 100 }?.let { pk -> EaseRow(pk.ease) { e -> tick(); vm.change("Point ease") { TrackEdits.easeKey(it, ly.id, pos, e) } } }
                             TransformBody(
-                                tab, k.w, if (ly.rotation > 180f) ly.rotation - 360f else ly.rotation, k.cx, k.cy,
+                                tab, k.w, if (k.rotation > 180f) k.rotation - 360f else k.rotation, k.cx, k.cy,
                                 onSize = { v -> vm.drag { p -> layerAt(p, ly.id)?.let { (_, k0) -> TrackEdits.resizeLayer(p, ly.id, v / k0.w.coerceAtLeast(0.01f), pos) } ?: p } },
-                                onRotate = { v -> vm.drag { p -> p.copy(layers = p.layers.map { if (it.id == ly.id) it.copy(rotation = (v % 360f + 360f) % 360f) else it }) } },
+                                onRotate = { v -> vm.drag { p -> layerAt(p, ly.id)?.let { (_, k0) -> TrackEdits.turnLayer(p, ly.id, v - k0.rotation, pos) } ?: p } },
                                 onX = { v -> vm.drag { p -> layerAt(p, ly.id)?.let { (_, k0) -> TrackEdits.moveLayer(p, ly.id, v - k0.cx, 0f, pos) } ?: p } },
                                 onY = { v -> vm.drag { p -> layerAt(p, ly.id)?.let { (_, k0) -> TrackEdits.moveLayer(p, ly.id, 0f, v - k0.cy, pos) } ?: p } },
                                 onEnd = { vm.endDrag("Move layer") },
                                 sizeRange = 0.1f..1.5f, sizeSnaps = listOf(0.5f, 1f), sizeLabel = { "${(it * 100).roundToInt()}% wide" },
                             )
+                            }
                         }
                         which == "Place" && ly != null -> HalfCard(title = "Place · video on top", tabs = emptyList(), tab = "", onTab = {}, onDone = close, size = CardSize.S) {
                             PlaceBody { pr -> tick(); vm.change("Layer: ${pr.label}") { TrackEdits.preset(it, ly.id, pr) } }
                         }
                         which == "Opacity" && ly != null -> HalfCard(title = "Opacity · video on top", tabs = emptyList(), tab = "", onTab = {}, onDone = close, size = CardSize.S) {
-                            PrecisionDial(ly.opacity * 100f, 10f..100f, 0.3f, { "${it.roundToInt()}%" }, listOf(50f, 100f), { v -> vm.drag { TrackEdits.opacity(it, ly.id, v / 100f) } }, { vm.endDrag("Layer opacity") })
+                            // With points: the opacity at the playhead (down to 0, to fade it in or out).
+                            val keyed = ly.keys.isNotEmpty()
+                            val o = TrackEdits.keyAt(ly, pos - ly.startMs).opacity
+                            PrecisionDial(o * 100f, (if (keyed) 0f else 10f)..100f, 0.3f, { "${it.roundToInt()}%" }, listOf(50f, 100f), { v -> vm.drag { TrackEdits.fadeLayer(it, ly.id, v / 100f, pos) } }, { vm.endDrag("Layer opacity") })
                         }
                         which == "Volume" && ly != null -> HalfCard(title = "Volume · video on top", tabs = emptyList(), tab = "", onTab = {}, onDone = close, size = CardSize.S) {
                             LevelBody(
@@ -2349,7 +2379,8 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     }
                 } else if (adjustOpen != null) {
                     val t = adjustOpen ?: AdjustTarget.Item("")
-                    val a = Adjusts.get(plan, t)
+                    // A block with points: its look at the playhead.
+                    val a = Adjusts.get(plan, t, pos)
                     var presets by remember { mutableStateOf(vm.adjustPresets()) }
                     val title = when (t) {
                         is AdjustTarget.Clip -> "Adjust · clip ${plan.segments.take(t.index + 1).count { it is ClipSegment && !it.tail }}"
@@ -2367,6 +2398,12 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             ?: (t as? AdjustTarget.Clip)?.let { ct -> "Every clip" to { tick(); vm.change("Adjust on every clip") { ClipTools.adjustAll(it, ct.index) }; flash = "On every clip" } },
                         scrub = if (t is AdjustTarget.Clip || t is AdjustTarget.Layer) null else cardScrub,
                     ) {
+                        // A block on a point: how the look changes on to the next.
+                        (t as? AdjustTarget.Item)?.let { it2 -> plan.adjusts.firstOrNull { it.id == it2.id } }?.let { b ->
+                            b.keys.firstOrNull { kotlin.math.abs(b.startMs + it.atMs - pos) <= 100 }?.takeIf { it != b.keys.last() }?.let { pk ->
+                                EaseRow(pk.ease) { e -> tick(); vm.change("Adjust point ease") { Adjusts.easeKey(it, b.id, pos, e) } }
+                            }
+                        }
                         // A clip's looks (they were its Look panel) and the style's own colour, over its sliders.
                         val lookClip = (t as? AdjustTarget.Clip)?.let { ct -> plan.segments.getOrNull(ct.index) as? ClipSegment }
                         if (lookClip != null && adjustTab == "Adjust") ClipLookRow(
@@ -2380,9 +2417,9 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                         AdjustCardBody(
                             adjustTab, a, presets,
                             AdjustActions(
-                                drag = { f -> vm.drag { Adjusts.edit(it, t, f) } },
+                                drag = { f -> vm.drag { Adjusts.edit(it, t, pos, f) } },
                                 end = { label -> vm.endDrag(label) },
-                                set = { label, f -> tick(); vm.change(label) { Adjusts.edit(it, t, f) } },
+                                set = { label, f -> tick(); vm.change(label) { Adjusts.edit(it, t, pos, f) } },
                                 savePreset = { val n = vm.saveAdjustPreset(a); presets = vm.adjustPresets(); flash = "Saved as $n" },
                                 deletePreset = { p -> vm.deleteAdjustPreset(p); presets = vm.adjustPresets(); flash = "${p.name} deleted" },
                             ),
@@ -2678,6 +2715,12 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                             title = "Crop · clip $clipNo", tabs = CROP_TABS, tab = cropTab, onTab = { cropTab = it }, onDone = close,
                             action = "Reset" to { tick(); vm.change("Reset crop") { p -> ClipTools.clearFrame(p, i).let { q -> if (seg.flip) ClipTools.flip(q, i) else q }.let { q -> var r = q; repeat(((360 - seg.rotation) % 360) / 90) { r = ClipTools.rotate(r, i) }; r } } },
                         ) {
+                            Column {
+                            // On a crop point: how the crop moves on to the next.
+                            val cropLocal = pos - plan.startOf(i)
+                            if (ClipTools.moving(seg)) seg.frame.firstOrNull { kotlin.math.abs(it.atMs - cropLocal) <= 100 }?.takeIf { it != seg.frame.last() }?.let { fk ->
+                                EaseRow(fk.ease) { e -> tick(); vm.change("Crop point ease") { ClipTools.easeFrame(it, i, fk.atMs, e) } }
+                            }
                             CropPanel(
                                 seg,
                                 onRotate = { tick(); vm.change("Rotate") { ClipTools.rotate(it, i) } },
@@ -2689,6 +2732,7 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                                 onShape = { b -> tick(); vm.change(if (b == null) "No frame" else "Frame ${FrameBox.SHAPES.firstOrNull { it.second == b.aspect }?.first ?: ""}") { ClipTools.box(it, i, b) } },
                                 tab = cropTab,
                             )
+                            }
                         }
                         ClipTab.SLIP -> HalfCard(title = "Other part · clip $clipNo", tabs = emptyList(), tab = "", onTab = {}, onDone = close, size = CardSize.S) {
                             // Which part of the recording plays: the dial slides it, the length stays.

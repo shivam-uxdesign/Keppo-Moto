@@ -83,34 +83,61 @@ object TrackEdits {
     /** Where the layer is [localMs] after it starts: between its moves, or its fixed place. */
     fun keyAt(l: LayerItem, localMs: Long): LayerKey {
         val keys = l.keys
-        if (keys.isEmpty()) return LayerKey(localMs, l.cx, l.cy, l.w)
+        if (keys.isEmpty()) return LayerKey(localMs, l.cx, l.cy, l.w, l.rotation, l.opacity)
         if (localMs <= keys.first().atMs) return keys.first().copy(atMs = localMs)
         if (localMs >= keys.last().atMs) return keys.last().copy(atMs = localMs)
         val b = keys.indexOfFirst { it.atMs >= localMs }
         val k1 = keys[b - 1]
         val k2 = keys[b]
-        val f = (localMs - k1.atMs).toFloat() / (k2.atMs - k1.atMs).coerceAtLeast(1)
-        // Ease in and out between moves.
-        val e = f * f * (3 - 2 * f)
-        return LayerKey(localMs, k1.cx + (k2.cx - k1.cx) * e, k1.cy + (k2.cy - k1.cy) * e, k1.w + (k2.w - k1.w) * e)
+        val e = k1.ease.of((localMs - k1.atMs).toFloat() / (k2.atMs - k1.atMs).coerceAtLeast(1))
+        // Turning the short way round.
+        val turn = ((k2.rotation - k1.rotation + 540f) % 360f) - 180f
+        return LayerKey(
+            localMs, k1.cx + (k2.cx - k1.cx) * e, k1.cy + (k2.cy - k1.cy) * e, k1.w + (k2.w - k1.w) * e,
+            ((k1.rotation + turn * e) % 360f + 360f) % 360f, k1.opacity + (k2.opacity - k1.opacity) * e, k1.ease,
+        )
     }
 
     /** Sets (or replaces, within 100 ms) a move point. */
     private fun setKey(l: LayerItem, k: LayerKey): LayerItem {
-        val others = l.keys.filter { abs(it.atMs - k.atMs) > 100 }
-        return l.copy(keys = (others + k).sortedBy { it.atMs })
+        val near = l.keys.firstOrNull { abs(it.atMs - k.atMs) <= 100 }
+        val others = l.keys.filter { it !== near }
+        return l.copy(keys = (others + k.copy(ease = near?.ease ?: k.ease)).sortedBy { it.atMs })
+    }
+
+    /** Turns the layer by [degrees] (at [atMs] into the Reel when it has points, else everywhere). */
+    fun turnLayer(plan: StudioPlan, id: String, degrees: Float, atMs: Long? = null) = layer(plan, id) { l ->
+        fun wrap(d: Float) = (d % 360f + 360f) % 360f
+        if (l.keys.isNotEmpty() && atMs != null) keyAt(l, atMs - l.startMs).let { k -> setKey(l, k.copy(rotation = wrap(k.rotation + degrees))) }
+        else l.copy(rotation = wrap(l.rotation + degrees))
+    }
+
+    /** Its opacity [o] (at [atMs] when it has points). */
+    fun fadeLayer(plan: StudioPlan, id: String, o: Float, atMs: Long? = null) = layer(plan, id) { l ->
+        val v = o.coerceIn(0f, 1f)
+        if (l.keys.isNotEmpty() && atMs != null) keyAt(l, atMs - l.startMs).let { k -> setKey(l, k.copy(opacity = v)) }
+        else l.copy(opacity = v.coerceAtLeast(0.1f))
+    }
+
+    /** How the layer moves on from the point at [atMs] (Reel time). */
+    fun easeKey(plan: StudioPlan, id: String, atMs: Long, ease: Ease) = layer(plan, id) { l ->
+        l.copy(keys = l.keys.map { if (abs(l.startMs + it.atMs - atMs) <= 100) it.copy(ease = ease) else it })
     }
 
     /** Marks where the layer is now, at [atMs] (Reel time), as a move point; the first one also marks its start. */
     fun addKey(plan: StudioPlan, id: String, atMs: Long) = layer(plan, id) { l ->
         val local = (atMs - l.startMs).coerceIn(0, l.durMs)
         val here = keyAt(l, local)
-        val start = if (l.keys.isEmpty() && local > 0) listOf(LayerKey(0, l.cx, l.cy, l.w)) else emptyList()
+        val start = if (l.keys.isEmpty() && local > 0) listOf(LayerKey(0, l.cx, l.cy, l.w, l.rotation, l.opacity)) else emptyList()
         setKey(l.copy(keys = l.keys + start), here)
     }
 
     /** Takes out the layer's [k]th movement point. */
-    fun removeKey(plan: StudioPlan, id: String, k: Int) = layer(plan, id) { l -> l.copy(keys = l.keys.filterIndexed { j, _ -> j != k }) }
+    fun removeKey(plan: StudioPlan, id: String, k: Int) = layer(plan, id) { l ->
+        val rest = l.keys.filterIndexed { j, _ -> j != k }
+        // Down to one: that's where it stays.
+        rest.singleOrNull()?.let { o -> l.copy(cx = o.cx, cy = o.cy, w = o.w, rotation = o.rotation, opacity = o.opacity.coerceAtLeast(0.1f), keys = emptyList()) } ?: l.copy(keys = rest)
+    }
     fun clearKeys(plan: StudioPlan, id: String) = layer(plan, id) { it.copy(keys = emptyList()) }
 
     // ---- rows on the timeline, hiding -----------------------------------------------------------

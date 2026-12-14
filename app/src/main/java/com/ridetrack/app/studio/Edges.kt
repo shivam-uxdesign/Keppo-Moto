@@ -33,16 +33,16 @@ object Edges {
     /** [pick]'s [start] (or end) edge moved by [ms]. */
     fun trim(plan: StudioPlan, pick: TimelinePick, start: Boolean, ms: Long): StudioPlan = when (pick) {
         is TimelinePick.Text -> plan.copy(texts = plan.texts.map { t ->
-            if (t.id != pick.id) t else if (start) t.copy(startMs = (t.startMs + ms).coerceIn(0, (t.endMs - ITEM_MIN_MS).coerceAtLeast(0)))
+            if (t.id != pick.id) t else if (start) (t.startMs + ms).coerceIn(0, (t.endMs - ITEM_MIN_MS).coerceAtLeast(0)).let { s -> t.copy(startMs = s, keys = ItemPoints.later(t.keys, s - t.startMs, ItemPoints.base(t))) }
             else t.copy(endMs = (t.endMs + ms).coerceIn(t.startMs + ITEM_MIN_MS, plan.totalMs.coerceAtLeast(t.startMs + ITEM_MIN_MS)))
         })
         is TimelinePick.Sticker -> plan.copy(stickers = plan.stickers.map { t ->
-            if (t.id != pick.id) t else if (start) t.copy(startMs = (t.startMs + ms).coerceIn(0, (t.endMs - ITEM_MIN_MS).coerceAtLeast(0)))
+            if (t.id != pick.id) t else if (start) (t.startMs + ms).coerceIn(0, (t.endMs - ITEM_MIN_MS).coerceAtLeast(0)).let { s -> t.copy(startMs = s, keys = ItemPoints.later(t.keys, s - t.startMs, ItemPoints.base(t))) }
             else t.copy(endMs = (t.endMs + ms).coerceIn(t.startMs + ITEM_MIN_MS, plan.totalMs.coerceAtLeast(t.startMs + ITEM_MIN_MS)))
         })
         is TimelinePick.Adjust -> plan.copy(adjusts = plan.adjusts.map { a ->
             if (a.id != pick.id) a else {
-                val b = if (start) a.copy(startMs = (a.startMs + ms).coerceIn(0, (a.endMs - ITEM_MIN_MS).coerceAtLeast(0)))
+                val b = if (start) (a.startMs + ms).coerceIn(0, (a.endMs - ITEM_MIN_MS).coerceAtLeast(0)).let { s -> a.copy(startMs = s, keys = Adjusts.later(a, s - a.startMs)) }
                 else a.copy(endMs = (a.endMs + ms).coerceIn(a.startMs + ITEM_MIN_MS, plan.totalMs.coerceAtLeast(a.startMs + ITEM_MIN_MS)))
                 b.copy(whole = a.whole && b.startMs == 0L && b.endMs >= plan.totalMs)
             }

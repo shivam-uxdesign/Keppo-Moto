@@ -21,9 +21,11 @@ A keyframe (a "point") sets a value at a time; between points the value eases fr
 3. **Overlays and stickers** (speed, lean, emoji, arrow, circle, ride card): built 14 Dec. Position, size and turn over time (`StickerItem.keys`).
 
    How: select it, ◆ adds a point at the playhead (the first also marks its start). With points, dragging, pinching or twisting it on the video, the Transform card and (text) Opacity set the point at the playhead, adding one there if there's none. Between points it moves the short way round, shaped by the earlier point's ease (Transform card, "To the next", when on a point). Taken out down to one point, or cleared: it stays where that point was. Points are kept in ms from the item's start, so moving the item in time keeps them; trimming its end doesn't move them. Opacity with "track" on still sets every text's opacity, not points.
-4. **Crop by hand**: zoom and pan points at the playhead (the data is there, `FrameKey`; only presets set it).
-5. **Video on top**: opacity and turn (points hold only position and size).
-6. **Adjust and filter over time**: e.g. lighter into a tunnel, a look fading in.
+4. **Crop by hand**: built 14 Dec. With Crop open, ◆ adds a crop point (a crop already set becomes the start). With points, pinching and dragging the video sets the point at the playhead (down to a third of the picture, as a fixed crop can). Ease per point in the Crop card. Taken out down to one, or cleared: one crop for the whole clip. Crop points show on the clip.
+5. **Video on top**: built 14 Dec. Points also hold turn and opacity (`LayerKey.rotation`, `opacity`, `ease`; points saved before take the layer's own). Twist it on the video, Transform's Rotate and the Opacity dial set the point at the playhead; with points opacity goes down to 0, to fade it in or out. Ease per point in Transform.
+6. **Adjust over time**: built 14 Dec, for adjustment blocks (the Adjust row). Select a block, ◆ adds a point with its look there; changing sliders, HSL, wheels or curves in Edit sets the point at the playhead. Sliders and wheels change smoothly between points; a curve changes halfway. Ease per point in the card. A clip's own Adjust and the style's look stay fixed: put a block over the clip to change it over time.
+
+Trimming the start of text, an overlay or an adjustment block keeps its points at the same Reel time (one cut off becomes a point at the new start).
 
 Not needed: captions (they follow the words), transitions (their own length), cutout (it follows the rider already).
 

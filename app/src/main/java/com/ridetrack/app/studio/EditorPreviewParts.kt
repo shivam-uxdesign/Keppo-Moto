@@ -389,6 +389,7 @@ internal fun LayerPreview(
     var dx by remember(l) { mutableFloatStateOf(0f) }
     var dy by remember(l) { mutableFloatStateOf(0f) }
     var scale by remember(l) { mutableFloatStateOf(1f) }
+    var turn by remember(l) { mutableFloatStateOf(0f) }
     val adjShader = remember { AdjustPreview.shader() }
     val shape: Shape = when (l.shape) {
         LayerShape.RECT -> RoundedCornerShape(0.dp)
@@ -408,11 +409,12 @@ internal fun LayerPreview(
                 }
             }
             .graphicsLayer {
-                scaleX = scale; scaleY = scale; alpha = l.opacity
+                // Where it is now: turn and opacity move between its points.
+                val now = TrackEdits.keyAt(l, pos() - l.startMs)
+                scaleX = scale; scaleY = scale; alpha = now.opacity; rotationZ = now.rotation + turn
                 // Its own adjustments, as the made video has them (Android 13+).
                 if (android.os.Build.VERSION.SDK_INT >= 33) renderEffect = AdjustPreview.effect(l.adjust, size.width, size.height, adjShader)?.asComposeRenderEffect()
             }
-            .rotate(l.rotation)
             .clip(shape)
             .then(if (l.border) Modifier.border((Tok.BORDER * boxW / 540f).dp, Color.White.copy(alpha = Tok.BORDER_A), shape) else Modifier)
             .then(if (selected) Modifier.border(2.dp, RtColors.Primary, shape) else Modifier)
@@ -420,10 +422,11 @@ internal fun LayerPreview(
             .pointerInput(l.id, selected) {
                 if (!selected) return@pointerInput
                 detectTransformGestures(
-                    onGesture = { _, pan, zoom, _ ->
+                    onGesture = { _, pan, zoom, twist ->
                         dx += pan.x
                         dy += pan.y
                         scale = (scale * zoom).coerceIn(0.3f, 3f)
+                        turn += twist
                     },
                 )
             }
@@ -438,11 +441,13 @@ internal fun LayerPreview(
                     val mx = with(density) { dx / (boxW.dp.toPx()) }
                     val my = with(density) { dy / (boxH.dp.toPx()) }
                     val f = scale
+                    val r = turn
                     val at = pos()
-                    if (mx != 0f || my != 0f || f != 1f) {
+                    if (mx != 0f || my != 0f || f != 1f || r != 0f) {
                         vm.change("Move layer") { p ->
                             val moved = TrackEdits.moveLayer(p, l.id, mx, my, at)
-                            if (f != 1f) TrackEdits.resizeLayer(moved, l.id, f, at) else moved
+                            val sized = if (f != 1f) TrackEdits.resizeLayer(moved, l.id, f, at) else moved
+                            if (r != 0f) TrackEdits.turnLayer(sized, l.id, r, at) else sized
                         }
                     }
                 }

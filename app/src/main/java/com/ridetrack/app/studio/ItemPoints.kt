@@ -27,6 +27,14 @@ object ItemPoints {
         return ItemKey(localMs, mix(k1.x, k2.x), mix(k1.y, k2.y), mix(k1.size, k2.size), wrap(k1.rotation + turn * e), mix(k1.opacity, k2.opacity), k1.ease)
     }
 
+    /** Points kept at the same Reel time when the item starts [d] ms later (earlier if negative); one cut off becomes a point at the new start. */
+    fun later(keys: List<ItemKey>, d: Long, base: ItemKey): List<ItemKey> {
+        if (keys.isEmpty() || d == 0L) return keys
+        val moved = keys.map { it.copy(atMs = it.atMs - d) }
+        if (moved.none { it.atMs < 0 }) return moved
+        return listOf(at(keys, d, base).copy(atMs = 0)) + moved.filter { it.atMs > SAME_MS }
+    }
+
     fun base(t: TextItem) = ItemKey(0, t.x, t.y, t.size, t.rotation, t.opacity)
     fun base(s: StickerItem) = ItemKey(0, s.x, s.y, s.size, s.rotation)
 

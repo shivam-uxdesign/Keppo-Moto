@@ -80,7 +80,12 @@ data class AdjustItem(
     val name: String = "",
     /** Over the whole Reel: it stays so when the Reel gets longer or shorter. */
     val whole: Boolean = false,
+    /** Points: the look changes over time, from one to the next ([Adjusts.look]); none = [adjust] throughout. */
+    val keys: List<AdjustKey> = emptyList(),
 )
+
+/** An adjustment block's look at [atMs] (ms from its start); [ease]: how it changes on to the next. */
+data class AdjustKey(val atMs: Long, val adjust: Adjust, val ease: Ease = Ease.SMOOTH)
 
 /** What an Adjust card changes: the whole Reel (an adjustment block made on the first change), a block, or a clip. */
 sealed interface AdjustTarget {
@@ -103,18 +108,27 @@ data class AdjustPreset(val name: String, val adjust: Adjust)
 object Adjusts {
     const val BLOCK_MS = 3_000L
 
-    /** What [t] holds on [plan] (nothing yet for a block that isn't made). */
-    fun get(plan: StudioPlan, t: AdjustTarget): Adjust = when (t) {
-        is AdjustTarget.Item -> plan.adjusts.firstOrNull { it.id == t.id }?.adjust ?: Adjust()
+    /** What [t] holds on [plan] (nothing yet for a block that isn't made); a block with points, at [atMs] (Reel time). */
+    fun get(plan: StudioPlan, t: AdjustTarget, atMs: Long? = null): Adjust = when (t) {
+        is AdjustTarget.Item -> plan.adjusts.firstOrNull { it.id == t.id }?.let { b -> if (atMs != null) look(b, atMs - b.startMs) else b.adjust } ?: Adjust()
         is AdjustTarget.New -> plan.adjusts.firstOrNull { it.id == t.id }?.adjust ?: Adjust()
         is AdjustTarget.Clip -> (plan.segments.getOrNull(t.index) as? ClipSegment)?.adjust ?: Adjust()
         is AdjustTarget.Layer -> plan.layers.firstOrNull { it.id == t.id }?.adjust ?: Adjust()
     }
 
-    /** [plan] with [t] changed by [f]; a block not made yet is made over the whole Reel. */
-    fun edit(plan: StudioPlan, t: AdjustTarget, f: (Adjust) -> Adjust): StudioPlan = when (t) {
+    /**
+     * [plan] with [t] changed by [f]; a block not made yet is made over the whole Reel. A block with
+     * points: its point at [atMs] (Reel time), made there if there's none.
+     */
+    fun edit(plan: StudioPlan, t: AdjustTarget, f: (Adjust) -> Adjust): StudioPlan = edit(plan, t, null, f)
+
+    fun edit(plan: StudioPlan, t: AdjustTarget, atMs: Long?, f: (Adjust) -> Adjust): StudioPlan = when (t) {
         is AdjustTarget.Item ->
-            if (plan.adjusts.any { it.id == t.id }) plan.copy(adjusts = plan.adjusts.map { if (it.id == t.id) it.copy(adjust = f(it.adjust)) else it })
+            if (plan.adjusts.any { it.id == t.id }) plan.copy(adjusts = plan.adjusts.map {
+                if (it.id != t.id) it
+                else if (it.keys.isNotEmpty() && atMs != null) (atMs - it.startMs).coerceIn(0, it.endMs - it.startMs).let { local -> it.copy(keys = put(it.keys, AdjustKey(local, f(look(it, local))))) }
+                else it.copy(adjust = f(it.adjust))
+            })
             else plan.copy(adjusts = plan.adjusts + AdjustItem(t.id, 0, plan.totalMs, f(Adjust()), name = "Whole Reel", whole = true))
         is AdjustTarget.New ->
             if (plan.adjusts.any { it.id == t.id }) plan.copy(adjusts = plan.adjusts.map { if (it.id == t.id) it.copy(adjust = f(it.adjust)) else it })
@@ -181,14 +195,90 @@ object Adjusts {
     /** Everything on segment [i] at [globalMs]: the clip's own, then every block over that time, added up; null = nothing. */
     fun at(plan: StudioPlan, i: Int, globalMs: Long): Adjust? {
         var a = (plan.segments.getOrNull(i) as? ClipSegment)?.takeIf { !it.tail }?.adjust
-        plan.adjusts.forEach { b -> if (!b.hidden && globalMs in b.startMs until b.endMs) a = a?.let { plus(it, b.adjust) } ?: b.adjust }
+        plan.adjusts.forEach { b -> if (!b.hidden && globalMs in b.startMs until b.endMs) look(b, globalMs - b.startMs).let { l -> a = a?.let { plus(it, l) } ?: l } }
         return a?.takeUnless { it.plain }
     }
 
     /** Segment [i] has adjustments anywhere along it (from [start] for [dur] ms). */
     fun touches(plan: StudioPlan, i: Int, start: Long, dur: Long): Boolean =
         (plan.segments.getOrNull(i) as? ClipSegment)?.adjust?.plain == false ||
-            plan.adjusts.any { !it.hidden && !it.adjust.plain && it.endMs > start && it.startMs < start + dur }
+            plan.adjusts.any { b -> !b.hidden && (!b.adjust.plain || b.keys.any { !it.adjust.plain }) && b.endMs > start && b.startMs < start + dur }
+
+    // ---- points: the look over time ---------------------------------------------------------
+
+    private const val SAME_MS = 100L
+
+    /** Block [b]'s look [localMs] after it starts: between its points, or its one look. */
+    fun look(b: AdjustItem, localMs: Long): Adjust {
+        val keys = b.keys
+        if (keys.isEmpty()) return b.adjust
+        if (localMs <= keys.first().atMs) return keys.first().adjust
+        if (localMs >= keys.last().atMs) return keys.last().adjust
+        val n = keys.indexOfFirst { it.atMs >= localMs }
+        val k1 = keys[n - 1]
+        val k2 = keys[n]
+        return mix(k1.adjust, k2.adjust, k1.ease.of((localMs - k1.atMs).toFloat() / (k2.atMs - k1.atMs).coerceAtLeast(1)))
+    }
+
+    /** [a] changing into [b], [f] (0..1) of the way: sliders and wheels move; curves change halfway. */
+    fun mix(a: Adjust, b: Adjust, f: Float): Adjust {
+        if (f <= 0f) return a
+        if (f >= 1f) return b
+        fun m(x: Float, y: Float) = x + (y - x) * f
+        fun wheel(x: ColourWheel, y: ColourWheel): ColourWheel {
+            // A plain wheel takes the other's hue, so only its strength changes.
+            val h1 = if (x.plain) y.hue else x.hue
+            val h2 = if (y.plain) x.hue else y.hue
+            val turn = ((h2 - h1 + 540f) % 360f) - 180f
+            return ColourWheel(((h1 + turn * f) % 360f + 360f) % 360f, m(x.amount, y.amount), m(x.lum, y.lum))
+        }
+        return Adjust(
+            m(a.brightness, b.brightness), m(a.contrast, b.contrast), m(a.highlights, b.highlights), m(a.shadows, b.shadows),
+            m(a.whites, b.whites), m(a.blacks, b.blacks), m(a.clarity, b.clarity), m(a.exposure, b.exposure),
+            m(a.saturation, b.saturation), m(a.vibrance, b.vibrance), m(a.temperature, b.temperature), m(a.tint, b.tint),
+            a.hsl.zip(b.hsl) { x, y -> HslShift(m(x.hue, y.hue), m(x.sat, y.sat), m(x.lum, y.lum)) },
+            m(a.sharpen, b.sharpen), m(a.vignette, b.vignette), m(a.fade, b.fade), m(a.noise, b.noise),
+            wheel(a.shadowWheel, b.shadowWheel), wheel(a.midWheel, b.midWheel), wheel(a.highlightWheel, b.highlightWheel),
+            if (f < 0.5f) a.curves else b.curves,
+        )
+    }
+
+    private fun put(keys: List<AdjustKey>, k: AdjustKey): List<AdjustKey> {
+        val near = keys.firstOrNull { abs(it.atMs - k.atMs) <= SAME_MS }
+        return (keys.filter { it !== near } + k.copy(atMs = near?.atMs ?: k.atMs, ease = near?.ease ?: k.ease)).sortedBy { it.atMs }
+    }
+
+    private fun block(plan: StudioPlan, id: String, f: (AdjustItem) -> AdjustItem) = plan.copy(adjusts = plan.adjusts.map { if (it.id == id) f(it) else it })
+
+    /** A point at [atMs] (Reel time) with the look there; the first also keeps the start. */
+    fun addKey(plan: StudioPlan, id: String, atMs: Long) = block(plan, id) { b ->
+        val local = (atMs - b.startMs).coerceIn(0, b.endMs - b.startMs)
+        val start = if (b.keys.isEmpty() && local > SAME_MS) listOf(AdjustKey(0, b.adjust)) else emptyList()
+        b.copy(keys = put(b.keys + start, AdjustKey(local, look(b, local))))
+    }
+
+    /** Takes out point [k]; the one left is the block's look throughout. */
+    fun removeKey(plan: StudioPlan, id: String, k: Int) = block(plan, id) { b ->
+        val rest = b.keys.filterIndexed { j, _ -> j != k }
+        rest.singleOrNull()?.let { b.copy(adjust = it.adjust, keys = emptyList()) } ?: b.copy(keys = rest)
+    }
+
+    /** No more change: the look as at the first point throughout. */
+    fun clearKeys(plan: StudioPlan, id: String) = block(plan, id) { b -> b.keys.firstOrNull()?.let { b.copy(adjust = it.adjust, keys = emptyList()) } ?: b }
+
+    /** How the look changes on from the point at [atMs] (Reel time). */
+    fun easeKey(plan: StudioPlan, id: String, atMs: Long, ease: Ease) = block(plan, id) { b ->
+        b.copy(keys = b.keys.map { if (abs(b.startMs + it.atMs - atMs) <= SAME_MS) it.copy(ease = ease) else it })
+    }
+
+    /** The points kept at the same Reel time when [b] starts [d] ms later (earlier if negative). */
+    fun later(b: AdjustItem, d: Long): List<AdjustKey> {
+        if (b.keys.isEmpty() || d == 0L) return b.keys
+        val moved = b.keys.map { it.copy(atMs = it.atMs - d) }
+        if (moved.none { it.atMs < 0 }) return moved
+        val n = b.keys.indexOfLast { it.atMs <= d }.coerceAtLeast(0)
+        return listOf(AdjustKey(0, look(b, d), b.keys[n].ease)) + moved.filter { it.atMs > SAME_MS }
+    }
 
     /** [a] then [b]: sliders add up (within their range); a later wheel or curve replaces an earlier one. */
     fun plus(a: Adjust, b: Adjust): Adjust {
@@ -299,8 +389,16 @@ object Adjusts {
     }
 
     fun itemJson(a: AdjustItem): JSONObject = JSONObject().put("id", a.id).put("s", a.startMs).put("e", a.endMs).put("a", toJson(a.adjust)).put("hidden", a.hidden).put("name", a.name).put("whole", a.whole)
+        .apply { if (a.keys.isNotEmpty()) put("keys", JSONArray().apply { a.keys.forEach { k -> put(JSONObject().put("at", k.atMs).put("a", toJson(k.adjust)).put("ease", k.ease.name)) } }) }
 
-    fun itemFrom(o: JSONObject): AdjustItem = AdjustItem(o.getString("id"), o.getLong("s"), o.getLong("e"), o.optJSONObject("a")?.let(::fromJson) ?: Adjust(), o.optBoolean("hidden"), o.optString("name"), o.optBoolean("whole"))
+    fun itemFrom(o: JSONObject): AdjustItem = AdjustItem(
+        o.getString("id"), o.getLong("s"), o.getLong("e"), o.optJSONObject("a")?.let(::fromJson) ?: Adjust(), o.optBoolean("hidden"), o.optString("name"), o.optBoolean("whole"),
+        keys = o.optJSONArray("keys")?.let { a ->
+            (0 until a.length()).mapNotNull { i ->
+                runCatching { a.getJSONObject(i).let { k -> AdjustKey(k.getLong("at"), fromJson(k.getJSONObject("a")), Ease.entries.firstOrNull { it.name == k.optString("ease") } ?: Ease.SMOOTH) } }.getOrNull()
+            }
+        }.orEmpty().sortedBy { it.atMs },
+    )
 
     fun presetsJson(list: List<AdjustPreset>): String = JSONArray().apply { list.forEach { put(JSONObject().put("name", it.name).put("a", toJson(it.adjust))) } }.toString()
 
