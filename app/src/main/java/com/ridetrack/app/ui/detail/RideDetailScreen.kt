@@ -366,6 +366,12 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit, onShare: () -> Unit, on
                     onTopSpeed = data?.takeIf { it.samples.size >= 2 }?.let { d -> { vm.jumpToIndex(d.initialIndex) } },
                 )
 
+                // The ride's moments (its raw footage): see, pick, delete, back up.
+                if (moments.isNotEmpty()) {
+                    Spacer(Modifier.height(18.dp))
+                    com.ridetrack.app.ui.moments.RideMoments(rideId, moments, onOpen = { id -> vm.pause(); onOpenMoment(id) })
+                }
+
                 // Events: collapsed by default; tap one to find it on the timeline.
                 val allEvents = data?.track?.events.orEmpty()
                 val events = allEvents.filter { showTurns || !it.type.isTurn }

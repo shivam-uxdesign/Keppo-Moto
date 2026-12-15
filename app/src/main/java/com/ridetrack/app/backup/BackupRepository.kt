@@ -137,7 +137,8 @@ class BackupRepository(
                 val moments = db.momentDao().forRide(ride.id)
                 val json = BackupFormat.rideJson(RideBundle(ride, events, moments), bikes.firstOrNull { it.id == ride.bikeId }?.let { "${it.make} ${it.model}".trim() })
                 val dir = momentsDir(ride.id)
-                val files = moments.flatMap { listOfNotNull(it.file, it.thumbFile) }
+                // Every file of each moment: the other camera, the engine sound and the edits too.
+                val files = moments.flatMap { com.ridetrack.app.moments.MomentFiles.all(it.file, it.thumbFile) }
                     .map { File(dir, it) }.filter { it.exists() }.associate { it.name to it.length() }
                 LocalSnapshot(LocalRide(ride.id, BackupFormat.fingerprint(json), files), json)
             }
@@ -298,8 +299,12 @@ class BackupRepository(
             val rideFolders = drive.children(f.rides).filter { it.folder }.associateBy { it.name }
             val wanted = db.momentDao().all().groupBy { it.rideId }.mapNotNull { (rideId, ms) ->
                 val dir = momentsDir(rideId)
-                val names = ms.flatMap { listOfNotNull(it.file, it.thumbFile) }.filter { !File(dir, it).exists() }
-                    .filter { manifest.rides[rideId]?.files?.get(it)?.deletedAt == null }
+                val held = manifest.rides[rideId]?.files.orEmpty()
+                // The main file and thumbnail as before; the others only when the backup holds them.
+                val names = ms.flatMap { m ->
+                    listOfNotNull(m.file, m.thumbFile).filter { held[it]?.deletedAt == null } +
+                        com.ridetrack.app.moments.MomentFiles.sidecars(m.file).filter { n -> held[n]?.let { it.deletedAt == null } == true }
+                }.filter { !File(dir, it).exists() }
                 if (names.isEmpty()) null else rideId to names
             }
             val total = wanted.sumOf { it.second.size }
@@ -363,7 +368,30 @@ class BackupRepository(
         val text = m.copy(updatedAt = System.currentTimeMillis(), appVersion = BuildConfig.VERSION_NAME).toJson()
         val file = drive.putSmall(f.moto, MANIFEST, text.toByteArray(), JSON, f.motoFiles[MANIFEST])
         f.motoFiles[MANIFEST] = file.id
+        remember(m)
     }
+
+    // ---- what's on Drive, for the ride page ------------------------------------------------
+
+    private val stateFile = File(context.filesDir, "backup-state.json")
+    private val _onDrive = kotlinx.coroutines.flow.MutableStateFlow<Manifest?>(null)
+    /** The backup as last written by this phone (kept on the phone, so the ride page can say what's on Drive offline). */
+    val onDrive: kotlinx.coroutines.flow.StateFlow<Manifest?> = _onDrive
+
+    private fun remember(m: Manifest) {
+        _onDrive.value = m
+        runCatching { stateFile.writeText(m.toJson()) }
+    }
+
+    /** Reads the kept copy once (the ride page asks). */
+    suspend fun loadOnDrive() {
+        if (_onDrive.value != null) return
+        _onDrive.value = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { stateFile.takeIf { it.isFile }?.readText()?.let(Manifest::parse) }.getOrNull() }
+    }
+
+    /** A ride's files on Drive (name → bytes), live ones only. */
+    fun driveFiles(m: Manifest?, rideId: String): Map<String, Long> =
+        m?.rides?.get(rideId)?.takeIf { it.deletedAt == null }?.files.orEmpty().filterValues { it.deletedAt == null }.mapValues { it.value.size }
 
     private suspend fun putText(parent: String, name: String, text: String, existingId: String?) =
         drive.putSmall(parent, name, text.toByteArray(), JSON, existingId)
@@ -380,6 +408,9 @@ class BackupRepository(
     private fun isCharging() = context.getSystemService<BatteryManager>()?.isCharging == true
     private fun isVideo(name: String) = name.endsWith(".mp4")
     private fun mime(name: String) = when {
+        name.endsWith(".m4a") -> "audio/mp4"
+        name.endsWith(".json") -> "application/json"
+        name.endsWith(".csv") -> "text/csv"
         name.endsWith(".mp4") -> "video/mp4"
         name.endsWith(".jpg") || name.endsWith(".jpeg") -> "image/jpeg"
         name.endsWith(".png") -> "image/png"
