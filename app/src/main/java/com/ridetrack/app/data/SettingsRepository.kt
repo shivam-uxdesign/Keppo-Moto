@@ -82,8 +82,8 @@ data class MomentSettings(
     val mic: String? = null,
     /** Start filming when the rider speaks (mic level), until 5 s of silence. */
     val voice: Boolean = false,
-    /** How far above the background noise counts as speaking. */
-    val voiceSensitivity: VoiceSensitivity = VoiceSensitivity.STRICT,
+    /** The voice dial, 0..VoiceDial.MAX: 0 as measured, higher needs crisper sound to start. */
+    val voiceLevel: Int = 0,
     /** Write down what the rider says in talking clips (Gemini, after the ride). */
     val transcribe: Boolean = false,
     /** Transcribe only on Wi-Fi. */
@@ -120,33 +120,24 @@ data class MomentSettings(
  * be. On a bike anything looser lets the engine through, so these are the only two.
  */
 /**
- * How readily talking starts a video, in five steps: helmets let in different amounts of wind.
- * Each step moves every speech rule together: how far above the background a voice must be
- * ([marginDb]), and with two mics how much the helmet mic must stand out from the engine mic,
- * overall ([liftDb]) and in the voice's crisp band ([highDb]). The middle step (stored as STRICT,
- * the old default) is what was measured on the 20 Oct ride.
+ * The voice dial (15 Dec 2026): how readily "Film when I speak" starts a video, from 0 to [MAX],
+ * set under the pop-up while testing. 0 is the bar measured on the rider's own rides (the old
+ * Strictest setting); each step raises the voice gate's crisp bar by [STEP_DB] at every speed, so
+ * road noise has to sound crisper before it counts. The voice detector starts videos at any level.
+ * [MARGIN_DB], [LIFT_DB] and [HIGH_DB] are the older loudness and two-mic checks (Strictest's),
+ * now only logged and shown on the meters.
  */
-/**
- * How readily "Film when I speak" hears the rider. [crispShiftDb] moves the voice gate's crisp bar
- * (VoiceGate; negative = hears more): Strictest is the bar measured on the rider's own rides, the
- * others hear a little more. [marginDb], [liftDb] and [highDb] are the older loudness and two-mic
- * checks, now only logged and shown.
- */
-enum class VoiceSensitivity(val label: String, val marginDb: Float, val liftDb: Float, val highDb: Float, val crispShiftDb: Float) {
-    MOST("Most sensitive", 10f, 4f, 2f, -2f),
-    NORMAL("Sensitive", 12f, 5f, 2.5f, -1.5f),
-    STRICT("Balanced", 16f, 6f, 3f, -1f),
-    STRICTER("Strict", 18f, 7f, 5f, -0.5f),
-    STRICTEST("Strictest", 20f, 8f, 7f, 0f),
-    ;
+object VoiceDial {
+    const val MAX = 10
+    const val STEP_DB = 1f
+    const val MARGIN_DB = 20f
+    const val LIFT_DB = 8f
+    const val HIGH_DB = 7f
 
-    companion object {
-        /** Stored names, including the old Low (= Sensitive) and Medium / High (now Balanced). */
-        fun of(name: String?): VoiceSensitivity = when (name) {
-            "LOW" -> NORMAL
-            else -> entries.firstOrNull { it.name == name } ?: STRICT
-        }
-    }
+    fun clamp(level: Int): Int = level.coerceIn(0, MAX)
+
+    /** Added to the crisp bar (dB). */
+    fun shiftDb(level: Int): Float = clamp(level) * STEP_DB
 }
 
 /** Floating pop-up HUD shown over other apps during a ride. */
@@ -276,7 +267,7 @@ class SettingsRepository(private val context: Context) {
         val momentsClipSeconds = intPreferencesKey("moments_clip_seconds")
         val momentsMic = stringPreferencesKey("moments_mic")
         val momentsVoice = booleanPreferencesKey("moments_voice")
-        val momentsVoiceSensitivity = stringPreferencesKey("moments_voice_sensitivity")
+        val momentsVoiceLevel = intPreferencesKey("moments_voice_level")
         val momentsTranscribe = booleanPreferencesKey("moments_transcribe")
         val momentsTranscribeWifi = booleanPreferencesKey("moments_transcribe_wifi")
         val momentsTwoMics = booleanPreferencesKey("moments_two_mics")
@@ -359,7 +350,7 @@ class SettingsRepository(private val context: Context) {
                 clipSeconds = p[Keys.momentsClipSeconds] ?: MomentSettings.DEFAULT_CLIP_SECONDS,
                 mic = p[Keys.momentsMic],
                 voice = p[Keys.momentsVoice] ?: false,
-                voiceSensitivity = VoiceSensitivity.of(p[Keys.momentsVoiceSensitivity]),
+                voiceLevel = VoiceDial.clamp(p[Keys.momentsVoiceLevel] ?: 0),
                 transcribe = p[Keys.momentsTranscribe] ?: false,
                 transcribeWifiOnly = p[Keys.momentsTranscribeWifi] ?: true,
                 twoMics = p[Keys.momentsTwoMics] ?: true,
@@ -537,7 +528,7 @@ class SettingsRepository(private val context: Context) {
         val mic = m.mic
         if (mic == null) it.remove(Keys.momentsMic) else it[Keys.momentsMic] = mic
         it[Keys.momentsVoice] = m.voice
-        it[Keys.momentsVoiceSensitivity] = m.voiceSensitivity.name
+        it[Keys.momentsVoiceLevel] = VoiceDial.clamp(m.voiceLevel)
         it[Keys.momentsTranscribe] = m.transcribe
         it[Keys.momentsTranscribeWifi] = m.transcribeWifiOnly
         it[Keys.momentsTwoMics] = m.twoMics
@@ -547,4 +538,7 @@ class SettingsRepository(private val context: Context) {
         it[Keys.momentsHeldLean] = m.heldLean
         it[Keys.momentsBothCameras] = m.bothCameras
     }
+
+    /** The voice dial alone (from the pop-up, mid-ride), so it can't undo other changes. */
+    suspend fun setVoiceLevel(level: Int) = context.dataStore.edit { it[Keys.momentsVoiceLevel] = VoiceDial.clamp(level) }
 }

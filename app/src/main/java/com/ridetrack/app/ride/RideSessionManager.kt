@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import com.ridetrack.app.data.MomentSettings
-import com.ridetrack.app.data.VoiceSensitivity
+import com.ridetrack.app.data.VoiceDial
 import com.ridetrack.app.moments.VoiceChunk
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -129,8 +129,8 @@ class RideSessionManager(
         .stateIn(scope, SharingStarted.Eagerly, true)
 
     /** Read live, so the threshold can be tuned during a ride against the HUD's meter. */
-    private val voiceSettings = settings.settings.map { it.moments.voice to it.moments.voiceSensitivity }
-        .stateIn(scope, SharingStarted.Eagerly, false to VoiceSensitivity.STRICT)
+    private val voiceSettings = settings.settings.map { it.moments.voice to it.moments.voiceLevel }
+        .stateIn(scope, SharingStarted.Eagerly, false to 0)
 
     /** Revs and exhaust pops on the engine mic film moments (two-mic recording). */
     private val engineMoments = settings.settings.map { it.moments.engineMoments }
@@ -496,25 +496,30 @@ class RideSessionManager(
     private fun listenForSpeech(rec: Recorder, frame: TelemetryFrame) {
         val levels = momentsHub.drainLevels()
         momentsHub.speedKmh = frame.speedMps?.let { (it * 3.6).toFloat() }
-        val (on, sensitivity) = voiceSettings.value
+        val (on, dial) = voiceSettings.value
         if (!rec.moments || !on || frame.offMount) {
             if (rec.speech.speaking) rec.speech.reset()
             momentsHub.setSpeaking(false)
             momentsHub.setVoiceShare(0f, rec.speech.shareNeeded)
             return
         }
-        val margin = sensitivity.marginDb
-        momentsHub.highMinDb = sensitivity.highDb
+        val margin = VoiceDial.MARGIN_DB
+        momentsHub.highMinDb = VoiceDial.HIGH_DB
         momentsHub.marginDb = margin
-        momentsHub.liftMinDb = sensitivity.liftDb
+        momentsHub.liftMinDb = VoiceDial.LIFT_DB
         momentsHub.liftAllowed = rec.liftGuard.allowed(frame.timeMillis)
-        momentsHub.crispShiftDb = sensitivity.crispShiftDb
+        val shift = VoiceDial.shiftDb(dial)
+        momentsHub.crispShiftDb = shift
+        if (dial != rec.voiceDialLogged) {
+            momentsHub.log("voice dial: $dial (crisp bar +${shift.roundToInt()} dB)")
+            rec.voiceDialLogged = dial
+        }
         val wasSpeaking = rec.speech.speaking
         // How crisp the helmet mic sounds, against a bar set by the speed (wind), or the voice
         // detector (VoiceGate). The two-mic checks no longer count: the engine mic can be louder.
         val kmh = momentsHub.speedKmh
         levels.forEach { c ->
-            rec.speech.onLevel(c.timeMillis, c.chunkMillis, c.voice, c.crispDb, c.wholeDb, kmh, sensitivity.crispShiftDb)
+            rec.speech.onLevel(c.timeMillis, c.chunkMillis, c.voice, c.crispDb, c.wholeDb, kmh, shift)
         }
         momentsHub.setSpeaking(rec.speech.speaking)
         momentsHub.setVoiceShare(rec.speech.share, rec.speech.shareNeeded)
@@ -591,7 +596,7 @@ class RideSessionManager(
                 "voice start: level ${db(latest.levelDb)} · background ${db(latest.backgroundDb)} (+${db(latest.aboveDb, false)}) · " +
                     "${"%.1f".format(Locale.US, rec.speech.sustainedMillis / 1000.0)} s sustained · voice ${"%.2f".format(Locale.US, latest.voice)} · " +
                     (rec.speech.startHeard?.let { h ->
-                        "rules ${h.rules.joinToString("+") { r -> r.key }} · " +
+                        "rules ${h.rules.joinToString("+") { r -> r.key }} · dial ${voiceSettings.value.second} · " +
                             (h.crispDb?.let { "crisp ${"%.1f".format(Locale.US, it)} dB · " } ?: "") +
                             "bar ${"%.1f".format(Locale.US, h.barDb)} dB · "
                     } ?: "") +
@@ -800,6 +805,8 @@ class RideSessionManager(
         val liftGuard = com.ridetrack.telemetry.moments.LiftGuard()
         val engineRevs = com.ridetrack.telemetry.moments.EngineRevs()
         var lastSpeechHandled = Long.MIN_VALUE
+        /** The voice dial last written to the log (each ride logs it once, then on every change). */
+        var voiceDialLogged = -1
         var lastMicLog = 0L
         var chainHasGps = false
         var liveWasRunning = false

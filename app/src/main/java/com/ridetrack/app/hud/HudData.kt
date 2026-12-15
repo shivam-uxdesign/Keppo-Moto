@@ -88,6 +88,8 @@ data class HudData(
      */
     val voiceShare: Float? = null,
     val voiceShareNeeded: Float = 0.6f,
+    /** The voice dial (0..VoiceDial.MAX), shown under the pop-up while [voiceOn]. */
+    val voiceLevel: Int = 0,
     val speaking: Boolean = false,
     /** Both mics' levels while a two-transmitter receiver records (a meter per mic). */
     val twoMics: com.ridetrack.app.moments.TwoMicLevels? = null,

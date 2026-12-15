@@ -1,0 +1,45 @@
+package com.ridetrack.app
+
+import com.ridetrack.app.data.VoiceDial
+import com.ridetrack.telemetry.moments.VoiceGate
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VoiceDialTest {
+    @Test
+    fun zeroIsTheMeasuredBarAndEachStepAddsOneDb() {
+        assertEquals(0f, VoiceDial.shiftDb(0), 0f)
+        assertEquals(3f, VoiceDial.shiftDb(3), 0f)
+        assertEquals(VoiceDial.MAX.toFloat(), VoiceDial.shiftDb(VoiceDial.MAX), 0f)
+    }
+
+    @Test
+    fun outOfRangeLevelsAreClamped() {
+        assertEquals(0, VoiceDial.clamp(-2))
+        assertEquals(VoiceDial.MAX, VoiceDial.clamp(VoiceDial.MAX + 5))
+        assertEquals(VoiceDial.MAX.toFloat(), VoiceDial.shiftDb(99), 0f)
+    }
+
+    @Test
+    fun aHigherDialIgnoresRoadNoiseThatPassedAtZero() {
+        // Stopped, road noise at -4 dB crisp (15 Dec): passes the -6 bar at 0, not at 3 (bar -3).
+        fun films(level: Int): Boolean {
+            val gate = VoiceGate()
+            var t = 0L
+            repeat(30) { t += 50; gate.onLevel(t, 50, 0f, -4f, -30f, 0f, VoiceDial.shiftDb(level)) }
+            return gate.speaking
+        }
+        assertTrue(films(0))
+        assertFalse(films(3))
+    }
+
+    @Test
+    fun theVoiceDetectorStillStartsAtTheTop() {
+        val gate = VoiceGate()
+        var t = 0L
+        repeat(30) { t += 50; gate.onLevel(t, 50, 0.9f, -20f, -30f, 0f, VoiceDial.shiftDb(VoiceDial.MAX)) }
+        assertTrue(gate.speaking)
+    }
+}

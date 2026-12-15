@@ -57,7 +57,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import com.ridetrack.app.data.VoiceSensitivity
+import com.ridetrack.app.data.VoiceDial
 import com.ridetrack.app.hud.HudData
 import com.ridetrack.app.hud.HudStatus
 import com.ridetrack.app.hud.OverlayPermission
@@ -79,9 +79,9 @@ class HudSettingsViewModel(private val c: AppContainer) : ViewModel() {
     val hud: StateFlow<HudSettings> = c.settings.settings.map { it.hud }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HudSettings())
 
-    /** "Film when I speak" and its sensitivity: the preview shows the mic meter when it's on. */
-    val voice: StateFlow<Pair<Boolean, VoiceSensitivity>> = c.settings.settings.map { (it.moments.enabled && it.moments.voice) to it.moments.voiceSensitivity }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false to VoiceSensitivity.STRICT)
+    /** "Film when I speak" and the voice dial: the preview shows the mic meter when it's on. */
+    val voice: StateFlow<Pair<Boolean, Int>> = c.settings.settings.map { (it.moments.enabled && it.moments.voice) to it.moments.voiceLevel }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false to 0)
 
     fun setEnabled(v: Boolean) { viewModelScope.launch { c.settings.setHudEnabled(v) } }
     fun setLayout(v: HudLayout) { viewModelScope.launch { c.settings.setHudLayout(v) } }
@@ -110,9 +110,9 @@ fun HudSettingsScreen(onBack: () -> Unit) {
     val phase by rememberInfiniteTransition(label = "mic").animateFloat(
         0f, 1f, infiniteRepeatable(tween(6_000, easing = LinearEasing)), label = "micPhase",
     )
-    val sampleLevel = if (phase < 0.55f) 3f + 3f * kotlin.math.sin(phase * 40f) else voice.second.marginDb + 4f + 2f * kotlin.math.sin(phase * 50f)
+    val sampleLevel = if (phase < 0.55f) 3f + 3f * kotlin.math.sin(phase * 40f) else VoiceDial.MARGIN_DB + 4f + 2f * kotlin.math.sin(phase * 50f)
     val preview = if (voice.first) {
-        previewData.copy(voiceOn = true, micLevelDb = sampleLevel, voiceMarginDb = voice.second.marginDb, speaking = phase >= 0.65f)
+        previewData.copy(voiceOn = true, micLevelDb = sampleLevel, voiceMarginDb = VoiceDial.MARGIN_DB, voiceLevel = voice.second, speaking = phase >= 0.65f)
     } else {
         previewData
     }

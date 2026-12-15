@@ -58,7 +58,7 @@ import com.ridetrack.app.BuildConfig
 import com.ridetrack.app.data.MomentSettings
 import com.ridetrack.app.data.PhotoInterval
 import com.ridetrack.app.data.VideoQuality
-import com.ridetrack.app.data.VoiceSensitivity
+import com.ridetrack.app.data.VoiceDial
 import com.ridetrack.telemetry.moments.BackgroundLevel
 import com.ridetrack.telemetry.moments.SpeechGate
 import com.ridetrack.app.moments.SileroVad
@@ -140,7 +140,7 @@ internal fun MomentsSection(
                 Divider()
                 SubRow("What to film", whatSummary(m)) { onSub(MomentsSub.WHAT) }
                 Divider()
-                ToggleRow("Film when I speak", if (m.voice) "On · ${m.voiceSensitivity.label}" else "Off", m.voice, { vm.setMoments(m.copy(voice = it)) })
+                ToggleRow("Film when I speak", if (m.voice) "On · voice dial ${m.voiceLevel}" else "Off", m.voice, { vm.setMoments(m.copy(voice = it)) })
                 Divider()
                 SubRow("Write down what I say", transcribeSummary(m)) { onSub(MomentsSub.TRANSCRIBE) }
             }
@@ -244,7 +244,7 @@ internal fun MomentsSection(
                 Spacer(Modifier.height(RtDimens.sm))
                 Label("Voice level")
                 // Tunable during a ride: watch the pop-up's meter and adjust.
-                VoiceLevel(m.voiceSensitivity, m.mic, s.rideActive) { vm.setMoments(m.copy(voiceSensitivity = it)) }
+                VoiceLevel(m.voiceLevel, m.mic, s.rideActive) { vm.setMoments(m.copy(voiceLevel = it)) }
                 // Voice at speed: wind fills the mic, so where it sits matters more than the setting.
                 Text(
                     "Voice at speed: put the helmet mic inside the helmet near your chin, behind the padding and out of the airflow; keep the fur windscreen on; turn the receiver's gain down one step if the pop-up says the mic is overloaded; turn on DJI's noise cancelling for the helmet mic. With two mics (receiver on Stereo), the helmet mic standing out from the engine mic is enough to start a video, even in strong wind.",
@@ -612,14 +612,14 @@ private fun ChannelBar(role: String, name: String, db: Float?) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VoiceLevel(sensitivity: VoiceSensitivity, mic: String?, rideActive: Boolean, onSensitivity: (VoiceSensitivity) -> Unit) {
+private fun VoiceLevel(dial: Int, mic: String?, rideActive: Boolean, onDial: (Int) -> Unit) {
     val context = LocalContext.current
     val hub = com.ridetrack.app.ui.appContainer().momentsHub
     val rideLevel by hub.micLevel.collectAsStateWithLifecycle()
     val rideSpeaking by hub.speaking.collectAsStateWithLifecycle()
     var localLevel by remember { mutableStateOf<Float?>(null) }
     var localSpeaking by remember { mutableStateOf(false) }
-    val margin by rememberUpdatedState(sensitivity.marginDb)
+    val shift by rememberUpdatedState(VoiceDial.shiftDb(dial))
     val canListen = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     DisposableEffect(rideActive, mic, canListen) {
         val background = BackgroundLevel()
@@ -631,7 +631,7 @@ private fun VoiceLevel(sensitivity: VoiceSensitivity, mic: String?, rideActive: 
                 AudioEncoder(context, RollingBuffer(2_000_000L), device, vad = vad, onLevel = { t, db, len, voice, whole, high ->
                     val above = db - background.onLevel(t, db)
                     // The same check as on a ride, as if stopped (no speed off the bike).
-                    localSpeaking = gate.onLevel(t, len, voice, com.ridetrack.telemetry.moments.VoiceGate.crispDb(high, whole), whole, null)
+                    localSpeaking = gate.onLevel(t, len, voice, com.ridetrack.telemetry.moments.VoiceGate.crispDb(high, whole), whole, null, shift)
                     localLevel = above
                 })
             }.getOrNull()
@@ -647,14 +647,14 @@ private fun VoiceLevel(sensitivity: VoiceSensitivity, mic: String?, rideActive: 
     }
     val level = if (rideActive) rideLevel else localLevel
     val speaking = if (rideActive) rideSpeaking else localSpeaking
-    val loud = level != null && level >= sensitivity.marginDb
+    val loud = level != null && level >= VoiceDial.MARGIN_DB
     Column(Modifier.fillMaxWidth().padding(bottom = RtDimens.xs)) {
         Text(
             when {
                 !canListen -> "Allow the microphone to see the level."
-                level == null -> "Films at +${sensitivity.marginDb.roundToInt()} dB over the background, held about 1 s"
+                level == null -> "Films at +${VoiceDial.MARGIN_DB.roundToInt()} dB over the background, held about 1 s"
                 speaking -> "Films now · +${level.roundToInt()} dB over the background"
-                else -> "+${level.roundToInt()} dB over the background · films at +${sensitivity.marginDb.roundToInt()} dB, held about 1 s"
+                else -> "+${level.roundToInt()} dB over the background · films at +${VoiceDial.MARGIN_DB.roundToInt()} dB, held about 1 s"
             },
             style = RtType.caption,
             color = if (speaking) RtColors.Primary else RtColors.TextSecondary,
@@ -673,21 +673,20 @@ private fun VoiceLevel(sensitivity: VoiceSensitivity, mic: String?, rideActive: 
                 ),
             )
             // The margin.
-            Box(Modifier.offset(x = maxWidth * (sensitivity.marginDb / VOICE_METER_MAX)).width(2.dp).fillMaxHeight().background(RtColors.TextPrimary))
+            Box(Modifier.offset(x = maxWidth * (VoiceDial.MARGIN_DB / VOICE_METER_MAX)).width(2.dp).fillMaxHeight().background(RtColors.TextPrimary))
         }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Sensitivity", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.weight(1f))
-            Text(sensitivity.label, style = RtType.caption, color = RtColors.TextPrimary)
+            Text("Voice dial", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.weight(1f))
+            Text("$dial of ${VoiceDial.MAX}", style = RtType.caption, color = RtColors.TextPrimary)
         }
-        val steps = VoiceSensitivity.entries
         androidx.compose.material3.Slider(
-            value = steps.indexOf(sensitivity).toFloat(),
-            onValueChange = { v -> steps[v.roundToInt().coerceIn(0, steps.lastIndex)].let { if (it != sensitivity) onSensitivity(it) } },
-            valueRange = 0f..steps.lastIndex.toFloat(),
-            steps = steps.size - 2,
+            value = dial.toFloat(),
+            onValueChange = { v -> VoiceDial.clamp(v.roundToInt()).let { if (it != dial) onDial(it) } },
+            valueRange = 0f..VoiceDial.MAX.toFloat(),
+            steps = VoiceDial.MAX - 1,
             colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = RtColors.Primary, activeTrackColor = RtColors.Primary),
-            modifier = Modifier.semantics { stateDescription = sensitivity.label },
+            modifier = Modifier.semantics { stateDescription = "Voice dial $dial of ${VoiceDial.MAX}" },
         )
         Row {
             Text("Hears quieter talking", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.weight(1f))
@@ -695,7 +694,7 @@ private fun VoiceLevel(sensitivity: VoiceSensitivity, mic: String?, rideActive: 
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "Helmets let in different amounts of wind. Videos starting when you aren't talking: move it right. Talking not filmed: move it left. Balanced is the default. It moves every speech check together, including the helmet mic against the engine mic at speed.",
+            "0 is how it was measured on your rides. Each step needs the helmet mic to sound a little crisper before a video starts. Videos starting when you aren't talking: turn it up. Talking not filmed: turn it down. Also under the pop-up during a ride; change it when stopped.",
             style = RtType.caption,
             color = RtColors.TextTertiary,
         )

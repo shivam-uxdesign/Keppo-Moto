@@ -17,7 +17,7 @@ import com.ridetrack.app.MainActivity
 import com.ridetrack.app.data.HudLayout
 import com.ridetrack.app.data.HudSize
 import com.ridetrack.app.data.SettingsRepository
-import com.ridetrack.app.data.VoiceSensitivity
+import com.ridetrack.app.data.VoiceDial
 import com.ridetrack.app.ride.RideSessionManager
 import com.ridetrack.app.ui.hud.HudControlActions
 import com.ridetrack.telemetry.state.RideState
@@ -61,8 +61,8 @@ class HudController(
         // Notes show for SAVED_NOTE_MILLIS from their time: set it ahead to show this one longer.
         note.value = text to System.currentTimeMillis() + (showMillis - SAVED_NOTE_MILLIS).coerceAtLeast(0L)
     }
-    /** "Start filming when I speak" and its sensitivity, for the pop-up's level meter. */
-    private val voice = MutableStateFlow(false to VoiceSensitivity.STRICT)
+    /** "Start filming when I speak" and the voice dial, for the pop-up's meter and dial. */
+    private val voice = MutableStateFlow(false to 0)
 
     private val actions: HudControlActions = object : HudControlActions {
         override fun setLayout(layout: HudLayout) { scope.launch { settings.setHudLayout(layout) } }
@@ -84,6 +84,10 @@ class HudController(
         }
         override fun undoMicSwap() = moments.undoMicSwap()
         override fun dismissMicSwap() = moments.dismissMicSwap()
+        override fun setVoiceLevel(level: Int) {
+            voice.value = voice.value.first to VoiceDial.clamp(level)
+            scope.launch { settings.setVoiceLevel(level) }
+        }
         override fun filledUp() {
             com.ridetrack.app.fuel.FilledUp.now(context)
             overlay.closeControls()
@@ -141,7 +145,7 @@ class HudController(
         }
 
         scope.launch {
-            settings.settings.map { it.moments.voice to it.moments.voiceSensitivity }.distinctUntilChanged().collect { voice.value = it }
+            settings.settings.map { it.moments.voice to it.moments.voiceLevel }.distinctUntilChanged().collect { voice.value = it }
         }
 
         scope.launch {
@@ -268,12 +272,13 @@ class HudController(
             // The meter shows what the speech check uses: the mark comes down in wind, and with
             // two mics the helmet mic standing out from the engine mic fills the bar too.
             micLevelDb = run {
-                val margin = VoiceInWind.margin(voice.value.second.marginDb, moments.wind.value)
-                val fromLift = moments.micLift.value?.let { it / voice.value.second.liftDb * margin }
-                val fromHigh = moments.micHighLift.value?.let { it / voice.value.second.highDb * margin }
+                val margin = VoiceInWind.margin(VoiceDial.MARGIN_DB, moments.wind.value)
+                val fromLift = moments.micLift.value?.let { it / VoiceDial.LIFT_DB * margin }
+                val fromHigh = moments.micHighLift.value?.let { it / VoiceDial.HIGH_DB * margin }
                 listOfNotNull(moments.micLevel.value, fromLift, fromHigh).maxOrNull()
             },
-            voiceMarginDb = VoiceInWind.margin(voice.value.second.marginDb, moments.wind.value),
+            voiceMarginDb = VoiceInWind.margin(VoiceDial.MARGIN_DB, moments.wind.value),
+            voiceLevel = voice.value.second,
             speaking = moments.speaking.value,
             voiceShare = moments.voiceShare.value.share,
             voiceShareNeeded = moments.voiceShare.value.needed,
