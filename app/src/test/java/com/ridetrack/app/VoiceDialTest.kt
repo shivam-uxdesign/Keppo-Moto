@@ -24,7 +24,7 @@ class VoiceDialTest {
 
     @Test
     fun aHigherDialIgnoresRoadNoiseThatPassedAtZero() {
-        // Stopped, road noise at -4 dB crisp (15 Dec): passes the -6 bar at 0, not at 3 (bar -3).
+        // Stopped, road noise at -4 dB crisp (15 Dec): passes the -4.5 bar at 0, not at 3 (bar -1.5).
         fun films(level: Int): Boolean {
             val gate = VoiceGate()
             var t = 0L

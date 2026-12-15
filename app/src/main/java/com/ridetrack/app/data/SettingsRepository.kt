@@ -121,18 +121,15 @@ data class MomentSettings(
  */
 /**
  * The voice dial (15 Dec 2026): how readily "Film when I speak" starts a video, from 0 to [MAX],
- * set under the pop-up while testing. 0 is the bar measured on the rider's own rides (the old
- * Strictest setting); each step raises the voice gate's crisp bar by [STEP_DB] at every speed, so
+ * set under the pop-up while testing. 0 is the voice gate's speed bands as fit to the rider's own
+ * rides; each step raises every band's crisp bar by [STEP_DB], so
  * road noise has to sound crisper before it counts. The voice detector starts videos at any level.
- * [MARGIN_DB], [LIFT_DB] and [HIGH_DB] are the older loudness and two-mic checks (Strictest's),
- * now only logged and shown on the meters.
+ * [MARGIN_DB] is the older loudness check (Strictest's), now only logged and shown on the meters.
  */
 object VoiceDial {
     const val MAX = 10
     const val STEP_DB = 1f
     const val MARGIN_DB = 20f
-    const val LIFT_DB = 8f
-    const val HIGH_DB = 7f
 
     fun clamp(level: Int): Int = level.coerceIn(0, MAX)
 

@@ -60,7 +60,6 @@ import com.ridetrack.app.data.PhotoInterval
 import com.ridetrack.app.data.VideoQuality
 import com.ridetrack.app.data.VoiceDial
 import com.ridetrack.telemetry.moments.BackgroundLevel
-import com.ridetrack.telemetry.moments.SpeechGate
 import com.ridetrack.app.moments.SileroVad
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset

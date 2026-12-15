@@ -6,9 +6,14 @@ package com.ridetrack.telemetry.moments
  * A voice puts a crisp layer on the sound (1–4 kHz); wind is a deep roar with little of it. So a
  * chunk counts when the helmet mic's crisp band stands close enough to its whole-band level
  * ([crispDb] = 1–4 kHz level − whole-band level), or when the voice detector hears a voice. How
- * close it must be comes from the speed ([barDb]): fast, wind roars but isn't crisp, so a little
- * crispness is the rider; slow, horns, traffic and idle are crisp too, so the bar is higher (and
- * the voice detector, which works without wind, does more of the work).
+ * close it must be comes from the speed ([barDb]), in 10 km/h bands: fast, wind roars but isn't
+ * crisp, so a little crispness is the rider; slow, horns, traffic and idle are crisp too, so the
+ * bar is higher (and the voice detector, which works without wind, does more of the work).
+ *
+ * The bands (15 Dec 2026) were fit by replaying the 13, 14 and 15 Dec rides against the rider's
+ * marks: each as high as it goes while every marked stretch of talk is still filmed, and never
+ * higher than a slower band (wind only grows with speed). 0–30 km/h are at that limit; 90–100
+ * had no ride data and copies 80–90.
  *
  * Measured on the rider's own marks (13 and 14 Dec rides, talking, singing and laughing from
  * 0 to 88 km/h): silence at 45 km/h and up stayed under −11.5 dB nine times in ten; voice sat
@@ -128,19 +133,24 @@ class VoiceGate(
         const val SILENT_DB = -80f
         /** Silero's own default. */
         const val VOICE_MIN = 0.5f
-        /** The crisp bar slow and stopped (dB), up to [SLOW_KMH]… */
-        const val SLOW_BAR_DB = -6f
-        /** …and at [FAST_KMH] and up, in between in a straight line. */
-        const val FAST_BAR_DB = -8f
-        const val SLOW_KMH = 20f
-        const val FAST_KMH = 50f
+        /** Each band's middle (km/h): 0–10, 10–20 … 90–100. */
+        private val BAND_KMH = floatArrayOf(5f, 15f, 25f, 35f, 45f, 55f, 65f, 75f, 85f, 95f)
+        /** Each band's crisp bar (dB). */
+        val BAND_BAR_DB = floatArrayOf(-4.5f, -5f, -6.3f, -6.5f, -6.7f, -7.5f, -7.5f, -7.5f, -8f, -8f)
         /** The window must be this full before a start: the first chunks of a ride (or after a reset) can't start on their own. */
         private const val FULL = 0.9
 
-        /** The crisp bar at [speedKmh] (dB): see [VoiceGate]. */
+        /**
+         * The crisp bar at [speedKmh] (dB), from its band; between two bands' middles it glides
+         * in a straight line, so riding across a band's edge doesn't jump. No speed = stopped.
+         */
         fun barDb(speedKmh: Float?): Float {
-            val x = (((speedKmh ?: 0f) - SLOW_KMH) / (FAST_KMH - SLOW_KMH)).coerceIn(0f, 1f)
-            return SLOW_BAR_DB + (FAST_BAR_DB - SLOW_BAR_DB) * x
+            val v = speedKmh ?: 0f
+            if (v <= BAND_KMH.first()) return BAND_BAR_DB.first()
+            if (v >= BAND_KMH.last()) return BAND_BAR_DB.last()
+            val i = BAND_KMH.indexOfLast { it <= v }
+            val x = (v - BAND_KMH[i]) / (BAND_KMH[i + 1] - BAND_KMH[i])
+            return BAND_BAR_DB[i] + (BAND_BAR_DB[i + 1] - BAND_BAR_DB[i]) * x
         }
 
         /** The helmet mic's crisp band against its whole band (dB), from the two levels (dBFS). */

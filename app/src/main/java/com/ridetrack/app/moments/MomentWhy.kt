@@ -1,7 +1,6 @@
 package com.ridetrack.app.moments
 
 import com.ridetrack.telemetry.model.RideEventType
-import com.ridetrack.telemetry.moments.SpeechGate
 import com.ridetrack.telemetry.moments.VoiceGate
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -16,6 +15,7 @@ data class MomentWhy(
     /** Talking: the highest readings while it started (dB over the background, 0..1, dB, dB). */
     val aboveDb: Float? = null,
     val voice: Float? = null,
+    /** Old clips only (before 15 Dec 2026): the two-mic checks, helmet mic against the engine mic. */
     val liftDb: Float? = null,
     val highLiftDb: Float? = null,
     /** 0 calm .. 1 heavy wind, from the background and the speed. */
@@ -32,7 +32,7 @@ data class MomentWhy(
     enum class Starter {
         /** The voice detector heard a voice. */
         VOICE,
-        /** Only the two-mic checks: the helmet mic louder than the engine mic (could be wind). */
+        /** Old clips only: the two-mic checks, the helmet mic louder than the engine mic (could be wind). */
         VOICE_TWO_MIC,
         /** The helmet mic sounded crisp (speech's 1–4 kHz) for the speed, without the detector. */
         VOICE_CRISP,
@@ -60,18 +60,6 @@ data class MomentWhy(
     ).joinToString(" · ")
 
     companion object {
-        /** Talking started it: what the speech gate heard then. */
-        fun voice(h: SpeechGate.Heard, speedKmh: Float?, wind: Float?): MomentWhy = MomentWhy(
-            starter = if (SpeechGate.Rule.VOICE in h.rules) Starter.VOICE else Starter.VOICE_TWO_MIC,
-            aboveDb = h.aboveDb,
-            voice = h.voice,
-            liftDb = h.liftDb,
-            highLiftDb = h.highLiftDb,
-            wind = wind,
-            rules = h.rules.map { it.key }.toSet(),
-            speedKmh = speedKmh,
-        )
-
         /** Talking started it: what the voice gate heard then. */
         fun voice(h: VoiceGate.Heard, speedKmh: Float?, wind: Float?): MomentWhy = MomentWhy(
             starter = if (VoiceGate.Rule.VOICE in h.rules) Starter.VOICE else Starter.VOICE_CRISP,

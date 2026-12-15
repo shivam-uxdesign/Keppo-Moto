@@ -7,7 +7,6 @@ import com.ridetrack.app.moments.MomentWhy
 import com.ridetrack.app.moments.exportName
 import com.ridetrack.app.moments.withWhy
 import com.ridetrack.telemetry.model.RideEventType
-import com.ridetrack.telemetry.moments.SpeechGate
 import com.ridetrack.telemetry.moments.VoiceGate
 import java.io.File
 import java.time.ZoneOffset
@@ -22,13 +21,17 @@ class MomentWhyTest {
         durationMillis = 20_000, starred = false, source = source, why = why,
     )
 
-    private fun heard(vararg rules: SpeechGate.Rule) = SpeechGate.Heard(rules.toSet(), 7.4f, 0.82f, null, 4.1f)
+    /** A clip saved before 15 Dec 2026, by the old two-mic speech gate (still readable). */
+    private fun old(vararg rules: String) = MomentWhy(
+        starter = if ("voice" in rules) MomentWhy.Starter.VOICE else MomentWhy.Starter.VOICE_TWO_MIC,
+        aboveDb = 7.4f, voice = 0.82f, highLiftDb = 4.1f, wind = 1f, rules = rules.toSet(), speedKmh = 96f,
+    )
 
     @Test
     fun `the plain line says what started it, and the speed`() {
-        val voice = clip(setOf(RideEventType.VOICE), why = MomentWhy.voice(heard(SpeechGate.Rule.VOICE, SpeechGate.Rule.HIGH), 96f, 1f))
+        val voice = clip(setOf(RideEventType.VOICE), why = old("voice", "high"))
         assertEquals("Your voice · clearly heard · 96 km/h", MomentWhy.line(voice, "96 km/h"))
-        val twoMic = clip(setOf(RideEventType.VOICE), why = MomentWhy.voice(heard(SpeechGate.Rule.HIGH), 96f, 1f))
+        val twoMic = clip(setOf(RideEventType.VOICE), why = old("high"))
         assertEquals("Your voice? · helmet mic louder than engine mic, could be wind", MomentWhy.line(twoMic, null))
         assertEquals("Engine rev · 12 km/h", MomentWhy.line(clip(setOf(RideEventType.ENGINE_REV, RideEventType.VOICE)), "12 km/h"))
         assertEquals("You pressed record", MomentWhy.line(clip(emptySet(), MomentSource.MANUAL), null))
@@ -43,13 +46,13 @@ class MomentWhyTest {
 
     @Test
     fun `talking that started a video with an event waiting is still the voice`() {
-        val m = clip(setOf(RideEventType.ENGINE_REV, RideEventType.VOICE), why = MomentWhy.voice(heard(SpeechGate.Rule.VOICE), 10f, 0.2f))
+        val m = clip(setOf(RideEventType.ENGINE_REV, RideEventType.VOICE), why = old("voice"))
         assertEquals("voice", MomentWhy.key(m))
     }
 
     @Test
     fun `stored and read back the same, notes with odd characters included`() {
-        val w = MomentWhy.voice(heard(SpeechGate.Rule.VOICE, SpeechGate.Rule.HIGH), 96f, 1f)
+        val w = old("voice", "high")
             .copy(oneMic = "one mic: 12 s; receiver=Mono 100%")
         val back = MomentWhy.decode(MomentWhy.encode(w))
         assertEquals(w.starter, back?.starter)
@@ -61,7 +64,7 @@ class MomentWhyTest {
 
     @Test
     fun `the numbers for the export`() {
-        val w = MomentWhy.voice(heard(SpeechGate.Rule.VOICE, SpeechGate.Rule.HIGH), 96f, 1f)
+        val w = old("voice", "high")
         assertEquals("voice 0.82 · +7 dB over background · high +4 dB · wind 1.00 · rules voice+high · 96 km/h", w.numbers())
     }
 

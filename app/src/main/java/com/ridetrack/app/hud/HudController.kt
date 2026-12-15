@@ -205,13 +205,6 @@ class HudController(
         }
 
         scope.launch {
-            // "Speaking" for 30 s with no voice in it: engine or wind kept the video going.
-            moments.liftDistrusted.collect { at ->
-                if (at > 0) note.value = "That was engine noise, not your voice · it won't keep filming now" to at
-            }
-        }
-
-        scope.launch {
             // Riding off after a break: say so briefly under the pop-up.
             var wasOnBreak = false
             session.frame.map { it?.onBreak == true }.distinctUntilChanged().collect { onBreak ->
@@ -269,14 +262,8 @@ class HudController(
             d.copy(savedNote = d.savedNote ?: shot)
         }.copy(
             voiceOn = voice.value.first && session.active.value?.moments != null,
-            // The meter shows what the speech check uses: the mark comes down in wind, and with
-            // two mics the helmet mic standing out from the engine mic fills the bar too.
-            micLevelDb = run {
-                val margin = VoiceInWind.margin(VoiceDial.MARGIN_DB, moments.wind.value)
-                val fromLift = moments.micLift.value?.let { it / VoiceDial.LIFT_DB * margin }
-                val fromHigh = moments.micHighLift.value?.let { it / VoiceDial.HIGH_DB * margin }
-                listOfNotNull(moments.micLevel.value, fromLift, fromHigh).maxOrNull()
-            },
+            // The helmet mic's level over its background (the meter itself fills with the voice share).
+            micLevelDb = moments.micLevel.value,
             voiceMarginDb = VoiceInWind.margin(VoiceDial.MARGIN_DB, moments.wind.value),
             voiceLevel = voice.value.second,
             speaking = moments.speaking.value,

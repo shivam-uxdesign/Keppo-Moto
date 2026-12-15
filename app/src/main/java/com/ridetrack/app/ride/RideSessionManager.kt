@@ -18,7 +18,6 @@ import com.ridetrack.app.moments.MomentsHub
 import com.ridetrack.telemetry.model.MountOrientation
 import com.ridetrack.telemetry.moments.MomentPlanner
 import com.ridetrack.telemetry.model.RideEventType
-import com.ridetrack.telemetry.moments.SpeechGate
 import com.ridetrack.telemetry.moments.MomentWindow
 import com.ridetrack.telemetry.moments.MomentTriggers
 import com.ridetrack.telemetry.moments.PhotoScheduler
@@ -490,8 +489,8 @@ class RideSessionManager(
      * "Start filming when I speak": speech starts a video with a 10 s look-back (taking over
      * an event clip being filmed), and keeps it going until 5 s after the rider stops talking.
      * Speech during an event video extends it the same way. Works riding, stopped, paused or on a
-     * break; off only when the phone is off the mount. Speaking = 1.5 s of sound in the voice
-     * range, clearly above the background noise (see [SpeechGate]).
+     * break; off only when the phone is off the mount. Speaking = the helmet mic alone, crisp
+     * enough for the speed or heard by the voice detector (see VoiceGate); the engine mic only films revs.
      */
     private fun listenForSpeech(rec: Recorder, frame: TelemetryFrame) {
         val levels = momentsHub.drainLevels()
@@ -504,10 +503,6 @@ class RideSessionManager(
             return
         }
         val margin = VoiceDial.MARGIN_DB
-        momentsHub.highMinDb = VoiceDial.HIGH_DB
-        momentsHub.marginDb = margin
-        momentsHub.liftMinDb = VoiceDial.LIFT_DB
-        momentsHub.liftAllowed = rec.liftGuard.allowed(frame.timeMillis)
         val shift = VoiceDial.shiftDb(dial)
         momentsHub.crispShiftDb = shift
         if (dial != rec.voiceDialLogged) {
@@ -612,7 +607,6 @@ class RideSessionManager(
                 "mic: level ${db(latest.levelDb)} · background ${db(latest.backgroundDb)} (+${db(latest.aboveDb, false)}, peak +${db(peak, false)}) · " +
                     "voice ${"%.2f".format(Locale.US, levels.maxOf { it.voice })} · margin +${margin.roundToInt()} dB · " +
                     "wind ${"%.2f".format(Locale.US, com.ridetrack.telemetry.moments.VoiceInWind.wind(latest.backgroundDb, momentsHub.speedKmh))}" +
-                    (levels.mapNotNull { it.liftDb }.maxOrNull()?.let { " · lift +${it.roundToInt()} dB" } ?: "") +
                     momentsHub.highSummary() +
                     (levels.mapNotNull { it.crispDb }.maxOrNull()?.let { " · crisp ${"%.1f".format(Locale.US, it)} dB (bar ${"%.1f".format(Locale.US, rec.speech.lastBarDb)})" } ?: "") +
                     " · ${if (speaking) "speaking" else "quiet"} · $speed",
@@ -802,7 +796,6 @@ class RideSessionManager(
         /** "Start filming when I speak". */
         val speech = com.ridetrack.telemetry.moments.VoiceGate()
         /** Stops the helmet-vs-engine rule keeping a video going with no voice in it (mics swapped, revs). */
-        val liftGuard = com.ridetrack.telemetry.moments.LiftGuard()
         val engineRevs = com.ridetrack.telemetry.moments.EngineRevs()
         var lastSpeechHandled = Long.MIN_VALUE
         /** The voice dial last written to the log (each ride logs it once, then on every change). */

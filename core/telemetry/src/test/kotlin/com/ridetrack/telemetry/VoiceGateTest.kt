@@ -16,13 +16,17 @@ class VoiceGateTest {
         List(n) { i -> onLevel(from + i * chunk, chunk, voice, crisp, level, kmh) }
 
     @Test
-    fun `the bar follows the speed`() {
-        assertEquals(-6f, VoiceGate.barDb(null))
-        assertEquals(-6f, VoiceGate.barDb(0f))
-        assertEquals(-6f, VoiceGate.barDb(20f))
-        assertEquals(-7f, VoiceGate.barDb(35f), 0.001f)
-        assertEquals(-8f, VoiceGate.barDb(50f))
-        assertEquals(-8f, VoiceGate.barDb(110f))
+    fun `the bar follows the speed in 10 km per hour bands, gliding between them`() {
+        assertEquals(-4.5f, VoiceGate.barDb(null))
+        assertEquals(-4.5f, VoiceGate.barDb(0f))
+        assertEquals(-4.5f, VoiceGate.barDb(5f))
+        assertEquals(-4.75f, VoiceGate.barDb(10f), 0.001f)
+        assertEquals(-6.5f, VoiceGate.barDb(35f), 0.001f)
+        assertEquals(-7.5f, VoiceGate.barDb(65f), 0.001f)
+        assertEquals(-8f, VoiceGate.barDb(95f))
+        assertEquals(-8f, VoiceGate.barDb(130f))
+        // Never higher at a faster speed: wind only grows.
+        (0..120).map { VoiceGate.barDb(it.toFloat()) }.zipWithNext().forEach { (a, b) -> assertTrue(b <= a + 1e-6f) }
     }
 
     @Test

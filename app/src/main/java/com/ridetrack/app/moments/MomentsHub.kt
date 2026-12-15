@@ -219,10 +219,6 @@ class MomentsHub {
         publish()
     }
 
-    private val _micLift = MutableStateFlow<Float?>(null)
-    /** With two mics: how much the helmet mic stands out from the engine mic now (dB); null with one mic. */
-    val micLift: StateFlow<Float?> = _micLift.asStateFlow()
-
     private val _twoMics = MutableStateFlow<TwoMicLevels?>(null)
     /** Both mics' loudness while a two-channel receiver records (null otherwise). */
     val twoMics: StateFlow<TwoMicLevels?> = _twoMics.asStateFlow()
@@ -230,20 +226,7 @@ class MomentsHub {
     /** From the audio thread: each mic's loudness (dBFS) and what's known about them. */
     fun reportTwo(voiceDb: Float, engineDb: Float, kind: TwoMicKind) {
         _twoMics.value = TwoMicLevels(voiceDb, engineDb, kind)
-        // The helmet mic against the engine mic says who's talking; only once they're known to be two
-        // different mics (one mic on both sides, mixed or as a backup copy, only differs in noise).
-        if (liftResetPending) {
-            liftResetPending = false
-            twoMicLift.reset()
-        }
-        val l = if (kind == TwoMicKind.TWO && voiceDb > com.ridetrack.telemetry.moments.VoiceGate.SILENT_DB) twoMicLift.onLevels(System.currentTimeMillis(), voiceDb, engineDb) else null
-        lift = if (_voiceOnEngineSide.value) null else l
     }
-
-    private val twoMicLift = com.ridetrack.telemetry.moments.TwoMicLift()
-    @Volatile private var lift: Float? = null
-    /** The mics' roles just changed: the helmet-vs-engine baselines start again (on the audio thread). */
-    @Volatile private var liftResetPending = false
 
     /** The engine side's voice probability, from the second voice detector (two mics). */
     @Volatile private var engineVoice: Float? = null
@@ -251,35 +234,25 @@ class MomentsHub {
         engineVoice = p
     }
 
-    // The voice's crisp part (1–4 kHz), where wind is weakest: above its own background, and the
-    // helmet mic against the engine mic there. Logged with each mic line (peaks since the last).
+    // The helmet mic's crisp part (1–4 kHz) above its own background, logged with each mic line
+    // (the peak since the last). The engine mic plays no part in it: it only films revs.
     private val highBackground = BackgroundLevel(8_000L)
-    private val highLift = com.ridetrack.telemetry.moments.HighBandLift()
-    /** The latest crisp-band lift (two mics), going into the next chunk for the speech check. */
-    @Volatile private var latestHighLift: Float? = null
-    private val _micHighLift = MutableStateFlow<Float?>(null)
-    /** How far the helmet mic stands out in the crisp band (dB), for the HUD meter. */
-    val micHighLift: StateFlow<Float?> = _micHighLift.asStateFlow()
     private var highPeak: Float? = null
-    private var highLiftPeak: Float? = null
+    @Suppress("UNUSED_PARAMETER")
     fun reportHigh(timeMillis: Long, voiceDb: Float, engineDb: Float?) = synchronized(highBackground) {
         // A silent mic (a call has it, the receiver dropped out) teaches nothing: after it, the
         // usual level would sit far too low and everything would stand out.
         if (voiceDb <= com.ridetrack.telemetry.moments.VoiceGate.SILENT_DB) return@synchronized
         val bg = if (_speaking.value) highBackground.current else highBackground.onLevel(timeMillis, voiceDb)
         highPeak = maxOf(highPeak ?: -99f, voiceDb - bg)
-        latestHighLift = engineDb?.let { e -> highLift.onLevels(timeMillis, voiceDb, e).also { highLiftPeak = maxOf(highLiftPeak ?: -99f, it) } }
     }
 
-    /** " · high +6 dB · high lift +4 dB" since the last call, for the mic line; empty before any audio. */
+    /** " · high +6 dB" since the last call, for the mic line; empty before any audio. */
     fun highSummary(): String = synchronized(highBackground) {
-        val out = (highPeak?.let { " · high +${it.roundToInt()} dB" } ?: "") + (highLiftPeak?.let { " · high lift +${it.roundToInt()} dB" } ?: "")
-        highPeak = null; highLiftPeak = null
+        val out = highPeak?.let { " · high +${it.roundToInt()} dB" } ?: ""
+        highPeak = null
         out
     }
-
-    /** The crisp-band lift that counts as talking, from the rider's sensitivity (set each ride tick). */
-    @Volatile var highMinDb: Float = com.ridetrack.telemetry.moments.HighBandLift.SPEECH_DB
 
     private val _voiceLike = MutableStateFlow(true)
     /** The latest chunk passed the voice detector (the HUD says when loudness alone isn't enough). */
@@ -313,7 +286,7 @@ class MomentsHub {
         val swap = onSwapMics ?: return
         rolesDecided = true
         val now = swap()
-        restartLifts()
+        restartRoleCheck()
         _swapSetting.value = now
         _micSwapBanner.value = false
         log("two mics: Undo pressed: the mics are back as set (helmet on Mic ${if (now) 2 else 1}); no more automatic swaps this ride")
@@ -326,28 +299,17 @@ class MomentsHub {
         log("two mics: swap note dismissed (the swap stays)")
     }
 
-    private fun restartLifts() {
+    private fun restartRoleCheck() {
         synchronized(roleCheck) { roleCheck.reset() }
-        lift = null
-        liftResetPending = true
-        synchronized(highBackground) { highLift.reset() }
-        latestHighLift = null
     }
 
     private val _voiceOnEngineSide = MutableStateFlow(false)
     /**
      * The voice keeps being heard on the side set as Engine and not on the Voice side, even after
-     * the app swapped them (or with nothing to swap): the helmet-against-engine comparison is off
-     * for the rest of the ride (it would read revs as talking).
+     * the app swapped them (or with nothing to swap): the pop-up says so once, and Settings offers
+     * the swap after the ride.
      */
     val voiceOnEngineSide: StateFlow<Boolean> = _voiceOnEngineSide.asStateFlow()
-
-    private val _liftDistrusted = MutableStateFlow(0L)
-    /** When the "helmet mic stands out" rule last kept a video going with no voice in it (0 = never). */
-    val liftDistrusted: StateFlow<Long> = _liftDistrusted.asStateFlow()
-    fun reportLiftDistrusted(timeMillis: Long) {
-        _liftDistrusted.value = timeMillis
-    }
 
     private val _wind = MutableStateFlow(0f)
     /** How windy the mic is now: 0 calm .. 1 heavy wind (from the background level), for the HUD's mark. */
@@ -390,8 +352,7 @@ class MomentsHub {
             // Not learned while talking, nor from a silent mic (a call's silence would make the
             // ride's sound look loud for a while after it).
             val bg = if (_speaking.value || silent) background.current else background.onLevel(timeMillis, levelDb)
-            val two = _twoMics.value?.kind != TwoMicKind.MONO && !_voiceOnEngineSide.value
-            VoiceChunk(timeMillis, levelDb, bg, chunkMillis, voice, lift.takeIf { two }, latestHighLift.takeIf { two }, wholeDb, crisp).also {
+            VoiceChunk(timeMillis, levelDb, bg, chunkMillis, voice, wholeDb, crisp).also {
                 levels += it
                 if (levels.size > MAX_LEVELS) levels.subList(0, levels.size - MAX_LEVELS).clear()
             }
@@ -403,21 +364,17 @@ class MomentsHub {
                 // The helmet mic is on the side set as Engine: swap them now, from this chunk on.
                 autoSwapped = true
                 val now = swap()
-                restartLifts()
+                restartRoleCheck()
                 _swapSetting.value = now
                 _micSwapBanner.value = true
                 log("two mics: the voice kept coming in on the side set as Engine, not on the Voice side: swapped the mics now (helmet on Mic ${if (now) 2 else 1}); saved for the next ride, Undo on the pop-up")
             } else if (swapped && !_voiceOnEngineSide.value) {
                 _voiceOnEngineSide.value = true
-                lift = null
-                log("two mics: the voice is heard on Mic 2 (set as Engine), not on Mic 1: the mics look swapped. Helmet-vs-engine check off for this ride; swap them in Settings › Moments › Two mics")
+                log("two mics: the voice is heard on Mic 2 (set as Engine), not on Mic 1: the mics look swapped. Engine revs may be missed this ride; swap them in Settings › Moments › Two mics")
             }
         }
         _wind.value = com.ridetrack.telemetry.moments.VoiceInWind.wind(chunk.backgroundDb, speedKmh)
-        _voiceLike.value = voice >= com.ridetrack.telemetry.moments.VoiceInWind.voiceMin(_wind.value) ||
-            (chunk.highLiftDb ?: -99f) >= highMinDb
-        _micHighLift.value = chunk.highLiftDb
-        _micLift.value = chunk.liftDb
+        _voiceLike.value = voice >= com.ridetrack.telemetry.moments.VoiceInWind.voiceMin(_wind.value)
         _micLevel.value = chunk.aboveDb
     }
 
@@ -426,10 +383,6 @@ class MomentsHub {
     /** The voice trace (tester builds; set by the recorder while a ride runs), and what it needs from the session. */
     @Volatile var trace: VoiceTrace? = null
     @Volatile var speedKmh: Float? = null
-    /** The rider's sensitivity, and whether the helmet-vs-engine rule is allowed now (set each ride tick), for the trace's rules column. */
-    @Volatile var marginDb: Float = 0f
-    @Volatile var liftMinDb: Float = com.ridetrack.telemetry.moments.VoiceInWind.LIFT_DB
-    @Volatile var liftAllowed: Boolean = true
     /** The rider's sensitivity as a shift of the crisp bar (VoiceGate), for the trace's rules column. */
     @Volatile var crispShiftDb: Float = 0f
 
@@ -448,13 +401,7 @@ class MomentsHub {
 
     fun clearLevel() {
         _micLevel.value = null
-        _micHighLift.value = null
-        latestHighLift = null
-        synchronized(highBackground) { highLift.reset() }
-        _micLift.value = null
         _wind.value = 0f
-        lift = null
-        twoMicLift.reset()
         engineVoice = null
         _twoMics.value = null
         synchronized(levels) {
@@ -520,7 +467,6 @@ class MomentsHub {
         rolesDecided = false
         _micSwapBanner.value = false
         _swapSetting.value = null
-        _liftDistrusted.value = 0L
         clipStart = null
         _state.value = MomentState()
         clearLevel()
@@ -562,22 +508,16 @@ enum class TwoMicKind {
 /** Each mic's loudness in dBFS (-90 silent, 0 loudest), as the HUD and settings meters show it. */
 data class TwoMicLevels(val voiceDb: Float, val engineDb: Float, val kind: TwoMicKind)
 
-/** One audio chunk: its level in the voice range and the background then (dBFS), and how voice-like it is (0..1). */
-/**
- * One audio chunk: its level in the voice range and the background then (dBFS), how voice-like
- * it is (0..1), and with two mics how much the helmet mic stands out from the engine mic ([liftDb]).
- */
 /** The voice gate's share of the last second counted as talking (0..1), and the share that starts or keeps a video. */
 data class VoiceShare(val share: Float, val needed: Float)
 
+/** One helmet-mic chunk: its level in the voice range and the background then (dBFS), and how voice-like it is (0..1). */
 data class VoiceChunk(
     val timeMillis: Long,
     val levelDb: Float,
     val backgroundDb: Float,
     val chunkMillis: Long,
     val voice: Float = 1f,
-    val liftDb: Float? = null,
-    val highLiftDb: Float? = null,
     /** The helmet mic's whole-band level (dBFS); at or under VoiceGate.SILENT_DB it heard nothing. */
     val wholeDb: Float = 0f,
     /** How crisp the helmet mic sounds: its 1–4 kHz level minus its whole band (dB); null when silent. */

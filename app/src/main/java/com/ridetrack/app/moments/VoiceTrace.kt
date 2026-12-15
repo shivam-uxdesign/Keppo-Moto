@@ -47,7 +47,7 @@ class VoiceTrace(private val file: File) {
         engineVoice: Float?,
         twoKind: TwoMicKind?,
         speaking: Boolean,
-        /** Which rules counted this chunk as talking ("voice+high"; empty = none), see [com.ridetrack.telemetry.moments.SpeechGate.Rule]. */
+        /** Which rules counted this chunk as talking ("voice+high"; empty = none), see [com.ridetrack.telemetry.moments.VoiceGate.Rule]. */
         rules: String = "",
     ) {
         fun f(v: Float?, d: Int = 1) = v?.takeIf { it.isFinite() }?.let { String.format(Locale.US, "%.${d}f", it) } ?: ""
@@ -65,8 +65,6 @@ class VoiceTrace(private val file: File) {
             .append(f(engineVoice, 2)).append(',')
             .append(twoKind?.name ?: "").append(',')
             .append(f(a.independence?.toFloat(), 2)).append(',')
-            .append(f(chunk?.liftDb)).append(',')
-            .append(f(chunk?.highLiftDb)).append(',')
             .append(f(wind, 2)).append(',')
             .append(f(a.clipped * 100f, 2)).append(',')
             .append(if (speaking) 1 else 0).append(',')
@@ -89,6 +87,6 @@ class VoiceTrace(private val file: File) {
         const val FILE_NAME = "voice-trace.csv"
         private const val FLUSH_EVERY_MILLIS = 5_000L
         const val HEADER = "t_ms,chunk_ms,speed_kmh,level_db,background_db,voice,voice_dewind,high_db,engine_high_db," +
-            "left_db,right_db,engine_voice,two_mics,independence,lift_db,high_lift_db,wind,clipped_pct,speaking,rules"
+            "left_db,right_db,engine_voice,two_mics,independence,wind,clipped_pct,speaking,rules"
     }
 }
