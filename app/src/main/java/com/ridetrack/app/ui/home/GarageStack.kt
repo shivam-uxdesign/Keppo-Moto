@@ -1,12 +1,14 @@
 package com.ridetrack.app.ui.home
 
 import com.ridetrack.app.ui.format.Units
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.sign
+import kotlin.math.sin
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
-import com.ridetrack.app.ui.theme.RtDimens
 import com.ridetrack.app.ui.theme.RideDark
 import com.ridetrack.app.ui.theme.LocalRtPalette
 import androidx.compose.runtime.setValue
@@ -104,10 +106,11 @@ private val CardShape = RoundedCornerShape(26.dp)
 private val CardHeight = 292.dp
 
 /**
- * The garage as coverflow: the selected bike faces you as a full card you slide to start a
- * ride on, and the other bikes turn away in 3D on either side. Swipe left or right, or tap a
- * side card, to change bikes; up and down always scrolls the page. Tap the front card to flip
- * it over to the bike's lifetime stats.
+ * The garage as a stack of cards: the selected bike is a full-width card you slide to start a
+ * ride on; the bikes before and after it tuck behind, slightly smaller, showing a strip on each
+ * side. Swipe left or right (the cards swing in 3D as they pass), or tap a strip, to change
+ * bikes; up and down always scrolls the page. Tap the front card to flip it to the bike's
+ * lifetime stats.
  */
 @Composable
 fun GarageStack(
@@ -126,81 +129,121 @@ fun GarageStack(
 ) {
     RideDark {
         val index = bikes.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)
-        val pager = rememberPagerState(initialPage = index) { bikes.size }
         val scope = rememberCoroutineScope()
         val reduce = rememberReduceMotion()
         val haptics = rememberHaptics()
-        val currentBikes by rememberUpdatedState(bikes)
+        // Where the stack is, in bikes: 1.0 is the second bike at the front; 0.5 is halfway.
+        val pos = remember { Animatable(index.toFloat()) }
+        // Which way the cards are moving (+1 to the next bike), for the swing.
+        var dir by remember { mutableFloatStateOf(0f) }
         val currentSelected by rememberUpdatedState(selected.id)
+        val currentBikes by rememberUpdatedState(bikes)
         val select by rememberUpdatedState(onSelect)
+
+        fun settle(target: Int) {
+            val t = target.coerceIn(0, currentBikes.lastIndex)
+            dir = sign(t - pos.value)
+            scope.launch { if (reduce) pos.snapTo(t.toFloat()) else pos.animateTo(t.toFloat(), spring(dampingRatio = 0.85f, stiffness = 380f)) }
+            val b = currentBikes[t]
+            if (b.id != currentSelected) {
+                haptics.tick()
+                select(b.id)
+            }
+        }
         // The selected bike changed elsewhere (a new bike, the Bikes tab): turn to it.
         LaunchedEffect(index) {
-            if (pager.settledPage != index && !pager.isScrollInProgress) {
-                if (reduce) pager.scrollToPage(index) else pager.animateScrollToPage(index)
+            if (!pos.isRunning && pos.value != index.toFloat()) {
+                dir = sign(index - pos.value)
+                if (reduce) pos.snapTo(index.toFloat()) else pos.animateTo(index.toFloat(), spring(dampingRatio = 0.85f, stiffness = 380f))
             }
         }
-        // A swipe that settles on another bike selects it.
-        LaunchedEffect(pager) {
-            snapshotFlow { pager.settledPage }.collect { p ->
-                val b = currentBikes.getOrNull(p) ?: return@collect
-                if (b.id != currentSelected) {
-                    haptics.tick()
-                    select(b.id)
-                }
-            }
-        }
+
         Column(modifier) {
-            BoxWithConstraints(Modifier.fullBleed(RtDimens.screenPadding)) {
-                val single = bikes.size < 2
-                val cardWidth = if (single) maxWidth - RtDimens.screenPadding * 2 else (maxWidth - 120.dp).coerceIn(240.dp, 360.dp)
-                val side = (maxWidth - cardWidth) / 2
-                HorizontalPager(
-                    state = pager,
-                    contentPadding = PaddingValues(horizontal = side),
-                    beyondViewportPageCount = 1,
-                    userScrollEnabled = !single && !starting && !rideActive,
-                    key = { bikes[it].id },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { page ->
-                    val bike = bikes[page]
-                    val front = page == pager.currentPage
-                    Box(
-                        Modifier
-                            .width(cardWidth)
-                            .graphicsLayer {
-                                // -1 for the card on the right, +1 for the one on the left.
-                                val off = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1.5f, 1.5f)
-                                val a = abs(off)
-                                cameraDistance = 12f * density
-                                rotationY = if (reduce) 0f else off * COVER_TURN
-                                translationX = off * size.width * 0.10f
-                                val sc = 1f - COVER_SHRINK * a.coerceAtMost(1f)
-                                scaleX = sc
-                                scaleY = sc
-                                alpha = 1f - 0.35f * a.coerceAtMost(1f)
+            val canSwipe = bikes.size > 1 && !starting && !rideActive
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                val drag = rememberDraggableState { dx ->
+                    if (dx != 0f) dir = sign(-dx)
+                    scope.launch { pos.snapTo((pos.value - dx / widthPx).coerceIn(-0.3f, currentBikes.lastIndex + 0.3f)) }
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .draggable(
+                            drag,
+                            Orientation.Horizontal,
+                            enabled = canSwipe,
+                            onDragStopped = { v ->
+                                val p = pos.value
+                                settle(
+                                    when {
+                                        v < -FLING -> floor(p).toInt() + 1
+                                        v > FLING -> ceil(p).toInt() - 1
+                                        else -> p.roundToInt()
+                                    },
+                                )
                             },
-                    ) {
-                        FrontCard(
-                            bike = bike,
-                            tint = bikeTint(page),
-                            odometerKm = odometers[bike.id],
-                            lastRidden = lastRidden[bike.id],
-                            stats = stats[bike.id],
-                            starting = starting && front,
-                            rideActive = rideActive,
-                            onStart = { onStart(bike) },
-                            onReturnToRide = onReturnToRide,
-                            onEditBike = { onEditBike(bike.id) },
-                        )
-                        if (!front) {
-                            // A side card only turns to the front; its slider and flip wait until then.
+                        ),
+                ) {
+                    // Farthest first, so the front card draws on top.
+                    val p = pos.value
+                    bikes.indices.sortedByDescending { abs(it - p) }.forEach { i ->
+                        val bike = bikes[i]
+                        key(bike.id) {
+                            val atFront = i == index
                             Box(
                                 Modifier
-                                    .matchParentSize()
-                                    .clickable(role = Role.Button, onClickLabel = "Bring ${bike.displayName} to the front") {
-                                        scope.launch { pager.animateScrollToPage(page) }
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        val d = i - pos.value
+                                        val a = abs(d)
+                                        val near = a.coerceAtMost(1f)
+                                        // Out to the side and back in behind, so the cards trade places.
+                                        translationX = sign(d) * (
+                                            PEEK.toPx() * near +
+                                                size.width * 0.55f * sin(PI.toFloat() * near) +
+                                                (a - 1f).coerceAtLeast(0f) * PEEK.toPx()
+                                            )
+                                        val sc = 1f - BEHIND_SHRINK * near
+                                        scaleX = sc
+                                        scaleY = sc
+                                        alpha = (2f - a).coerceIn(0f, 1f)
+                                        // The swing: strongest halfway between two bikes, flat at rest.
+                                        val f = abs(pos.value - pos.value.roundToInt())
+                                        rotationY = if (reduce) 0f else -dir * SWING * 2f * f
+                                        cameraDistance = 12f * density
                                     },
-                            )
+                            ) {
+                                FrontCard(
+                                    bike = bike,
+                                    tint = bikeTint(i),
+                                    odometerKm = odometers[bike.id],
+                                    lastRidden = lastRidden[bike.id],
+                                    stats = stats[bike.id],
+                                    starting = starting && atFront,
+                                    rideActive = rideActive,
+                                    onStart = { onStart(bike) },
+                                    onReturnToRide = onReturnToRide,
+                                    onEditBike = { onEditBike(bike.id) },
+                                    textAlpha = { 1f - abs(i - pos.value).coerceAtMost(1f) },
+                                )
+                                // Darker behind.
+                                Box(
+                                    Modifier
+                                        .matchParentSize()
+                                        .graphicsLayer { alpha = 0.35f * abs(i - pos.value).coerceAtMost(1f) }
+                                        .clip(CardShape)
+                                        .background(Color.Black),
+                                )
+                                if (!atFront) {
+                                    // A card behind only comes to the front; its slider and flip wait until then.
+                                    Box(
+                                        Modifier
+                                            .matchParentSize()
+                                            .clickable(role = Role.Button, onClickLabel = "Bring ${bike.displayName} to the front") { settle(i) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -213,7 +256,7 @@ fun GarageStack(
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 ) {
                     bikes.forEachIndexed { i, b ->
-                        val on = i == pager.currentPage
+                        val on = i == index
                         val w by animateDpAsState(if (on) 18.dp else 6.dp, tween(250), label = "dot")
                         Box(
                             Modifier
@@ -229,17 +272,13 @@ fun GarageStack(
     }
 }
 
-/** How far the side cards turn away, in degrees, and how much smaller they are. */
-private const val COVER_TURN = 38f
-private const val COVER_SHRINK = 0.12f
+/** How far a card behind shows past the front card's edge, roughly; how much smaller it is; the swing in degrees. */
+private val PEEK = 26.dp
+private const val BEHIND_SHRINK = 0.07f
+private const val SWING = 22f
 
-/** Lets a row reach past the screen's side padding, so the side cards can run to the edge. */
-private fun Modifier.fullBleed(padding: androidx.compose.ui.unit.Dp) = layout { m, c ->
-    val extra = padding.roundToPx()
-    val w = c.maxWidth + extra * 2
-    val p = m.measure(c.copy(minWidth = w, maxWidth = w))
-    layout(c.maxWidth, p.height) { p.place(-extra, 0) }
-}
+/** A flick faster than this (px/s) moves one bike even if the drag was short. */
+private const val FLING = 600f
 
 @Composable
 private fun FrontCard(
@@ -253,6 +292,7 @@ private fun FrontCard(
     onStart: () -> Unit,
     onReturnToRide: () -> Unit,
     onEditBike: () -> Unit,
+    textAlpha: () -> Float = { 1f },
 ) {
     val rt = LocalRtPalette.current
     val reduce = rememberReduceMotion()
@@ -288,6 +328,7 @@ private fun FrontCard(
         drift = drift,
         startZoom = startZoom,
         border = BorderStroke(if (glow > 0f) 2.dp else 1.dp, if (glow > 0f) RtColors.Primary else Color.White.copy(alpha = 0.10f)),
+        textAlpha = textAlpha,
         modifier = cardFrame
             .graphicsLayer { if (starting && !reduce) translationX = idle * 0.8f }
             .drawBehind {
@@ -332,6 +373,8 @@ internal fun BikeCardFace(
     drift: Float = 0f,
     startZoom: Float = 0f,
     border: BorderStroke = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+    /** The name, odometer and footer fade out on a card tucked behind another. */
+    textAlpha: () -> Float = { 1f },
     footer: @Composable ColumnScope.() -> Unit = {},
 ) {
     RideDark {
@@ -380,7 +423,7 @@ internal fun BikeCardFace(
                 )
             }
 
-            Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 16.dp)) {
+            Column(Modifier.graphicsLayer { alpha = textAlpha() }.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 16.dp)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
