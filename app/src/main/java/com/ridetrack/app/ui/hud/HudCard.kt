@@ -96,7 +96,22 @@ fun HudCard(data: HudData, settings: HudSettings, modifier: Modifier = Modifier)
                 color = if (data.speedMps == null) RtColors.TextTertiary else c.text,
             )
             Spacer(Modifier.width(4.dp))
-            Text(Units.speedUnit, fontSize = 12.sp, color = c.muted, modifier = Modifier.padding(bottom = 8.dp))
+            // Accel or brake started the clip: the unit becomes a solid tag in that colour while it records.
+            val g = com.ridetrack.app.hud.TriggerLights.speedTag(data.triggers)
+            val tag = when (g) {
+                com.ridetrack.app.hud.TriggerLights.SpeedTag.ACCEL -> DarkPalette.accel
+                com.ridetrack.app.hud.TriggerLights.SpeedTag.BRAKE -> DarkPalette.brake
+                null -> null
+            }
+            Text(
+                Units.speedUnit,
+                fontSize = 12.sp,
+                fontWeight = if (tag != null) FontWeight.Bold else null,
+                color = if (tag != null) Color.Black else c.muted,
+                modifier = Modifier.padding(bottom = 8.dp)
+                    .then(if (tag != null) Modifier.background(tag, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp) else Modifier)
+                    .semantics { if (g != null) contentDescription = Units.speedUnit + if (g == com.ridetrack.app.hud.TriggerLights.SpeedTag.ACCEL) ", filming hard acceleration" else ", filming hard braking" },
+            )
             if (data.gear != null) {
                 Spacer(Modifier.weight(1f))
                 Column(horizontalAlignment = Alignment.End) {
@@ -298,7 +313,14 @@ private fun LeanBlock(data: HudData, c: HudColors, theme: HudTheme) {
     val color = if (lean == null) RtColors.TextTertiary else if (theme == HudTheme.HIGH_CONTRAST) Color.White else leanColor(lean)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            Text("LEAN", style = hudLabel, color = c.muted, modifier = Modifier.weight(1f).padding(bottom = 4.dp))
+            // A lean started the clip: LEAN becomes a solid tag in the lean's colour while it records.
+            val lit = com.ridetrack.app.hud.TriggerLights.leanLit(data.triggers)
+            Box(Modifier.weight(1f).padding(bottom = 4.dp)) {
+                Text(
+                    "LEAN", style = hudLabel, color = if (lit) Color.Black else c.muted,
+                    modifier = if (lit) Modifier.background(if (lean == null) c.muted else color, RoundedCornerShape(3.dp)).padding(horizontal = 3.dp) else Modifier,
+                )
+            }
             Text(Format.lean(lean), style = hudNumber.copy(fontSize = 26.sp, lineHeight = 28.sp), color = color)
         }
         if (lean == null) {
