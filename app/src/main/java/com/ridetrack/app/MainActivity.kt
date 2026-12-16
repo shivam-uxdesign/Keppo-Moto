@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import android.content.Intent
@@ -53,12 +54,18 @@ class MainActivity : ComponentActivity() {
             val garage by bikes.collectAsStateWithLifecycle(initialValue = emptyList())
             val accent = if (theme?.matchAppToBike != false) com.ridetrack.app.ui.common.BikeColors.appAccent(garage, theme?.selectedBikeId) else null
             RideTrackTheme(dark = dark, accent = accent) {
-                RideTrackNavHost(
-                    openRideId = openRide.value,
-                    onOpenRideHandled = { openRide.value = null },
-                    quickStart = quickStart.value,
-                    onQuickStartHandled = { quickStart.value = false },
-                )
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                    RideTrackNavHost(
+                        openRideId = openRide.value,
+                        onOpenRideHandled = { openRide.value = null },
+                        quickStart = quickStart.value,
+                        onQuickStartHandled = { quickStart.value = false },
+                    )
+                    // BETA TOOL: the export's progress, over every screen.
+                    com.ridetrack.app.ui.common.ExportProgressCard(
+                        androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+                    )
+                }
             }
         }
     }

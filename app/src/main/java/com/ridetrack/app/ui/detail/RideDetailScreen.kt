@@ -58,7 +58,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import com.ridetrack.app.BuildConfig
-import com.ridetrack.app.data.export.ExportShare
 import com.ridetrack.app.ui.appContainer
 import kotlinx.coroutines.launch
 import com.ridetrack.app.ui.appViewModel
@@ -322,7 +321,7 @@ fun RideDetailScreen(rideId: String, onBack: () -> Unit, onShare: () -> Unit, on
                                         text = { Text("Export ride (beta)") },
                                         onClick = {
                                             menuOpen = false
-                                            scope.launch { runCatching { ExportShare.exportAndShare(context, container, listOf(ride.id)) } }
+                                            com.ridetrack.app.data.export.ExportTask.start(context, container, listOf(ride.id))
                                         },
                                     )
                                 }

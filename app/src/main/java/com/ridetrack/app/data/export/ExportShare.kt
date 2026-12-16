@@ -9,6 +9,7 @@ import com.ridetrack.app.moments.Moment
 import com.ridetrack.app.moments.exportName
 import com.ridetrack.app.moments.MomentLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -22,8 +23,19 @@ import java.util.zip.ZipOutputStream
 object ExportShare {
     private const val AUTHORITY_SUFFIX = ".exports"
 
-    /** Exports [rideIds] (or every saved ride when null). Returns the number of rides exported. */
-    suspend fun exportAndShare(context: Context, c: AppContainer, rideIds: List<String>? = null): Int {
+    /** How far an export has got: [done] of [total] steps (one per ride's files, one per video's sound). */
+    data class Step(val label: String, val done: Int, val total: Int)
+
+    /**
+     * Exports [rideIds] (or every saved ride when null). Returns the number of rides exported.
+     * [onProgress] hears each step; cancelling the caller stops between files and deletes the half-made ZIP.
+     */
+    suspend fun exportAndShare(
+        context: Context,
+        c: AppContainer,
+        rideIds: List<String>? = null,
+        onProgress: (Step) -> Unit = {},
+    ): Int {
         val zip = withContext(Dispatchers.IO) {
             val all = c.rides.observeCompleted().first()
             val rides = if (rideIds == null) all else all.filter { it.id in rideIds }
@@ -33,7 +45,13 @@ object ExportShare {
             dir.listFiles()?.forEach { it.delete() }
             val name = if (rides.size == 1) RideExporter.fileStem(rides.first()) else "ridetrack-export-${rides.size}-rides"
             val file = File(dir, "$name.zip")
-            ZipOutputStream(file.outputStream().buffered()).use { out ->
+            val momentsOf = rides.associate { it.id to c.moments.forRide(it.id) }
+            val videoCount = if (BuildConfig.TEST_BUILD) momentsOf.values.sumOf { list -> list.count { it.file.extension == "mp4" && it.file.isFile } } else 0
+            val total = rides.size + videoCount
+            var done = 0
+            var video = 0
+            onProgress(Step("Ride files", 0, total))
+            try { ZipOutputStream(file.outputStream().buffered()).use { out ->
                 fun put(path: String, text: String) {
                     out.putNextEntry(ZipEntry(path))
                     out.write(text.toByteArray(Charsets.UTF_8))
@@ -46,6 +64,7 @@ object ExportShare {
                     out.closeEntry()
                 }
                 rides.forEach { ride ->
+                    ensureActive()
                     val track = c.rides.track(ride.id)
                     val bike = bikes[ride.bikeId]
                     val stem = RideExporter.fileStem(ride)
@@ -64,13 +83,16 @@ object ExportShare {
                     // Keep moving, step 0: Google's traffic checks during the ride.
                     val trafficLog = File(c.moments.dir(ride.id), com.ridetrack.app.keepmoving.TrafficLogger.LOG_FILE)
                     if (trafficLog.exists()) put("${folder}${com.ridetrack.app.keepmoving.TrafficLogger.LOG_FILE}", trafficLog.readText())
-                    val moments = c.moments.forRide(ride.id)
+                    val moments = momentsOf[ride.id].orEmpty()
                     if (moments.isNotEmpty() || log.exists()) put("${folder}moments.json", momentsJson(moments))
+                    onProgress(Step(if (videoCount > 0) "Video sound" else "Ride files", ++done, total))
                     // Tester builds: each video's sound on its own (voice mic, and the engine mic when kept),
                     // named by the time it started, so it can be heard without the videos.
                     if (BuildConfig.TEST_BUILD) {
                         val index = StringBuilder(INDEX_HEADER)
                         moments.filter { it.file.extension == "mp4" && it.file.isFile }.forEach { m ->
+                            ensureActive()
+                            onProgress(Step("Video ${++video} of $videoCount", done, total))
                             val base = "${folder}audio/${m.exportName()}"
                             var stem = base
                             var n = 2
@@ -81,12 +103,17 @@ object ExportShare {
                             if (m.engineFile.isFile) putFile("$stem engine.m4a", m.engineFile)
                             com.ridetrack.app.moments.TalkMarks.file(m.file).takeIf { it.isFile }?.let { putFile("$stem talk.csv", it) }
                             index.append(indexRow(stem.substringAfterLast('/'), m))
+                            onProgress(Step("Video $video of $videoCount", ++done, total))
                         }
                         if (index.length > INDEX_HEADER.length) put("${folder}audio/index.csv", index.toString())
                     }
                 }
                 put("rides_summary.csv", RideExporter.summaryCsv(rides.map { it to bikes[it.bikeId]?.displayName }))
+            } } catch (e: Throwable) {
+                file.delete()
+                throw e
             }
+            onProgress(Step("Opening share", total, total))
             file to rides.size
         } ?: return 0
 
