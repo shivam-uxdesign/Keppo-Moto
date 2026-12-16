@@ -42,4 +42,17 @@ class VoiceDialTest {
         repeat(30) { t += 50; gate.onLevel(t, 50, 0.9f, -20f, -30f, 0f, VoiceDial.shiftDb(VoiceDial.MAX)) }
         assertTrue(gate.speaking)
     }
+
+    @Test
+    fun `the dial eases to plus 1 dB at speed`() {
+        assertEquals(3f, VoiceDial.shiftDb(3, null), 0f)
+        assertEquals(3f, VoiceDial.shiftDb(3, 20f), 0f)
+        assertEquals(2f, VoiceDial.shiftDb(3, 45f), 0.001f)
+        assertEquals(1f, VoiceDial.shiftDb(3, 80f), 0f)
+        assertEquals(1f, VoiceDial.shiftDb(10, 60f), 0f)
+        // Dials 0 and 1 never change.
+        assertEquals(0f, VoiceDial.shiftDb(0, 90f), 0f)
+        assertEquals(1f, VoiceDial.shiftDb(1, 10f), 0f)
+        assertEquals(1f, VoiceDial.shiftDb(1, 90f), 0f)
+    }
 }

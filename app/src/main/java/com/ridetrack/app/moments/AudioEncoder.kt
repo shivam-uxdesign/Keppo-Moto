@@ -65,6 +65,8 @@ class AudioEncoder(
     private val onSoundLost: ((Long) -> Unit)? = null,
     /** Chunks the voice checks skipped in the last 10 s because they fell behind (the recording kept them). */
     private val onChecksBehind: ((Long) -> Unit)? = null,
+    /** Tester diagnostic: the recording mode (MediaRecorder.AudioSource) to use; null = the usual one. */
+    private val source: Int? = null,
 ) {
     /**
      * The voice mic is on the right channel. Changes live (the app found the mics swapped mid-ride):
@@ -103,7 +105,7 @@ class AudioEncoder(
     private val thread = Thread(::loop, "moments-audio")
 
     // Bluetooth mics only arrive on the voice path; everything else films like a camcorder.
-    private val sourceType = if (bluetooth) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.CAMCORDER
+    private val sourceType = if (bluetooth) MediaRecorder.AudioSource.MIC else source ?: MediaRecorder.AudioSource.CAMCORDER
 
     // RECORD_AUDIO is checked by the caller before constructing this.
     @SuppressLint("MissingPermission")
@@ -387,6 +389,32 @@ class AudioEncoder(
     /** The input actually in use (may differ from the preferred one if it disconnected). */
     val routedDevice: AudioDeviceInfo? get() = runCatching { record.routedDevice }.getOrNull()
 
+    /**
+     * Tester diagnostic, for "one mic on both sides": the recording mode; what the app asked for;
+     * what Android really opened the mic with (the device format: 1 channel means Android copies
+     * it to both sides itself); how many other recordings share the mic; and what the device offers.
+     */
+    fun describePath(): String = runCatching {
+        val configs = audioManager?.activeRecordingConfigurations.orEmpty()
+        val mine = configs.firstOrNull { it.clientAudioSessionId == record.audioSessionId }
+        val dev = record.routedDevice
+        fun ch(n: Int) = if (n == 1) "1 channel" else "$n channels"
+        buildString {
+            append("mode ${sourceName(sourceType)}")
+            append(" · app gets ${ch(record.channelCount)}")
+            append(" · Android opened the mic with ")
+            append(mine?.format?.let { "${ch(it.channelCount)} at ${it.sampleRate} Hz" } ?: "(not reported)")
+            append(" · other recordings using a mic: ${(configs.size - if (mine != null) 1 else 0).coerceAtLeast(0)}")
+            if (dev != null) {
+                append(" · ${dev.productName} offers ")
+                append(dev.channelCounts.takeIf { it.isNotEmpty() }?.sorted()?.joinToString("/") ?: "any")
+                append(" channels at ")
+                append(dev.sampleRates.takeIf { it.isNotEmpty() }?.sorted()?.joinToString("/") ?: "any")
+                append(" Hz")
+            }
+        }
+    }.getOrElse { "path unknown (${it.javaClass.simpleName})" }
+
     fun addOnRoutingChanged(listener: (AudioDeviceInfo?) -> Unit) {
         record.addOnRoutingChangedListener({ r -> listener(r.routedDevice) }, null)
     }
@@ -467,6 +495,22 @@ class AudioEncoder(
     }
 
     companion object {
+        /** The recording modes the tester diagnostic tries, the usual one first. */
+        val PROBE_SOURCES = listOf(
+            MediaRecorder.AudioSource.CAMCORDER,
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.UNPROCESSED,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+        )
+
+        fun sourceName(source: Int): String = when (source) {
+            MediaRecorder.AudioSource.CAMCORDER -> "camcorder"
+            MediaRecorder.AudioSource.MIC -> "mic"
+            MediaRecorder.AudioSource.UNPROCESSED -> "unprocessed"
+            MediaRecorder.AudioSource.VOICE_RECOGNITION -> "voice recognition"
+            else -> "source $source"
+        }
+
         private const val TAG = "MomentsAudio"
         private const val SAMPLE_RATE = 44_100
         /** Stereo frames read per chunk (as much as the mono path reads: 2048 samples). */

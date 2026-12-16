@@ -7,7 +7,8 @@ package com.ridetrack.app.moments
  * after [flapCount] drops within [flapWindowMillis]. Pure; times are any monotonic millis.
  */
 class MicStability(
-    private val holdMillis: Long = 10_000L,
+    // 2 s (was 10 s): on the 16 Dec ride the helmet mic came back but the phone mic recorded 13–18 s more.
+    private val holdMillis: Long = 2_000L,
     private val flappingHoldMillis: Long = 60_000L,
     private val flapCount: Int = 3,
     private val flapWindowMillis: Long = 120_000L,

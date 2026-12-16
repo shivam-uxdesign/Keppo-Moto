@@ -7,13 +7,13 @@ import kotlin.test.assertTrue
 
 class MicStabilityTest {
     @Test
-    fun `a mic back after one drop is used after 10 s`() {
+    fun `a mic back after one drop is used after 2 s`() {
         val m = MicStability()
         m.onSeen(0, true)
         m.onSeen(5_000, false)
         m.onSeen(8_000, true)
-        assertFalse(m.stable(17_000))
-        assertTrue(m.stable(18_000))
+        assertFalse(m.stable(9_000))
+        assertTrue(m.stable(10_000))
     }
 
     @Test

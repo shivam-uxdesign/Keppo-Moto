@@ -133,8 +133,27 @@ object VoiceDial {
 
     fun clamp(level: Int): Int = level.coerceIn(0, MAX)
 
-    /** Added to the crisp bar (dB). */
+    /** Added to the crisp bar (dB), at town speeds. */
     fun shiftDb(level: Int): Float = clamp(level) * STEP_DB
+
+    /** The dial works in full up to this speed… */
+    const val FADE_FROM_KMH = 30f
+    /** …and from this speed on adds at most [FAST_MAX_DB]. */
+    const val FADE_TO_KMH = 60f
+    const val FAST_MAX_DB = 1f
+
+    /**
+     * The dial at [speedKmh]: full below 30 km/h, easing to +1 dB at 60 km/h and over (16 Dec ride:
+     * at 80 km/h dial 3 missed talk that dial 1 caught, and wind barely rose). Dials 0 and 1 don't
+     * change; null speed (no GPS) counts as slow.
+     */
+    fun shiftDb(level: Int, speedKmh: Float?): Float {
+        val full = shiftDb(level)
+        val fast = minOf(full, FAST_MAX_DB)
+        val v = speedKmh ?: return full
+        val f = ((v - FADE_FROM_KMH) / (FADE_TO_KMH - FADE_FROM_KMH)).coerceIn(0f, 1f)
+        return full + (fast - full) * f
+    }
 }
 
 /** Floating pop-up HUD shown over other apps during a ride. */

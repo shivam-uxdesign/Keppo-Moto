@@ -503,10 +503,11 @@ class RideSessionManager(
             return
         }
         val margin = VoiceDial.MARGIN_DB
-        val shift = VoiceDial.shiftDb(dial)
+        // The dial eases off with speed (full below 30 km/h, +1 dB at 60 and over).
+        val shift = VoiceDial.shiftDb(dial, momentsHub.speedKmh)
         momentsHub.crispShiftDb = shift
         if (dial != rec.voiceDialLogged) {
-            momentsHub.log("voice dial: $dial (crisp bar +${shift.roundToInt()} dB)")
+            momentsHub.log("voice dial: $dial (crisp bar +${VoiceDial.shiftDb(dial).roundToInt()} dB below 30 km/h, +${VoiceDial.shiftDb(dial, 999f).roundToInt()} dB from 60 km/h)")
             rec.voiceDialLogged = dial
         }
         val wasSpeaking = rec.speech.speaking
@@ -522,6 +523,17 @@ class RideSessionManager(
         val last = rec.speech.lastSpeechMillis ?: return
         if (last <= rec.lastSpeechHandled) return
         rec.lastSpeechHandled = last
+        // The chosen mic dropped out and the phone mic stands in: it hears wind, not the rider,
+        // so "speech" there neither starts nor keeps a video (16 Dec ride: a 94 s video of nothing).
+        val fallback = momentsHub.state.value.micFallback
+        if (fallback != null) {
+            if (!rec.voiceFallbackLogged) {
+                rec.voiceFallbackLogged = true
+                momentsHub.log("voice ignored: $fallback dropped out and the phone mic is recording; voice films again once it's back")
+            }
+            return
+        }
+        rec.voiceFallbackLogged = false
         val until = last + VOICE_AFTER_MILLIS
         val chain = rec.chain
         if (chain.filming) {
@@ -800,6 +812,8 @@ class RideSessionManager(
         var lastSpeechHandled = Long.MIN_VALUE
         /** The voice dial last written to the log (each ride logs it once, then on every change). */
         var voiceDialLogged = -1
+        /** "voice ignored" (phone mic standing in) is logged once per drop-out. */
+        var voiceFallbackLogged = false
         var lastMicLog = 0L
         var chainHasGps = false
         var liveWasRunning = false
