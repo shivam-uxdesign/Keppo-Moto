@@ -1,6 +1,12 @@
 package com.ridetrack.app.ui.home
 
 import com.ridetrack.app.ui.format.Units
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import com.ridetrack.app.ui.theme.RtDimens
 import com.ridetrack.app.ui.theme.RideDark
 import com.ridetrack.app.ui.theme.LocalRtPalette
 import androidx.compose.runtime.setValue
@@ -104,12 +110,12 @@ internal fun bikeTint(index: Int) = CardTints[index.mod(CardTints.size)]
 
 private val CardShape = RoundedCornerShape(26.dp)
 private val CardHeight = 292.dp
-private const val MAX_PEEKS = 2
 
 /**
- * The garage as a wallet: the selected bike is a full card you slide to start a ride on,
- * the others peek out above it. Swipe the card up or down, or tap a tab, to change bikes;
- * tap the card to flip it over to the bike's lifetime stats.
+ * The garage as coverflow: the selected bike faces you as a full card you slide to start a
+ * ride on, and the other bikes turn away in 3D on either side. Swipe left or right, or tap a
+ * side card, to change bikes; up and down always scrolls the page. Tap the front card to flip
+ * it over to the bike's lifetime stats.
  */
 @Composable
 fun GarageStack(
@@ -128,56 +134,102 @@ fun GarageStack(
 ) {
     RideDark {
         val index = bikes.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)
-        val peeks = bikes.filter { it.id != selected.id }.take(MAX_PEEKS)
-        Column(modifier) {
-            peeks.forEachIndexed { i, bike ->
-                PeekTab(
-                    bike = bike,
-                    tint = bikeTint(bikes.indexOf(bike)),
-                    odometerKm = odometers[bike.id],
-                    // The tab nearest the card is the widest, like cards fanned in a wallet.
-                    inset = (MAX_PEEKS - 1 - i + (MAX_PEEKS - peeks.size)) * 8,
-                    onClick = { onSelect(bike.id) },
-                )
+        val pager = rememberPagerState(initialPage = index) { bikes.size }
+        val scope = rememberCoroutineScope()
+        val reduce = rememberReduceMotion()
+        val haptics = rememberHaptics()
+        val currentBikes by rememberUpdatedState(bikes)
+        val currentSelected by rememberUpdatedState(selected.id)
+        val select by rememberUpdatedState(onSelect)
+        // The selected bike changed elsewhere (a new bike, the Bikes tab): turn to it.
+        LaunchedEffect(index) {
+            if (pager.settledPage != index && !pager.isScrollInProgress) {
+                if (reduce) pager.scrollToPage(index) else pager.animateScrollToPage(index)
             }
-            AnimatedContent(
-                targetState = selected,
-                contentKey = { it.id },
-                transitionSpec = {
-                    (fadeIn(tween(320)) + slideInVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) { it / 10 } +
-                        scaleIn(tween(420), initialScale = 0.95f)) togetherWith fadeOut(tween(160))
-                },
-                label = "frontCard",
-            ) { bike ->
-                FrontCard(
-                    bike = bike,
-                    tint = bikeTint(bikes.indexOf(bike)),
-                    odometerKm = odometers[bike.id],
-                    lastRidden = lastRidden[bike.id],
-                    stats = stats[bike.id],
-                    starting = starting,
-                    rideActive = rideActive,
-                    onSwipe = if (bikes.size > 1) { dir -> onSelect(bikes[(index + dir).mod(bikes.size)].id) } else null,
-                    onStart = { onStart(bike) },
-                    onReturnToRide = onReturnToRide,
-                    onEditBike = { onEditBike(bike.id) },
-                )
+        }
+        // A swipe that settles on another bike selects it.
+        LaunchedEffect(pager) {
+            snapshotFlow { pager.settledPage }.collect { p ->
+                val b = currentBikes.getOrNull(p) ?: return@collect
+                if (b.id != currentSelected) {
+                    haptics.tick()
+                    select(b.id)
+                }
+            }
+        }
+        Column(modifier) {
+            BoxWithConstraints(Modifier.fullBleed(RtDimens.screenPadding)) {
+                val single = bikes.size < 2
+                val cardWidth = if (single) maxWidth - RtDimens.screenPadding * 2 else (maxWidth - 120.dp).coerceIn(240.dp, 360.dp)
+                val side = (maxWidth - cardWidth) / 2
+                HorizontalPager(
+                    state = pager,
+                    contentPadding = PaddingValues(horizontal = side),
+                    beyondViewportPageCount = 1,
+                    userScrollEnabled = !single && !starting && !rideActive,
+                    key = { bikes[it].id },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { page ->
+                    val bike = bikes[page]
+                    val front = page == pager.currentPage
+                    Box(
+                        Modifier
+                            .width(cardWidth)
+                            .graphicsLayer {
+                                // -1 for the card on the right, +1 for the one on the left.
+                                val off = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1.5f, 1.5f)
+                                val a = abs(off)
+                                cameraDistance = 12f * density
+                                rotationY = if (reduce) 0f else off * COVER_TURN
+                                translationX = off * size.width * 0.10f
+                                val sc = 1f - COVER_SHRINK * a.coerceAtMost(1f)
+                                scaleX = sc
+                                scaleY = sc
+                                alpha = 1f - 0.35f * a.coerceAtMost(1f)
+                            },
+                    ) {
+                        FrontCard(
+                            bike = bike,
+                            tint = bikeTint(page),
+                            odometerKm = odometers[bike.id],
+                            lastRidden = lastRidden[bike.id],
+                            stats = stats[bike.id],
+                            starting = starting && front,
+                            rideActive = rideActive,
+                            onSwipe = null,
+                            onStart = { onStart(bike) },
+                            onReturnToRide = onReturnToRide,
+                            onEditBike = { onEditBike(bike.id) },
+                        )
+                        if (!front) {
+                            // A side card only turns to the front; its slider and flip wait until then.
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .clickable(role = Role.Button, onClickLabel = "Bring ${bike.displayName} to the front") {
+                                        scope.launch { pager.animateScrollToPage(page) }
+                                    },
+                            )
+                        }
+                    }
+                }
             }
             if (bikes.size > 1) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp),
+                        .padding(top = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 ) {
-                    bikes.forEach { b ->
-                        val on = b.id == selected.id
-                        val w by animateDpAsState(if (on) 18.dp else 6.dp, tween(300), label = "dot")
+                    bikes.forEachIndexed { i, b ->
+                        val on = i == pager.currentPage
+                        val w by animateDpAsState(if (on) 18.dp else 6.dp, tween(250), label = "dot")
                         Box(
                             Modifier
                                 .size(w, 6.dp)
                                 .clip(CircleShape)
-                                .background(if (on) RtColors.TextPrimary else Color.White.copy(alpha = 0.2f)),
+                                .background(if (on) RtColors.TextPrimary else Color.White.copy(alpha = 0.2f))
+                                .semantics { contentDescription = b.displayName },
                         )
                     }
                 }
@@ -186,35 +238,16 @@ fun GarageStack(
     }
 }
 
-@Composable
-private fun PeekTab(bike: Bike, tint: Pair<Color, Color>, odometerKm: Double?, inset: Int, onClick: () -> Unit) {
-    val overlap = 18.dp
-    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-    Row(
-        Modifier
-            .padding(horizontal = inset.dp)
-            .fillMaxWidth()
-            // Tuck the bottom of the tab under the card below it.
-            .layout { m, c ->
-                val p = m.measure(c)
-                layout(p.width, p.height - overlap.roundToPx()) { p.place(0, 0) }
-            }
-            .height(56.dp)
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(tint.first, tint.second)))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
-            .clickable(role = Role.Button, onClickLabel = "Bring to front", onClick = onClick)
-            .graphicsLayer { alpha = 0.85f }
-            .padding(start = 20.dp, end = 20.dp, bottom = overlap),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(bike.displayName, style = RtType.bodyStrong.copy(fontSize = 14.sp), color = RtColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(
-            odometerKm?.let { "${odometerText(it)} ${Units.distanceUnit}" } ?: "Set odometer",
-            style = RtType.caption.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
-            color = if (odometerKm != null) RtColors.TextPrimary.copy(alpha = 0.7f) else RtColors.Primary,
-        )
-    }
+/** How far the side cards turn away, in degrees, and how much smaller they are. */
+private const val COVER_TURN = 38f
+private const val COVER_SHRINK = 0.12f
+
+/** Lets a row reach past the screen's side padding, so the side cards can run to the edge. */
+private fun Modifier.fullBleed(padding: androidx.compose.ui.unit.Dp) = layout { m, c ->
+    val extra = padding.roundToPx()
+    val w = c.maxWidth + extra * 2
+    val p = m.measure(c.copy(minWidth = w, maxWidth = w))
+    layout(c.maxWidth, p.height) { p.place(-extra, 0) }
 }
 
 @Composable

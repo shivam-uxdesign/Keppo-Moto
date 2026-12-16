@@ -141,6 +141,19 @@ fun HomeScreen(
         vm.refreshEnvironment()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) vm.setMoments(true)
     }
+    val onMoments: (Boolean) -> Unit = { on ->
+        val missing = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+            .filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (on && missing.isNotEmpty()) momentsPermission.launch(missing.toTypedArray()) else vm.setMoments(on)
+    }
+    val dualSupported = remember { com.ridetrack.app.moments.DualSupport.supported(context) }
+    val toggles = RideToggles(
+        moments = s.momentsOn,
+        bothCameras = s.bothCamerasOn.takeIf { dualSupported },
+        voice = s.voiceOn,
+        keepMoving = keepMovingOn.takeIf { keepMovingAvailable },
+    )
+    var setupOpen by remember { mutableStateOf(false) }
 
 
     // Slide on a bike's card → (location permission, first time only) → recording; with Keep
@@ -206,22 +219,17 @@ fun HomeScreen(
             Spacer(Modifier.height(14.dp))
         }
 
-        // 1. Before you ride: the checks, then Moments and voice for this ride.
+        // 1. Before you ride: one line for the checks, then the four switches for this ride.
         if (bike != null && !s.rideState.isActive) {
-            ReadinessCard(s.checks, onFix = { if (it == ReadyFix.SAFETY) onOpenSafety() else fix(context, it) }, Modifier.riseIn(0))
-            Spacer(Modifier.height(10.dp))
-            MomentsToggles(
-                moments = s.momentsOn,
-                voice = s.voiceOn,
-                onMoments = { on ->
-                    val missing = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
-                        .filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-                    if (on && missing.isNotEmpty()) momentsPermission.launch(missing.toTypedArray()) else vm.setMoments(on)
-                },
+            RideSetupCard(
+                checks = s.checks,
+                toggles = toggles,
+                onMoments = onMoments,
+                onBothCameras = vm::setBothCameras,
                 onVoice = vm::setVoice,
-                modifier = Modifier.riseIn(0),
-                keepMoving = keepMovingOn.takeIf { keepMovingAvailable },
                 onKeepMoving = km.keepMovingPrefs::setEnabled,
+                onOpen = { setupOpen = true },
+                modifier = Modifier.riseIn(0),
             )
             Spacer(Modifier.height(14.dp))
         }
@@ -301,6 +309,19 @@ fun HomeScreen(
             }
         }
         Spacer(Modifier.height(RtDimens.lg))
+    }
+
+    if (setupOpen) {
+        RideSetupSheet(
+            checks = s.checks,
+            toggles = toggles,
+            onMoments = onMoments,
+            onBothCameras = vm::setBothCameras,
+            onVoice = vm::setVoice,
+            onKeepMoving = km.keepMovingPrefs::setEnabled,
+            onFix = { if (it == ReadyFix.SAFETY) { setupOpen = false; onOpenSafety() } else fix(context, it) },
+            onDismiss = { setupOpen = false },
+        )
     }
 
     confirmDiscard?.let { ride ->

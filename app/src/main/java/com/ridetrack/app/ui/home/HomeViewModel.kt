@@ -81,6 +81,8 @@ data class HomeUiState(
     /** Moments and "film when I speak", for the quick toggles above Start. */
     val momentsOn: Boolean = false,
     val voiceOn: Boolean = false,
+    /** Moments films with the back and front cameras together (phones that can). */
+    val bothCamerasOn: Boolean = false,
     /** Lifetime numbers per bike id, for the back of the card. */
     val bikeStats: Map<String, BikeStats> = emptyMap(),
     /** A fresh install: offer to bring rides back from Google Drive. */
@@ -232,6 +234,7 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
             milestones = Milestones.of(rides, nowMillis),
             momentsOn = settings.moments.enabled,
             voiceOn = settings.moments.voice,
+            bothCamerasOn = settings.moments.bothCameras,
             bikeStats = bikes.associate { b -> b.id to BikeStats.from(b, rides, momentCounts[b.id] ?: 0) },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
@@ -244,6 +247,8 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     fun setMoments(on: Boolean) = editMoments { it.copy(enabled = on) }
 
     fun setVoice(on: Boolean) = editMoments { it.copy(voice = on) }
+
+    fun setBothCameras(on: Boolean) = editMoments { it.copy(bothCameras = on) }
 
     private fun editMoments(change: (com.ridetrack.app.data.MomentSettings) -> com.ridetrack.app.data.MomentSettings) {
         viewModelScope.launch { c.settings.setMoments(change(c.settings.settings.first().moments)) }
