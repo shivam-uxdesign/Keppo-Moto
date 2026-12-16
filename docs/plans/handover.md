@@ -19,7 +19,7 @@ the short version: how we work, what's open, and what's next.
 
 ## Builds
 
-- `git fetch --unshallow` first: the version code counts commits (last sent: 618, keppo-moto-aa7deed (16 Dec)
+- `git fetch --unshallow` first: the version code counts commits (last sent: 618, keppo-moto-aa7deed, 16 Dec: export progress card, Home redesign, HUD trigger lights).
 - `./gradlew :app:assembleReleaseTest -PabiFilter=arm64-v8a`
 - Verify before sending: versionCode above the last; signing cert SHA-256 starts `140f5eab`
   (test builds use the committed `app/signing/debug.keystore`; its SHA-1 is
