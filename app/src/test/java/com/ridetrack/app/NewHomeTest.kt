@@ -77,7 +77,11 @@ class NewHomeTest {
             ReadyInputs(momentsOn = true, mics = listOf(MicChoice(MicType.USB, "DJI MIC MINI")), batteryPct = 82, freeBytes = 52_000_000_000),
         )
         assertTrue(checks.none { it.state == CheckState.PROBLEM })
-        assertEquals(SetupHeadline("Ready to ride", "All ${checks.size} checks passed", 0), setupHeadline(checks))
+        assertEquals("Ready to ride", setupHeadline(checks).title)
+        assertEquals(0, setupHeadline(checks).problems)
+        // With crash alerts on, nothing is offered: the line counts the checks.
+        val all = Readiness.checks(ReadyInputs(crashOn = true, contacts = 2, batteryPct = 82))
+        assertEquals(SetupHeadline("Ready to ride", "All ${all.size} checks passed", 0), setupHeadline(all))
     }
 
     @Test
