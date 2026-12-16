@@ -10,6 +10,8 @@ import com.ridetrack.app.ui.home.Milestones
 import com.ridetrack.app.ui.home.ReadyFix
 import com.ridetrack.app.ui.home.ReadyInputs
 import com.ridetrack.app.ui.home.Readiness
+import com.ridetrack.app.ui.home.SetupHeadline
+import com.ridetrack.app.ui.home.setupHeadline
 import com.ridetrack.telemetry.model.DataSourceKind
 import com.ridetrack.telemetry.model.Ride
 import com.ridetrack.telemetry.model.RideStats
@@ -75,7 +77,28 @@ class NewHomeTest {
             ReadyInputs(momentsOn = true, mics = listOf(MicChoice(MicType.USB, "DJI MIC MINI")), batteryPct = 82, freeBytes = 52_000_000_000),
         )
         assertTrue(checks.none { it.state == CheckState.PROBLEM })
-        assertEquals("Ready to ride · DJI MIC MINI · GPS · Mount", Readiness.summary(checks))
+        assertEquals("Ready to ride", setupHeadline(checks).title)
+        assertEquals(0, setupHeadline(checks).problems)
+        // With crash alerts on, nothing is offered: the line counts the checks.
+        val all = Readiness.checks(ReadyInputs(crashOn = true, contacts = 2, batteryPct = 82))
+        assertEquals(SetupHeadline("Ready to ride", "All ${all.size} checks passed", 0), setupHeadline(all))
+    }
+
+    @Test
+    fun `the setup line names one problem, or counts several`() {
+        val one = Readiness.checks(
+            ReadyInputs(momentsOn = true, micChoice = MicChoice(MicType.USB, "DJI MIC MINI"), mics = emptyList(), batteryPct = 82),
+        )
+        val h1 = setupHeadline(one)
+        assertEquals("DJI MIC MINI not connected", h1.title)
+        assertEquals("${one.size - 1} other checks ready", h1.detail)
+        val two = Readiness.checks(
+            ReadyInputs(momentsOn = true, micChoice = MicChoice(MicType.USB, "DJI MIC MINI"), mics = emptyList(), batteryPct = 12),
+        )
+        val h2 = setupHeadline(two)
+        assertEquals(2, h2.problems)
+        assertEquals("2 things to fix", h2.title)
+        assertEquals(two.filter { it.state == CheckState.PROBLEM }.joinToString(" · ") { it.label }, h2.detail)
     }
 
     @Test
@@ -132,11 +155,12 @@ class NewHomeTest {
 
     @Test
     fun crashAlertsInReadiness() {
-        // Off: a quiet offer, not a problem, and not in the summary line.
+        // Off: a quiet offer under "Ready to ride", not a problem.
         val off = Readiness.checks(ReadyInputs(crashOn = false))
         assertEquals("Crash alerts off", Readiness.offer(off)?.label)
         assertTrue(off.none { it.state == CheckState.PROBLEM })
-        assertFalse("Crash alerts off" in Readiness.summary(off))
+        assertEquals("Ready to ride", setupHeadline(off).title)
+        assertTrue(setupHeadline(off).detail.startsWith("Crash alerts off · "))
         // On without contacts or without SMS: a problem that opens Safety.
         val noOne = Readiness.checks(ReadyInputs(crashOn = true, contacts = 0)).first { it.state == CheckState.PROBLEM }
         assertEquals(ReadyFix.SAFETY, noOne.fix)

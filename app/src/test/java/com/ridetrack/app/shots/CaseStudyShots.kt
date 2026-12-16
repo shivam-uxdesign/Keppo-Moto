@@ -35,9 +35,7 @@ import com.ridetrack.app.ui.home.CareItem
 import com.ridetrack.app.ui.home.CareStatus
 import com.ridetrack.app.ui.home.Milestone
 import com.ridetrack.app.ui.home.MilestonesCard
-import com.ridetrack.app.ui.home.MomentsToggles
 import com.ridetrack.app.ui.home.Readiness
-import com.ridetrack.app.ui.home.ReadinessCard
 import com.ridetrack.app.ui.home.ReadyInputs
 import com.ridetrack.app.ui.hud.HudCard
 import com.ridetrack.app.ui.pro.PaywallContent
@@ -71,8 +69,7 @@ class CaseStudyShots {
 
     @Test fun home() = frame("home-before-you-ride") {
         Text("Before you ride", color = RtColors.TextPrimary, fontSize = androidx.compose.ui.unit.TextUnit(28f, androidx.compose.ui.unit.TextUnitType.Sp), modifier = Modifier.padding(top = 24.dp, bottom = 4.dp))
-        ReadinessCard(Readiness.checks(ReadyInputs(crashOn = true, contacts = 2, overlayAllowed = true, hudOn = true, batteryPct = 86)), {})
-        MomentsToggles(moments = true, voice = true, onMoments = {}, onVoice = {}, keepMoving = true, onKeepMoving = {})
+        com.ridetrack.app.ui.home.RideSetupCard(Readiness.checks(ReadyInputs(crashOn = true, contacts = 2, overlayAllowed = true, hudOn = true, batteryPct = 86)), com.ridetrack.app.ui.home.RideToggles(moments = true, bothCameras = false, voice = true, keepMoving = true), {}, {}, {}, {}, {})
         MilestonesCard(listOf(Milestone("New top speed: 118.4 km/h", "Sunday ride · was 112.0 on Saturday"), Milestone("1,000 km ridden", "Across 42 rides with Keppo Moto")))
         val oil = CareItem("1", "b", "Engine oil", everyKm = 3000, doneAtMillis = 0)
         val chain = CareItem("2", "b", "Chain lube", everyKm = 500, doneAtMillis = 0)

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
-import com.ridetrack.app.ui.home.ReadinessCard
 import com.ridetrack.app.ui.home.Readiness
 import com.ridetrack.app.ui.home.ReadyInputs
 import com.ridetrack.app.ui.profile.YouContent
@@ -74,7 +73,7 @@ class RedesignShots {
     @Test fun homeReadiness() = captureRoboImage("build/shots/redesign-home-readiness.png") {
         RideTrackTheme(dark = true) {
             Column(Modifier.background(RtColors.Background).padding(16.dp)) {
-                ReadinessCard(Readiness.checks(ReadyInputs(crashOn = true, contacts = 2, overlayAllowed = false, hudOn = true, batteryPct = 64)), {})
+                com.ridetrack.app.ui.home.RideSetupCard(Readiness.checks(ReadyInputs(crashOn = true, contacts = 2, overlayAllowed = false, hudOn = true, batteryPct = 64)), com.ridetrack.app.ui.home.RideToggles(moments = true, bothCameras = false, voice = true, keepMoving = null), {}, {}, {}, {}, {})
             }
         }
     }
