@@ -134,7 +134,4 @@ object Readiness {
 
     /** A setting the rider may want, offered quietly under "Ready to ride" (crash alerts off). */
     fun offer(checks: List<ReadyCheck>): ReadyCheck? = checks.firstOrNull { it.state == CheckState.WAIT && it.fix == ReadyFix.SAFETY }
-
-    fun summary(checks: List<ReadyCheck>): String =
-        (listOf("Ready to ride") + checks.filter { it != offer(checks) }.take(3).map { it.label }).joinToString(" · ")
 }

@@ -38,8 +38,6 @@ import com.ridetrack.app.ui.home.CareStatus
 import com.ridetrack.app.ui.home.FuelPromptCard
 import com.ridetrack.app.ui.home.Milestone
 import com.ridetrack.app.ui.home.MilestonesCard
-import com.ridetrack.app.ui.home.MomentsToggles
-import com.ridetrack.app.ui.home.ReadinessCard
 import com.ridetrack.app.ui.home.Readiness
 import com.ridetrack.app.ui.home.ReadyInputs
 import com.ridetrack.app.ui.hud.HudBubble
@@ -92,9 +90,8 @@ class UiAuditShots {
     }
 
     @Test fun home() = sheet("home") {
-        ReadinessCard(Readiness.checks(ReadyInputs(crashOn = true, contacts = 0, overlayAllowed = false, hudOn = true, batteryPct = 64)), {})
-        ReadinessCard(Readiness.checks(ReadyInputs(crashOn = false, batteryPct = 82)), {})
-        MomentsToggles(moments = true, voice = false, onMoments = {}, onVoice = {})
+        com.ridetrack.app.ui.home.RideSetupCard(Readiness.checks(ReadyInputs(crashOn = true, contacts = 0, overlayAllowed = false, hudOn = true, batteryPct = 64)), com.ridetrack.app.ui.home.RideToggles(moments = true, bothCameras = false, voice = false, keepMoving = null), {}, {}, {}, {}, {})
+        com.ridetrack.app.ui.home.RideSetupCard(Readiness.checks(ReadyInputs(crashOn = false, batteryPct = 82)), com.ridetrack.app.ui.home.RideToggles(moments = false, bothCameras = null, voice = false, keepMoving = null), {}, {}, {}, {}, {})
         FuelPromptCard(FuelPrompt("r", "b", 0L, "Indian Oil, MG Road", 500.0), {}, {})
         com.ridetrack.app.ui.home.FuelNudgeCard(com.ridetrack.app.fuel.Nudge(290.0, 250.0), {}, {})
         MilestonesCard(listOf(Milestone("New top speed: 118.4 km/h", "Sunday ride · was 112.0 on Saturday"), Milestone("1,000 km ridden", "Across 42 rides with Keppo Moto")))

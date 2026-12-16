@@ -12,11 +12,9 @@ import com.ridetrack.app.ui.theme.LocalRtPalette
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,18 +22,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
@@ -196,7 +188,6 @@ fun GarageStack(
                             stats = stats[bike.id],
                             starting = starting && front,
                             rideActive = rideActive,
-                            onSwipe = null,
                             onStart = { onStart(bike) },
                             onReturnToRide = onReturnToRide,
                             onEditBike = { onEditBike(bike.id) },
@@ -259,8 +250,6 @@ private fun FrontCard(
     stats: BikeStats?,
     starting: Boolean,
     rideActive: Boolean,
-    /** Next (+1) or previous (-1) bike; null with only one bike. */
-    onSwipe: ((Int) -> Unit)?,
     onStart: () -> Unit,
     onReturnToRide: () -> Unit,
     onEditBike: () -> Unit,
@@ -277,16 +266,6 @@ private fun FrontCard(
     // Each bike's card starts face up, so changing bike always shows the front.
     var flipped by remember { mutableStateOf(false) }
     val turn by animateFloatAsState(if (flipped && !starting) 180f else 0f, tween(if (reduce) 0 else FLIP_MS, easing = FastOutSlowInEasing), label = "flip")
-    val swipe = onSwipe?.let { f ->
-        Modifier.pointerInput(bike.id) {
-            var dragY = 0f
-            detectVerticalDragGestures(
-                onDragStart = { dragY = 0f },
-                onVerticalDrag = { change, d -> dragY += d; change.consume() },
-                onDragEnd = { if (abs(dragY) > 50.dp.toPx()) f(if (dragY < 0) 1 else -1) },
-            )
-        }
-    } ?: Modifier
     val flip = Modifier.clickable(role = Role.Button, onClickLabel = if (flipped) "Show the card" else "Show bike stats") { flipped = !flipped }
     val cardFrame = Modifier
         .fillMaxWidth()
@@ -297,7 +276,7 @@ private fun FrontCard(
         }
 
     if (turn > 90f && stats != null) {
-        BikeStatsFace(bike, tint, stats, modifier = cardFrame.then(swipe).then(flip))
+        BikeStatsFace(bike, tint, stats, modifier = cardFrame.then(flip))
         return
     }
     BikeCardFace(
@@ -321,7 +300,7 @@ private fun FrontCard(
                     )
                 }
             },
-        contentModifier = swipe.then(flip),
+        contentModifier = flip,
     ) {
         if (rideActive) {
             ReturnToRide(onReturnToRide)
