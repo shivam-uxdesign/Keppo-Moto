@@ -495,14 +495,7 @@ class AudioEncoder(
     }
 
     companion object {
-        /** The recording modes the tester diagnostic tries, the usual one first. */
-        val PROBE_SOURCES = listOf(
-            MediaRecorder.AudioSource.CAMCORDER,
-            MediaRecorder.AudioSource.MIC,
-            MediaRecorder.AudioSource.UNPROCESSED,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-        )
-
+        /** A recording mode's name, for the log. */
         fun sourceName(source: Int): String = when (source) {
             MediaRecorder.AudioSource.CAMCORDER -> "camcorder"
             MediaRecorder.AudioSource.MIC -> "mic"

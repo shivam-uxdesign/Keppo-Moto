@@ -786,7 +786,6 @@ class MomentRecorder(
                 dewindVad = dewindVad,
                 onTrace = if (trace != null) hub::reportTrace else null,
                 onSoundLost = { us -> log.log("mic sound lost: ${"%.1f".format(java.util.Locale.US, us / 1_000_000.0)} s in the last 10 s (the app fell behind; recordings have a hole there)") },
-                source = if (probeOn && settings.twoMics && mic.type == MicType.USB) sourceProbe.current else null,
                 onChecksBehind = { n -> log.log("voice checks behind: skipped $n chunks (about ${"%.1f".format(java.util.Locale.US, n * 2048 / 44_100.0)} s) to keep up; the recording kept all its sound · thermal ${thermal()}") },
                 // The engine mic's level, for revs and exhaust pops (only when the two mics really differ).
                 onChannels = { l, r ->
@@ -806,13 +805,11 @@ class MomentRecorder(
                         val was = twoMicLogged
                         twoMicLogged = kind
                         val ind = enc?.twoIndependence?.let { " (independence ${"%.2f".format(java.util.Locale.US, it)})" } ?: ""
-                        if (probeOn) {
-                            val path = enc?.describePath()
-                            scope.launch(Dispatchers.Main) {
-                                if (audio !== enc) return@launch
-                                path?.let { log.log("audio path when ${if (kind == TwoMicKind.MONO) "the copy started" else "two mics were heard"}: $it") }
-                                probeStep(if (kind == TwoMicKind.MONO) sourceProbe.onCopy() else sourceProbe.onStereo())
-                            }
+                        val path = if (probeOn) enc?.describePath() else null
+                        scope.launch(Dispatchers.Main) {
+                            if (audio !== enc) return@launch
+                            path?.let { log.log("audio path when ${if (kind == TwoMicKind.MONO) "the copy started" else "two mics were heard"}: $it") }
+                            if (kind == TwoMicKind.MONO) reopenOnCopy() else copyCheck?.cancel()
                         }
                         if (kind == TwoMicKind.MONO) {
                             oneMic.start(System.currentTimeMillis() - com.ridetrack.telemetry.moments.TwoMics.COPIED_MS)
@@ -862,50 +859,28 @@ class MomentRecorder(
     /** What the log last said about the two mics (said again only when it changes). */
     @Volatile private var twoMicLogged: TwoMicKind? = null
 
-    /**
-     * Tester diagnostic: on "one mic on both sides", try Android's other recording modes and keep
-     * one that gives two different mics; each step goes in the log with the real mic format.
-     */
+    /** Tester diagnostic: log the real mic format Android opened. */
     private val probeOn = BuildConfig.TEST_BUILD || BuildConfig.DEBUG
-    private val sourceProbe = SourceProbe(
-        AudioEncoder.PROBE_SOURCES.filter {
-            it != android.media.MediaRecorder.AudioSource.UNPROCESSED ||
-                context.getSystemService<AudioManager>()?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
-        },
-    )
-    private var probeTimeout: Job? = null
 
-    /** Main thread: act on the probe's next step. */
-    private fun probeStep(step: SourceProbe.Step) {
-        when (step) {
-            is SourceProbe.Step.Try -> {
-                log.log("two mics test: trying recording mode \"${AudioEncoder.sourceName(step.source)}\" to get two mics")
-                restartAudio()
-                probeTimeout?.cancel()
-                // No verdict in time (silent, or no stereo at all): count it as a copy.
-                probeTimeout = scope.launch(Dispatchers.Main) {
-                    delay(PROBE_VERDICT_MILLIS)
-                    if (sourceProbe.probing && sourceProbe.current == step.source && twoMicLogged != TwoMicKind.TWO) {
-                        log.log("two mics test: no answer from \"${AudioEncoder.sourceName(step.source)}\" in ${PROBE_VERDICT_MILLIS / 1000} s")
-                        probeStep(sourceProbe.onCopy())
-                    }
-                }
-                if (audio == null && videoBound) {
-                    log.log("two mics test: \"${AudioEncoder.sourceName(step.source)}\" wouldn't open")
-                    probeTimeout?.cancel()
-                    probeStep(sourceProbe.onCopy())
-                }
+    /** One mic on both sides: reopening the audio clears it; capped so a receiver set to Mono isn't restarted all ride. */
+    private val copyReopen = CopyReopen()
+    private var copyCheck: Job? = null
+
+    /** Main thread: the receiver is copying one mic; reopen the audio, and again if it's still a copy after [COPY_RECHECK_MILLIS]. */
+    private fun reopenOnCopy() {
+        copyCheck?.cancel()
+        if (!copyReopen.onCopy(android.os.SystemClock.elapsedRealtime())) {
+            log.log("two mics: still one mic on both sides; reopened 3 times in 5 min, waiting (check the receiver is on Stereo)")
+            return
+        }
+        log.log("two mics: reopening the audio to get both mics back")
+        restartAudio()
+        copyCheck = scope.launch(Dispatchers.Main) {
+            delay(COPY_RECHECK_MILLIS)
+            if (twoMicLogged == TwoMicKind.MONO && audio != null) {
+                log.log("two mics: still one mic on both sides ${COPY_RECHECK_MILLIS / 1000} s after reopening")
+                reopenOnCopy()
             }
-            is SourceProbe.Step.Keep -> {
-                probeTimeout?.cancel()
-                log.log("two mics test: recording mode \"${AudioEncoder.sourceName(step.source)}\" gives two different mics: keeping it")
-            }
-            is SourceProbe.Step.GiveUp -> {
-                probeTimeout?.cancel()
-                log.log("two mics test: every recording mode gave one mic on both sides (${step.copied.joinToString { AudioEncoder.sourceName(it) }}): the copy comes before the app (Android or the receiver); back to \"${AudioEncoder.sourceName(sourceProbe.current)}\"")
-                restartAudio()
-            }
-            SourceProbe.Step.Nothing -> Unit
         }
     }
 
@@ -1562,6 +1537,6 @@ class MomentRecorder(
         private const val AUDIO_WAIT_MILLIS = 2_000L
         private const val MIC_SETTLE_MILLIS = 800L
         /** How long a recording mode has to show two mics or a copy before the next is tried. */
-        private const val PROBE_VERDICT_MILLIS = 12_000L
+        private const val COPY_RECHECK_MILLIS = 12_000L
     }
 }
