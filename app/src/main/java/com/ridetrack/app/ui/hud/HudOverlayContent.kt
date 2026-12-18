@@ -100,7 +100,6 @@ fun HudOverlayContent(
                 ScaledBy(settings.size.scale) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         VideoButtons(data, actions, Modifier.onGloballyPositioned { onButtonsTop(it.positionInRoot().y) })
-                        if (data.voiceOn) VoiceDialRow(data.voiceLevel, actions::setVoiceLevel)
                         data.savedNote?.let { SavedNote(it) }
                         if (data.micsSwapped) MicSwapNote(onUndo = actions::undoMicSwap, onOk = actions::dismissMicSwap)
                     }
@@ -210,49 +209,6 @@ private fun MicSwapNote(onUndo: () -> Unit, onOk: () -> Unit) {
             NoteButton("Undo", "Undo the mic swap") { haptics.tick(); onUndo() }
             NoteButton("OK", "Keep the mic swap") { haptics.tick(); onOk() }
         }
-    }
-}
-
-/**
- * The voice dial, for testing which level suits the helmet: − and + either side of the level
- * (0 as measured; each step needs 1 dB crisper sound before a video starts). Meant for stops.
- */
-@Composable
-private fun VoiceDialRow(level: Int, onLevel: (Int) -> Unit) {
-    val haptics = rememberHaptics()
-    Row(
-        Modifier
-            .padding(top = 10.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xEB0C0C0E))
-            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        DialButton("−", "Voice dial down: hears more", enabled = level > 0) { haptics.tick(); onLevel(level - 1) }
-        Text(
-            "Voice $level",
-            fontSize = 14.sp,
-            color = Color.White,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.width(76.dp).semantics { contentDescription = "Voice dial $level of ${com.ridetrack.app.data.VoiceDial.MAX}" },
-        )
-        DialButton("+", "Voice dial up: fewer false starts", enabled = level < com.ridetrack.app.data.VoiceDial.MAX) { haptics.tick(); onLevel(level + 1) }
-    }
-}
-
-@Composable
-private fun DialButton(text: String, label: String, enabled: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(52.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, fontSize = 24.sp, color = if (enabled) RtColors.Primary else Color.White.copy(alpha = 0.3f), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
     }
 }
 

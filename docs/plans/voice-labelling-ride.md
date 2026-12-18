@@ -34,13 +34,14 @@ While talking, mix the ways you talk:
 - normal talking, as to a camera;
 - slow talking, and quiet talking;
 - short words: "yes", "wow", "look at that";
-- singing, humming, laughing.
+- singing, humming, laughing;
+- blowing into the mic, coughing, clearing your throat (the rider wants these to start a video too).
 
 While quiet, let ordinary riding sounds happen: traffic, horns, wind, breathing.
 
 ## After the ride
 
-- In the video viewer, mark every stretch of talk, as on 16 Dec (a second off is fine).
+- In the video viewer, mark every stretch of talk, as on 16 Dec (a second off is fine). Mark blowing, coughing and throat-clearing as talk too.
 - Export the ride and send it.
 
 ## Then
@@ -49,7 +50,3 @@ While quiet, let ordinary riding sounds happen: traffic, horns, wind, breathing.
 2. Test it on a normal ride it has never heard, with talk marked.
 3. Into the app only when that ride shows every talk caught and no false starts.
 4. Each marked ride after that is added and the model retrained for the next APK.
-
-## Open question for the rider
-
-Should blowing, coughing or clearing the throat count as talk (start a video), or not?

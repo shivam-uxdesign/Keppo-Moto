@@ -88,7 +88,7 @@ data class HudData(
      */
     val voiceShare: Float? = null,
     val voiceShareNeeded: Float = 0.6f,
-    /** The voice dial (0..VoiceDial.MAX), shown under the pop-up while [voiceOn]. */
+    /** The voice dial (0..VoiceDial.MAX), set in Settings (no longer under the pop-up, 18 Dec 2026). */
     val voiceLevel: Int = 0,
     val speaking: Boolean = false,
     /** Both mics' levels while a two-transmitter receiver records (a meter per mic). */
