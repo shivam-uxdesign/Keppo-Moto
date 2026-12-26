@@ -220,6 +220,8 @@ dependencies {
     implementation(libs.billing.ktx)
     // Silero voice detector for "Film when I speak".
     implementation(libs.onnxruntime.android)
+    // YAMNet, part of the rider's voice model (helmet mic).
+    implementation(libs.litert)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     // Storyboard Shoot mode: the app's own camera with a framing guide and teleprompter.

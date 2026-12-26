@@ -13,6 +13,7 @@ datastore = "1.1.1"
 maplibre = "11.8.0"
 camerax = "1.4.1"
 onnxruntime = "1.30.0"
+litert = "1.4.2"
 firebaseBom = "34.19.0"
 billing = "8.3.0"
 crashlyticsPlugin = "3.0.8"
@@ -60,6 +61,7 @@ firebase-appcheck-debug = { module = "com.google.firebase:firebase-appcheck-debu
 firebase-appcheck-playintegrity = { module = "com.google.firebase:firebase-appcheck-playintegrity" }
 google-services-plugin = { module = "com.google.gms:google-services", version.ref = "googleServices" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
+litert = { module = "com.google.ai.edge.litert:litert", version.ref = "litert" }
 androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "camerax" }
 androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
 androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }

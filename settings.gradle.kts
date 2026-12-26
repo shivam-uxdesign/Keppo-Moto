@@ -30,6 +30,8 @@ dependencyResolutionManagement {
                 includeGroupByRegex("com\\.google\\.mlkit.*")
                 // Chromium's network library, which Google's Navigation SDK uses (Keep moving).
                 includeGroup("org.chromium.net")
+                // LiteRT: YAMNet, part of the rider's voice model.
+                includeGroupByRegex("com\\.google\\.ai\\.edge.*")
             }
         }
         mavenCentral()

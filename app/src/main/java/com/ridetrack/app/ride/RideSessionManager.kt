@@ -515,7 +515,7 @@ class RideSessionManager(
         // detector (VoiceGate). The two-mic checks no longer count: the engine mic can be louder.
         val kmh = momentsHub.speedKmh
         levels.forEach { c ->
-            rec.speech.onLevel(c.timeMillis, c.chunkMillis, c.voice, c.crispDb, c.wholeDb, kmh, shift)
+            rec.speech.onLevel(c.timeMillis, c.chunkMillis, c.voice, c.crispDb, c.wholeDb, kmh, shift, c.model)
         }
         momentsHub.setSpeaking(rec.speech.speaking)
         momentsHub.setVoiceShare(rec.speech.share, rec.speech.shareNeeded)

@@ -345,14 +345,14 @@ class MomentsHub {
     fun drainEngine(): List<Triple<Long, Float, Long>> = synchronized(engine) { engine.toList().also { engine.clear() } }
 
     /** From the audio thread: one chunk's level. The session drains them for speech detection. */
-    fun reportLevel(timeMillis: Long, levelDb: Float, chunkMillis: Long, voice: Float, wholeDb: Float = 0f, highDb: Float = Float.NaN) {
+    fun reportLevel(timeMillis: Long, levelDb: Float, chunkMillis: Long, voice: Float, wholeDb: Float = 0f, highDb: Float = Float.NaN, model: Float? = null) {
         val silent = wholeDb <= com.ridetrack.telemetry.moments.VoiceGate.SILENT_DB
         val crisp = if (highDb.isNaN()) null else com.ridetrack.telemetry.moments.VoiceGate.crispDb(highDb, wholeDb)
         val chunk = synchronized(levels) {
             // Not learned while talking, nor from a silent mic (a call's silence would make the
             // ride's sound look loud for a while after it).
             val bg = if (_speaking.value || silent) background.current else background.onLevel(timeMillis, levelDb)
-            VoiceChunk(timeMillis, levelDb, bg, chunkMillis, voice, wholeDb, crisp).also {
+            VoiceChunk(timeMillis, levelDb, bg, chunkMillis, voice, wholeDb, crisp, model).also {
                 levels += it
                 if (levels.size > MAX_LEVELS) levels.subList(0, levels.size - MAX_LEVELS).clear()
             }
@@ -393,7 +393,7 @@ class MomentsHub {
         lastTraced = chunk
         val rules = chunk?.let { c ->
             val bar = com.ridetrack.telemetry.moments.VoiceGate.barDb(speedKmh) + crispShiftDb
-            com.ridetrack.telemetry.moments.VoiceGate.rules(c.voice, c.crispDb, bar, c.wholeDb).joinToString("+") { it.key }
+            com.ridetrack.telemetry.moments.VoiceGate.rules(c.voice, c.crispDb, bar, c.wholeDb, c.model).joinToString("+") { it.key }
         }.orEmpty()
         t.row(a, chunk, speedKmh, _wind.value, engineVoice, _twoMics.value?.kind, _speaking.value, rules)
     }
@@ -522,6 +522,8 @@ data class VoiceChunk(
     val wholeDb: Float = 0f,
     /** How crisp the helmet mic sounds: its 1–4 kHz level minus its whole band (dB); null when silent. */
     val crispDb: Float? = null,
+    /** The rider's voice model (VoiceModel, 0..1); null when it isn't running. */
+    val model: Float? = null,
 ) {
     val aboveDb: Float get() = levelDb - backgroundDb
 }

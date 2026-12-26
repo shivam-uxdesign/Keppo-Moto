@@ -37,7 +37,8 @@ class AudioEncoder(
      * Each chunk: (wall time, dBFS in the voice range, chunk length in ms, voice probability 0..1,
      * the voice mic's whole-band level and its 1–4 kHz level, dBFS: how crisp it sounds, see VoiceGate).
      */
-    private val onLevel: ((Long, Float, Long, Float, Float, Float) -> Unit)? = null,
+    /** Each chunk: (wall time, level, chunk ms, voice probability, whole-band dBFS, 1–4 kHz dBFS, the voice model or null). */
+    private val onLevel: ((Long, Float, Long, Float, Float, Float, Float?) -> Unit)? = null,
     /** Silero, for "Film when I speak"; null = no voice check (probability reads 1). */
     private val vad: SileroVad? = null,
     /**
@@ -67,6 +68,11 @@ class AudioEncoder(
     private val onChecksBehind: ((Long) -> Unit)? = null,
     /** Tester diagnostic: the recording mode (MediaRecorder.AudioSource) to use; null = the usual one. */
     private val source: Int? = null,
+    /** The rider's voice model, on the helmet mic alone; null = the old checks decide. */
+    private val voiceModel: com.ridetrack.telemetry.moments.VoiceModel? = null,
+    private val voiceTrees: com.ridetrack.telemetry.moments.VoiceTrees? = null,
+    /** The speed now (km/h; null = no GPS), for [voiceModel]. */
+    private val speedKmh: () -> Float? = { null },
 ) {
     /**
      * The voice mic is on the right channel. Changes live (the app found the mics swapped mid-ride):
@@ -279,7 +285,14 @@ class AudioEncoder(
         onLevel?.let { report ->
             val at = c.at
             val highDb = voiceHigh.levelDb(samples) { i -> v[i] / 32768.0 }
-            report(at, voiceBand.levelDb(samples) { i -> v[i] / 32768.0 }, samples * 1000L / SAMPLE_RATE, voice(v, samples), wholeDb(v, samples), highDb)
+            val voiceProb = voice(v, samples)
+            // The rider's voice model: the helmet mic alone (the engine mic never decides it).
+            val vm = voiceModel
+            val vt = voiceTrees
+            val model = if (vm != null && vt != null) {
+                runCatching { vt.predict(vm.step(v, samples, voiceProb, speedKmh())).toFloat() }.getOrNull()
+            } else null
+            report(at, voiceBand.levelDb(samples) { i -> v[i] / 32768.0 }, samples * 1000L / SAMPLE_RATE, voiceProb, wholeDb(v, samples), highDb, model)
             onHigh?.let { high -> high(at, highDb, if (twoDifferent) lastEngineHigh else null) }
             var clipped = 0
             onClipping?.let { clip ->

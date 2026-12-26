@@ -108,6 +108,9 @@ class MomentRecorder(
     /** Tester builds: every voice chunk's readings, exported with the ride, to replay and tune the speech rules. */
     private val trace: VoiceTrace? = if (BuildConfig.TEST_BUILD && settings.voice) VoiceTrace(File(repo.dir(rideId), VoiceTrace.FILE_NAME)) else null
     /** Tester builds: the voice detector on de-winded audio, logged in the trace only (never decides). */
+    /** The rider's voice model's parts (loaded once); null = the old voice checks decide. */
+    private val voiceYam: YamNet? by lazy { if (!settings.voice) null else YamNet.get(context) }
+    private val voiceTrees: com.ridetrack.telemetry.moments.VoiceTrees? by lazy { if (!settings.voice) null else YamNet.trees(context) }
     private val dewindVad: SileroVad? by lazy { if (trace == null) null else SileroVad.load(context) }
     /** The mic [audio] records from. */
     private var audioMic: MicChoice? = null
@@ -784,6 +787,10 @@ class MomentRecorder(
                 onEngineVoice = hub::reportEngineVoice,
                 onHigh = hub::reportHigh,
                 dewindVad = dewindVad,
+                // The rider's voice model (helmet mic alone); a fresh one per recording, YAMNet shared.
+                voiceModel = if (settings.voice) voiceYam?.let { y -> com.ridetrack.telemetry.moments.VoiceModel(y::scores) } else null,
+                voiceTrees = if (settings.voice) voiceTrees else null,
+                speedKmh = { hub.speedKmh },
                 onTrace = if (trace != null) hub::reportTrace else null,
                 onSoundLost = { us -> log.log("mic sound lost: ${"%.1f".format(java.util.Locale.US, us / 1_000_000.0)} s in the last 10 s (the app fell behind; recordings have a hole there)") },
                 onChecksBehind = { n -> log.log("voice checks behind: skipped $n chunks (about ${"%.1f".format(java.util.Locale.US, n * 2048 / 44_100.0)} s) to keep up; the recording kept all its sound · thermal ${thermal()}") },
@@ -832,7 +839,7 @@ class MomentRecorder(
                 hub.setMicType(mic.type)
                 if (mic.type != MicType.PHONE) lastExternal = mic
                 hub.setMicFallback(fallbackName(choice, mic))
-                log.log("audio from ${if (device == null) "phone mic" else "${mic.type.label} ${device.productName}"} (setting: ${choice.label})${if (enc.recordingTwo) ", both channels (two mics)" else ""}")
+                log.log("audio from ${if (device == null) "phone mic" else "${mic.type.label} ${device.productName}"} (setting: ${choice.label})${if (enc.recordingTwo) ", both channels (two mics)" else ""}${if (settings.voice) (if (voiceYam != null && voiceTrees != null) " · voice model on (helmet mic)" else " · voice model unavailable: the old voice checks decide") else ""}")
                 if (probeOn && enc.recordingTwo) scope.launch(Dispatchers.Main) {
                     // Android reports the real format once recording has started.
                     delay(1_500)

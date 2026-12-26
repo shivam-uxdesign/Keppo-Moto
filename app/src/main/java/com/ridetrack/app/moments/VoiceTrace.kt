@@ -68,7 +68,8 @@ class VoiceTrace(private val file: File) {
             .append(f(wind, 2)).append(',')
             .append(f(a.clipped * 100f, 2)).append(',')
             .append(if (speaking) 1 else 0).append(',')
-            .append(rules).append('\n')
+            .append(rules).append(',')
+            .append(f(chunk?.model, 3)).append('\n')
         val now = a.timeMillis
         if (now - flushedAt >= FLUSH_EVERY_MILLIS) flush(now)
     }
@@ -87,6 +88,6 @@ class VoiceTrace(private val file: File) {
         const val FILE_NAME = "voice-trace.csv"
         private const val FLUSH_EVERY_MILLIS = 5_000L
         const val HEADER = "t_ms,chunk_ms,speed_kmh,level_db,background_db,voice,voice_dewind,high_db,engine_high_db," +
-            "left_db,right_db,engine_voice,two_mics,independence,wind,clipped_pct,speaking,rules"
+            "left_db,right_db,engine_voice,two_mics,independence,wind,clipped_pct,speaking,rules,model"
     }
 }

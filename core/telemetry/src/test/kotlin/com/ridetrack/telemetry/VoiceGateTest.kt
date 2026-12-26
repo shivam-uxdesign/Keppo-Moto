@@ -74,6 +74,21 @@ class VoiceGateTest {
     }
 
     @Test
+    fun `the voice model alone decides when it runs, never on a silent mic`() {
+        // Crisp and voice would both count; the model says no.
+        assertTrue(VoiceGate.rules(0.9f, 0f, -7.5f, -40f, model = 0.2f).isEmpty())
+        assertEquals(setOf(VoiceGate.Rule.MODEL), VoiceGate.rules(0.1f, -15f, -7.5f, -40f, model = 0.8f))
+        assertTrue(VoiceGate.rules(0.1f, -15f, -7.5f, -95f, model = 0.9f).isEmpty())
+        // Not running: the old checks.
+        assertEquals(setOf(VoiceGate.Rule.VOICE), VoiceGate.rules(0.9f, -15f, -7.5f, -40f, model = null))
+        val g = VoiceGate()
+        var on = false
+        repeat(30) { i -> on = g.onLevel(i * 46L, 46, 0.1f, -15f, -40f, 80f, model = 0.9f) }
+        assertTrue(on)
+        assertEquals(setOf(VoiceGate.Rule.MODEL), g.startHeard?.rules)
+    }
+
+    @Test
     fun `the meter's share and mark follow the check`() {
         val g = VoiceGate()
         assertEquals(0.6f, g.shareNeeded, 0.001f)

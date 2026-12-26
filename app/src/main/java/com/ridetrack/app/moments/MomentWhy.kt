@@ -36,6 +36,8 @@ data class MomentWhy(
         VOICE_TWO_MIC,
         /** The helmet mic sounded crisp (speech's 1–4 kHz) for the speed, without the detector. */
         VOICE_CRISP,
+        /** The rider's voice model heard them (helmet mic). */
+        VOICE_MODEL,
         ENGINE_REV,
         MANUAL,
         GPS_LOST,
@@ -62,7 +64,11 @@ data class MomentWhy(
     companion object {
         /** Talking started it: what the voice gate heard then. */
         fun voice(h: VoiceGate.Heard, speedKmh: Float?, wind: Float?): MomentWhy = MomentWhy(
-            starter = if (VoiceGate.Rule.VOICE in h.rules) Starter.VOICE else Starter.VOICE_CRISP,
+            starter = when {
+                VoiceGate.Rule.MODEL in h.rules -> Starter.VOICE_MODEL
+                VoiceGate.Rule.VOICE in h.rules -> Starter.VOICE
+                else -> Starter.VOICE_CRISP
+            },
             voice = h.voice,
             crispDb = h.crispDb,
             barDb = h.barDb,
@@ -93,6 +99,7 @@ data class MomentWhy(
                 Starter.VOICE -> if (w.heard) "Your voice · clearly heard" else "Your voice"
                 Starter.VOICE_TWO_MIC -> "Your voice? · helmet mic louder than engine mic, could be wind"
                 Starter.VOICE_CRISP -> "Your voice · crisp on the helmet mic"
+                Starter.VOICE_MODEL -> "Your voice · heard by your voice model"
                 Starter.ENGINE_REV -> "Engine rev"
                 Starter.MANUAL -> "You pressed record"
                 Starter.GPS_LOST -> "GPS lost"
@@ -108,6 +115,7 @@ data class MomentWhy(
                 Starter.VOICE -> "voice"
                 Starter.VOICE_TWO_MIC -> "voice?"
                 Starter.VOICE_CRISP -> "voice"
+                Starter.VOICE_MODEL -> "voice"
                 Starter.ENGINE_REV -> "engine rev"
                 Starter.MANUAL -> "you pressed record"
                 Starter.GPS_LOST -> "gps lost"

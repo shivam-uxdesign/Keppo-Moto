@@ -627,7 +627,7 @@ private fun VoiceLevel(dial: Int, mic: String?, rideActive: Boolean, onDial: (In
         val meter = if (!rideActive && canListen) {
             runCatching {
                 val device = Microphones.resolve(context, MicChoice.decode(mic))
-                AudioEncoder(context, RollingBuffer(2_000_000L), device, vad = vad, onLevel = { t, db, len, voice, whole, high ->
+                AudioEncoder(context, RollingBuffer(2_000_000L), device, vad = vad, onLevel = { t, db, len, voice, whole, high, _ ->
                     val above = db - background.onLevel(t, db)
                     // The same check as on a ride, as if stopped (no speed off the bike).
                     localSpeaking = gate.onLevel(t, len, voice, com.ridetrack.telemetry.moments.VoiceGate.crispDb(high, whole), whole, null, shift)

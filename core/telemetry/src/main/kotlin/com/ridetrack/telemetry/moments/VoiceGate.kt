@@ -25,6 +25,10 @@ package com.ridetrack.telemetry.moments
  * so a call can't start a video when it ends. The helmet-vs-engine checks don't count either:
  * at speed the engine mic can be the louder one.
  *
+ * When the rider's voice model runs ([VoiceModel], helmet mic alone, 21 Dec 2026) it alone
+ * counts a chunk; the voice detector and the crisp check are what it replaced, kept for when
+ * it can't run.
+ *
  * Starts when at least [startFraction] of the last [windowMillis] counted (with that much heard);
  * keeps going while at least [keepFraction] of it does. Pure; fed with each chunk.
  */
@@ -42,6 +46,8 @@ class VoiceGate(
         VOICE("voice"),
         /** The helmet mic's crisp band stood out for the speed (works in wind). */
         CRISP("crisp"),
+        /** The rider's voice model heard them (VoiceModel, helmet mic alone). When it runs, it alone decides. */
+        MODEL("model"),
     }
 
     /** What was heard as talking started: the rules that counted, the most voice-like, the crispest and the bar then. */
@@ -90,10 +96,12 @@ class VoiceGate(
         levelDb: Float,
         speedKmh: Float?,
         shiftDb: Float = 0f,
+        /** The rider's voice model (0..1); null when it isn't running (then the voice detector and crisp check decide). */
+        model: Float? = null,
     ): Boolean {
         val bar = barDb(speedKmh) + shiftDb
         lastBarDb = bar
-        lastRules = rules(voice, crispDb, bar, levelDb)
+        lastRules = rules(voice, crispDb, bar, levelDb, model)
         recent.addLast(Chunk(timeMillis, chunkMillis, lastRules, voice, crispDb, bar))
         while (recent.isNotEmpty() && timeMillis - recent.first().end >= windowMillis) recent.removeFirst()
         val heardMillis = recent.sumOf { it.len }
@@ -157,8 +165,11 @@ class VoiceGate(
         fun crispDb(highDb: Float, levelDb: Float): Float? = if (levelDb <= SILENT_DB) null else highDb - levelDb
 
         /** Which rules count a chunk: none when the mic is silent. */
-        fun rules(voice: Float, crispDb: Float?, barDb: Float, levelDb: Float): Set<Rule> {
+        fun rules(voice: Float, crispDb: Float?, barDb: Float, levelDb: Float, model: Float? = null): Set<Rule> {
             if (levelDb <= SILENT_DB) return emptySet()
+            // The voice model replaces the two old checks (21 Dec 2026): 131–134 of 139 marked
+            // talks against 123, 11–12 starts with no talk against 68.
+            if (model != null) return if (model >= VoiceModel.TALK_MIN) setOf(Rule.MODEL) else emptySet()
             return buildSet {
                 if (voice >= VOICE_MIN) add(Rule.VOICE)
                 if (crispDb != null && crispDb >= barDb) add(Rule.CRISP)
