@@ -203,6 +203,16 @@ internal fun MomentsSection(
                 enabled = editable,
             )
             Divider()
+            ValueMenu("Recording mode", com.ridetrack.app.data.MicMode.entries, m.micMode, { it.label }, editable) { vm.setMoments(m.copy(micMode = it)) }
+            Text(
+                when (m.micMode) {
+                    com.ridetrack.app.data.MicMode.STANDARD -> "Android's camcorder mode (some phones clean the sound)."
+                    com.ridetrack.app.data.MicMode.UNTOUCHED -> "The mic's sound exactly as it arrives."
+                    com.ridetrack.app.data.MicMode.COMPARE -> "Switches between Standard and Untouched every 5 minutes, between videos, so you can hear which is better."
+                },
+                style = RtType.caption, color = RtColors.TextTertiary,
+            )
+            Divider()
             ToggleRow(
                 "Two mics",
                 "With a two-transmitter receiver (DJI Mic Mini in mono): your voice and the engine are kept as separate sounds.",

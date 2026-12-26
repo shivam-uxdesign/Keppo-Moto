@@ -53,6 +53,17 @@ enum class MapStyle(val label: String) { DARK("Dark"), SATELLITE("Satellite") }
 /** App colours. Riding screens (live ride, HUD, viewfinder, crash alert) stay dark in every mode. */
 enum class AppTheme(val label: String) { SYSTEM("Match phone"), DARK("Dark"), LIGHT("Light") }
 
+/**
+ * How Android records the mic (27 Dec 2026). Standard: Android's camcorder mode, which some
+ * phones process. Untouched: the mic's sound as it arrives. Compare: switches between the two
+ * every 5 minutes (only between videos), to hear which is better.
+ */
+enum class MicMode(val label: String) {
+    STANDARD("Standard"),
+    UNTOUCHED("Untouched"),
+    COMPARE("Compare both"),
+}
+
 enum class PhotoInterval(val label: String, val minutes: Int) {
     OFF("Off", 0), FIVE("5 min", 5), TEN("10 min", 10), FIFTEEN("15 min", 15), THIRTY("30 min", 30),
 }
@@ -94,6 +105,8 @@ data class MomentSettings(
     val swapMics: Boolean = false,
     /** Automatic may pick a Bluetooth headset's mic; off = never, unless chosen by name. */
     val headsetMic: Boolean = false,
+    /** How Android records the mic. */
+    val micMode: MicMode = MicMode.COMPARE,
     /** With two mics: a rev or exhaust pop on the engine mic films a moment. */
     val engineMoments: Boolean = true,
     /** Leans held through a bend ("Held lean · 15° for 4 s") shown on the ride and used by Studio. */
@@ -290,6 +303,7 @@ class SettingsRepository(private val context: Context) {
         val momentsSwapMics = booleanPreferencesKey("moments_swap_mics")
         val momentsHeadsetMic = booleanPreferencesKey("moments_headset_mic")
         val momentsEngine = booleanPreferencesKey("moments_engine")
+        val momentsMicMode = stringPreferencesKey("moments_mic_mode")
         val momentsHeldLean = booleanPreferencesKey("moments_held_lean")
         val momentsBothCameras = booleanPreferencesKey("moments_both_cameras")
         val momentShareFields = stringSetPreferencesKey("moment_share_fields")
@@ -373,6 +387,7 @@ class SettingsRepository(private val context: Context) {
                 swapMics = p[Keys.momentsSwapMics] ?: false,
                 headsetMic = p[Keys.momentsHeadsetMic] ?: false,
                 engineMoments = p[Keys.momentsEngine] ?: true,
+                micMode = enumOf(p[Keys.momentsMicMode], MicMode.COMPARE),
                 heldLean = p[Keys.momentsHeldLean] ?: true,
                 bothCameras = p[Keys.momentsBothCameras] ?: false,
             ),
@@ -551,6 +566,7 @@ class SettingsRepository(private val context: Context) {
         it[Keys.momentsSwapMics] = m.swapMics
         it[Keys.momentsHeadsetMic] = m.headsetMic
         it[Keys.momentsEngine] = m.engineMoments
+        it[Keys.momentsMicMode] = m.micMode.name
         it[Keys.momentsHeldLean] = m.heldLean
         it[Keys.momentsBothCameras] = m.bothCameras
     }

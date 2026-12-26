@@ -66,7 +66,7 @@ class AudioEncoder(
     private val onSoundLost: ((Long) -> Unit)? = null,
     /** Chunks the voice checks skipped in the last 10 s because they fell behind (the recording kept them). */
     private val onChecksBehind: ((Long) -> Unit)? = null,
-    /** Tester diagnostic: the recording mode (MediaRecorder.AudioSource) to use; null = the usual one. */
+    /** The recording mode (MediaRecorder.AudioSource) to use; null = the usual one (camcorder). */
     private val source: Int? = null,
     /** The rider's voice model, on the helmet mic alone; null = the old checks decide. */
     private val voiceModel: com.ridetrack.telemetry.moments.VoiceModel? = null,
@@ -113,16 +113,32 @@ class AudioEncoder(
     // Bluetooth mics only arrive on the voice path; everything else films like a camcorder.
     private val sourceType = if (bluetooth) MediaRecorder.AudioSource.MIC else source ?: MediaRecorder.AudioSource.CAMCORDER
 
+    /**
+     * The rate the mic is recorded at: 48 kHz, the receiver's own (27 Dec 2026; 44.1 kHz made
+     * Android convert every sample). 44.1 kHz only if the phone won't open 48. The voice checks
+     * still get 44.1 kHz ([toChecks]): what they were tuned and trained on.
+     */
+    @Volatile
+    var rate: Int = RECORD_RATE
+        private set
+
     // RECORD_AUDIO is checked by the caller before constructing this.
     @SuppressLint("MissingPermission")
-    private fun open(channels: Int): AudioRecord = AudioRecord(
-        sourceType,
-        SAMPLE_RATE,
-        channels,
-        AudioFormat.ENCODING_PCM_16BIT,
-        // About a second of sound: a short stall (a hot phone, a busy moment) is caught up, not lost.
-        maxOf(AudioRecord.getMinBufferSize(SAMPLE_RATE, channels, AudioFormat.ENCODING_PCM_16BIT) * 2, SAMPLE_RATE * 2 * (if (channels == AudioFormat.CHANNEL_IN_STEREO) 2 else 1)),
-    )
+    private fun open(channels: Int): AudioRecord {
+        fun at(hz: Int) = AudioRecord(
+            sourceType,
+            hz,
+            channels,
+            AudioFormat.ENCODING_PCM_16BIT,
+            // About a second of sound: a short stall (a hot phone, a busy moment) is caught up, not lost.
+            maxOf(AudioRecord.getMinBufferSize(hz, channels, AudioFormat.ENCODING_PCM_16BIT) * 2, hz * 2 * (if (channels == AudioFormat.CHANNEL_IN_STEREO) 2 else 1)),
+        )
+        val r = runCatching { at(RECORD_RATE) }.getOrNull()
+        if (r != null && r.state == AudioRecord.STATE_INITIALIZED) { rate = RECORD_RATE; return r }
+        r?.release()
+        rate = SAMPLE_RATE
+        return at(SAMPLE_RATE)
+    }
 
     /** Stereo when two mics are wanted and the input allows it; mono otherwise. */
     private val record: AudioRecord = if (twoMics && !bluetooth) {
@@ -208,7 +224,7 @@ class AudioEncoder(
                         val voice = ShortArray(samples) { i -> b.getShort(i * 2) }
                         val chunk = Heard(
                             at = (nowMicros + offsetMicros) / 1000,
-                            startMillis = nowMicros / 1000 + wallOffsetMillis - samples * 1000L / SAMPLE_RATE,
+                            startMillis = nowMicros / 1000 + wallOffsetMillis - samples * 1000L / rate,
                             voice = voice,
                             engine = if (stereo) (if (chunkSwap) left else right).copyOf(samples) else null,
                             n = samples,
@@ -227,7 +243,7 @@ class AudioEncoder(
                         }
                     }
                     // pts = when the first sample of this chunk was captured.
-                    val pts = nowMicros - (read.coerceAtLeast(0) / 2) * 1_000_000L / SAMPLE_RATE
+                    val pts = nowMicros - (read.coerceAtLeast(0) / 2) * 1_000_000L / rate
                     codec.queueInputBuffer(inIndex, 0, read.coerceAtLeast(0), pts, 0)
                 }
                 while (true) {
@@ -268,13 +284,38 @@ class AudioEncoder(
         }
     }
 
+    /** 48 → 44.1 kHz for the voice checks (each side its own), cut into the 2048-sample chunks they were trained on. */
+    private val voiceRate by lazy { com.ridetrack.telemetry.moments.RateChange(rate, SAMPLE_RATE) }
+    private val engineRate by lazy { com.ridetrack.telemetry.moments.RateChange(rate, SAMPLE_RATE) }
+    private val voiceChunks = com.ridetrack.telemetry.moments.Rechunk(FRAMES)
+    private val engineChunks = com.ridetrack.telemetry.moments.Rechunk(FRAMES)
+    private val pendingEngine = ArrayDeque<ShortArray>()
+    private var lastClipped = 0
+
     private fun check(c: Heard) {
-        val samples = c.n
-        val v = c.voice
-        voiceLevels.feed(c.startMillis, SAMPLE_RATE, samples) { i -> v[i] }
-        c.engine?.let { e ->
+        val v0 = c.voice
+        // Levels and clipping on the sound as recorded.
+        voiceLevels.feed(c.startMillis, rate, c.n) { i -> v0[i] }
+        c.engine?.let { e -> engineLevels.feed(c.startMillis, rate, c.n) { i -> e[i] } }
+        onClipping?.let { clip ->
+            lastClipped = clipWatch.count({ i -> v0[i] }, c.n)
+            clip(c.at, lastClipped, c.n)
+        }
+        val clippedShare = lastClipped.toFloat() / c.n.coerceAtLeast(1)
+        c.engine?.let { e -> engineChunks.push(engineRate.push(e, c.n)) { chunk, _ -> pendingEngine.addLast(chunk) } }
+        voiceChunks.push(voiceRate.push(v0, c.n)) { chunk, left ->
+            val engine = if (c.engine != null) pendingEngine.removeFirstOrNull() else null
+            // The chunk ended [left] samples (at 44.1 kHz) before this read's end.
+            toChecks(c.at - left * 1000L / SAMPLE_RATE, chunk, engine, clippedShare, c.leftDb, c.rightDb)
+        }
+        while (pendingEngine.size > 4) pendingEngine.removeFirst()
+    }
+
+    /** One 44.1 kHz chunk: the voice checks, the voice model, the trace. */
+    private fun toChecks(at: Long, v: ShortArray, e: ShortArray?, clippedShare: Float, leftDb: Float?, rightDb: Float?) {
+        val samples = v.size
+        e?.let { e ->
             lastEngineHigh = engineHigh.levelDb(samples) { i -> e[i] / 32768.0 }
-            engineLevels.feed(c.startMillis, SAMPLE_RATE, samples) { i -> e[i] }
             engineVad?.let { vd ->
                 var best = -1f
                 engineWindows.feed(samples, { i -> e[i] / 32768.0 }) { w -> best = maxOf(best, vd.probability(w)) }
@@ -283,7 +324,6 @@ class AudioEncoder(
             }
         }
         onLevel?.let { report ->
-            val at = c.at
             val highDb = voiceHigh.levelDb(samples) { i -> v[i] / 32768.0 }
             val voiceProb = voice(v, samples)
             // The rider's voice model: the helmet mic alone (the engine mic never decides it).
@@ -294,16 +334,11 @@ class AudioEncoder(
             } else null
             report(at, voiceBand.levelDb(samples) { i -> v[i] / 32768.0 }, samples * 1000L / SAMPLE_RATE, voiceProb, wholeDb(v, samples), highDb, model)
             onHigh?.let { high -> high(at, highDb, if (twoDifferent) lastEngineHigh else null) }
-            var clipped = 0
-            onClipping?.let { clip ->
-                clipped = clipWatch.count({ i -> v[i] }, samples)
-                clip(at, clipped, samples)
-            }
             onTrace?.let { trace ->
                 trace(TraceAudio(
                     at, highDb, if (stereo) lastEngineHigh else null, dewind(v, samples),
-                    if (stereo) twoMicCheck.independenceNow else null, clipped.toFloat() / samples,
-                    c.leftDb, c.rightDb,
+                    if (stereo) twoMicCheck.independenceNow else null, clippedShare,
+                    leftDb, rightDb,
                 ))
             }
         }
@@ -322,7 +357,7 @@ class AudioEncoder(
     val voiceLevels = com.ridetrack.telemetry.moments.MicLevels()
     val engineLevels = com.ridetrack.telemetry.moments.MicLevels()
     private val wallOffsetMillis = System.currentTimeMillis() - System.nanoTime() / 1_000_000
-    private val shortfall = com.ridetrack.telemetry.moments.SoundShortfall(SAMPLE_RATE)
+    private val shortfall by lazy { com.ridetrack.telemetry.moments.SoundShortfall(rate) }
     private val pcm = ShortArray(FRAMES * 2)
     private val left = ShortArray(FRAMES)
     private val right = ShortArray(FRAMES)
@@ -336,7 +371,7 @@ class AudioEncoder(
         val got = record.read(pcm, 0, frames * 2)
         if (got <= 0) return got
         val n = got / 2
-        val (lDb, rDb) = twoMicCheck.split(pcm, n, left, right, SAMPLE_RATE)
+        val (lDb, rDb) = twoMicCheck.split(pcm, n, left, right, rate)
         lastLeftDb = lDb
         lastRightDb = rDb
         onChannels?.invoke(lDb, rDb)
@@ -347,7 +382,7 @@ class AudioEncoder(
         val vb = voiceBuf.order(java.nio.ByteOrder.nativeOrder())
         for (i in 0 until n) vb.putShort(voice[i])
         vb.flip()
-        val pts = System.nanoTime() / 1000 - n * 1_000_000L / SAMPLE_RATE
+        val pts = System.nanoTime() / 1000 - n * 1_000_000L / rate
         engineCodec?.let { ec ->
             val idx = ec.dequeueInputBuffer(5_000)
             if (idx >= 0) {
@@ -413,7 +448,7 @@ class AudioEncoder(
         val dev = record.routedDevice
         fun ch(n: Int) = if (n == 1) "1 channel" else "$n channels"
         buildString {
-            append("mode ${sourceName(sourceType)}")
+            append("mode ${sourceName(sourceType)} · recorded at $rate Hz")
             append(" · app gets ${ch(record.channelCount)}")
             append(" · Android opened the mic with ")
             append(mine?.format?.let { "${ch(it.channelCount)} at ${it.sampleRate} Hz" } ?: "(not reported)")
@@ -480,14 +515,15 @@ class AudioEncoder(
 
     // Last, so every field above is set before the threads start.
     init {
-        fun aac() = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
+        fun aac(bitRate: Int) = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 1).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
         }
-        codec.configure(aac(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        // Your voice at 160 kbps (27 Dec 2026, was 96): clearer consonants, about 1 MB a minute more.
+        codec.configure(aac(VOICE_BIT_RATE), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         codec.start()
-        engineCodec?.configure(aac(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        engineCodec?.configure(aac(ENGINE_BIT_RATE), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         engineCodec?.start()
         if (bluetooth) openBluetoothRoute()
         if (device != null) record.setPreferredDevice(device)
@@ -518,7 +554,12 @@ class AudioEncoder(
         }
 
         private const val TAG = "MomentsAudio"
+        /** What the voice checks and the voice model run at. */
         private const val SAMPLE_RATE = 44_100
+        /** What the mic is recorded at (the DJI receiver's own rate). */
+        const val RECORD_RATE = 48_000
+        const val VOICE_BIT_RATE = 160_000
+        const val ENGINE_BIT_RATE = 96_000
         /** Stereo frames read per chunk (as much as the mono path reads: 2048 samples). */
         private const val FRAMES = 2048
         /** The call link takes a moment to come up; routing flips during it don't count as a drop. */

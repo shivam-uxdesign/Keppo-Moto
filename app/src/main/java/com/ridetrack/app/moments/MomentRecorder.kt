@@ -208,6 +208,7 @@ class MomentRecorder(
                 "lean=${settings.lean} bothCameras=${settings.bothCameras}; camera=${granted(Manifest.permission.CAMERA)} mic=${granted(Manifest.permission.RECORD_AUDIO)}; " +
                 "free=${freeBytes() / 1_000_000}MB",
         )
+        startMicCompare()
         if (!granted(Manifest.permission.CAMERA)) {
             log.error("no camera permission; Moments off for this ride")
             log.flush()
@@ -791,9 +792,10 @@ class MomentRecorder(
                 voiceModel = if (settings.voice) voiceYam?.let { y -> com.ridetrack.telemetry.moments.VoiceModel(y::scores) } else null,
                 voiceTrees = if (settings.voice) voiceTrees else null,
                 speedKmh = { hub.speedKmh },
+                source = if (untouchedNow && untouchedOk) android.media.MediaRecorder.AudioSource.UNPROCESSED else null,
                 onTrace = if (trace != null) hub::reportTrace else null,
                 onSoundLost = { us -> log.log("mic sound lost: ${"%.1f".format(java.util.Locale.US, us / 1_000_000.0)} s in the last 10 s (the app fell behind; recordings have a hole there)") },
-                onChecksBehind = { n -> log.log("voice checks behind: skipped $n chunks (about ${"%.1f".format(java.util.Locale.US, n * 2048 / 44_100.0)} s) to keep up; the recording kept all its sound · thermal ${thermal()}") },
+                onChecksBehind = { n -> log.log("voice checks behind: skipped $n chunks (about ${"%.1f".format(java.util.Locale.US, n * 2048 / 48_000.0)} s) to keep up; the recording kept all its sound · thermal ${thermal()}") },
                 // The engine mic's level, for revs and exhaust pops (only when the two mics really differ).
                 onChannels = { l, r ->
                     val enc = audio
@@ -839,7 +841,7 @@ class MomentRecorder(
                 hub.setMicType(mic.type)
                 if (mic.type != MicType.PHONE) lastExternal = mic
                 hub.setMicFallback(fallbackName(choice, mic))
-                log.log("audio from ${if (device == null) "phone mic" else "${mic.type.label} ${device.productName}"} (setting: ${choice.label})${if (enc.recordingTwo) ", both channels (two mics)" else ""}${if (settings.voice) (if (voiceYam != null && voiceTrees != null) " · voice model on (helmet mic)" else " · voice model unavailable: the old voice checks decide") else ""}")
+                log.log("audio from ${if (device == null) "phone mic" else "${mic.type.label} ${device.productName}"} (setting: ${choice.label})${if (enc.recordingTwo) ", both channels (two mics)" else ""} · ${enc.rate / 1000.0} kHz · recording mode ${modeName()}${if (settings.voice) (if (voiceYam != null && voiceTrees != null) " · voice model on (helmet mic)" else " · voice model unavailable: the old voice checks decide") else ""}")
                 if (probeOn && enc.recordingTwo) scope.launch(Dispatchers.Main) {
                     // Android reports the real format once recording has started.
                     delay(1_500)
@@ -946,6 +948,39 @@ class MomentRecorder(
         audio == null -> "none"
         (routedMic ?: audioMic?.type) == MicType.PHONE -> "phone"
         else -> audioMic?.label ?: "phone"
+    } + if (audio != null) " · recording mode ${modeName()}" else ""
+
+    /** Recording the mic untouched (Android's unprocessed mode) now, rather than as a camcorder. */
+    @Volatile private var untouchedNow = settings.micMode == com.ridetrack.app.data.MicMode.UNTOUCHED
+
+    /** The phone offers the untouched mode. */
+    private val untouchedOk: Boolean by lazy {
+        context.getSystemService(AudioManager::class.java)?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+    }
+
+    private fun modeName(): String = when {
+        !untouchedNow -> "standard"
+        untouchedOk -> "untouched"
+        else -> "standard (this phone has no untouched mode)"
+    }
+
+    /** Compare both: every [COMPARE_MILLIS], between videos and not while you talk, switch Standard ↔ Untouched. */
+    private fun startMicCompare() {
+        if (settings.micMode != com.ridetrack.app.data.MicMode.COMPARE) return
+        if (!untouchedOk) {
+            log.log("recording mode: compare asked, but this phone has no untouched mode; standard all ride")
+            return
+        }
+        log.log("recording mode: comparing standard and untouched, switching every ${COMPARE_MILLIS / 60_000} min between videos")
+        scope.launch(Dispatchers.Main) {
+            while (true) {
+                delay(COMPARE_MILLIS)
+                while (audio == null || live != null || liveStarting || hub.speaking.value) delay(1_000)
+                untouchedNow = !untouchedNow
+                log.log("recording mode: switching to ${modeName()} (compare)")
+                restartAudio()
+            }
+        }
     }
 
     private fun stopAudio() {
@@ -1527,6 +1562,8 @@ class MomentRecorder(
     private fun ProcessCameraProvider.hasCameraSafe(s: CameraSelector) = runCatching { hasCamera(s) }.getOrDefault(false)
 
     companion object {
+        /** How long each recording mode runs in Compare both. */
+        const val COMPARE_MILLIS = 5 * 60_000L
         /** An ordinary stop keeps the camera's buffer this long before it rests. */
         const val STOP_REST_MS = 10L * 60_000
         private const val ENCODER_LATENCY_MILLIS = 800L
