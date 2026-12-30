@@ -19,7 +19,7 @@ the short version: how we work, what's open, and what's next.
 
 ## Builds
 
-- `git fetch --unshallow` first: the version code counts commits (last sent: 629, keppo-moto-e4cb6dc, 27 Dec: 48 kHz, 160 kbps voice, recording-mode compare).
+- `git fetch --unshallow` first: the version code counts commits (last sent: 632, keppo-moto-48e9e2e, 30 Dec: raw audio with lossless copies, Clean in Studio).
 - `./gradlew :app:assembleReleaseTest -PabiFilter=arm64-v8a`
 - Verify before sending: versionCode above the last; signing cert SHA-256 starts `140f5eab`
   (test builds use the committed `app/signing/debug.keystore`; its SHA-1 is
