@@ -89,6 +89,13 @@ class MomentRecorder(
     private val main = ContextCompat.getMainExecutor(context)
     private val log = MomentLog(File(repo.dir(rideId), MomentLog.FILE_NAME))
 
+    /** Both mics exactly as recorded, for every video's stretch (look-back included): FLAC files in the ride's sound folder. */
+    private val lossless = LosslessFiles(repo.dir(rideId), log::log)
+    private val tape = com.ridetrack.telemetry.moments.LosslessTape(open = lossless::open)
+
+    /** The receiver started copying one mic while a video was filming: reopen once it ends, not mid-video. */
+    @Volatile private var reopenAfterVideo = false
+
     private var provider: ProcessCameraProvider? = null
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
@@ -320,6 +327,8 @@ class MomentRecorder(
             micCheck?.cancel()
         }
         stopAudio()
+        // The last held sound decided and written (bounded), off the main thread.
+        withContext(Dispatchers.IO) { tape.close(); lossless.shutdown() }
         if (settings.voice) vad?.close()
         if (settings.voice && settings.twoMics) engineVad?.close()
         if (trace != null) dewindVad?.close()
@@ -792,6 +801,7 @@ class MomentRecorder(
                 voiceModel = if (settings.voice) voiceYam?.let { y -> com.ridetrack.telemetry.moments.VoiceModel(y::scores) } else null,
                 voiceTrees = if (settings.voice) voiceTrees else null,
                 speedKmh = { hub.speedKmh },
+                onPcm = tape::add,
                 source = if (untouchedNow && untouchedOk) android.media.MediaRecorder.AudioSource.UNPROCESSED else null,
                 onTrace = if (trace != null) hub::reportTrace else null,
                 onSoundLost = { us -> log.log("mic sound lost: ${"%.1f".format(java.util.Locale.US, us / 1_000_000.0)} s in the last 10 s (the app fell behind; recordings have a hole there)") },
@@ -878,6 +888,13 @@ class MomentRecorder(
     /** Main thread: the receiver is copying one mic; reopen the audio, and again if it's still a copy after [COPY_RECHECK_MILLIS]. */
     private fun reopenOnCopy() {
         copyCheck?.cancel()
+        // Reopening costs about half a second of sound: never in the middle of a video (29 Dec 2026).
+        // The helmet mic is still recorded meanwhile; only the engine sound waits.
+        if (live != null) {
+            if (!reopenAfterVideo) log.log("two mics: reopening the audio once this video ends (the helmet mic is still recorded)")
+            reopenAfterVideo = true
+            return
+        }
         if (!copyReopen.onCopy(android.os.SystemClock.elapsedRealtime())) {
             log.log("two mics: still one mic on both sides; reopened 3 times in 5 min, waiting (check the receiver is on Stereo)")
             return
@@ -1242,6 +1259,7 @@ class MomentRecorder(
             ClipWriter.writeMp4(file, vFormat, null, video, emptyList(), rotationDegrees)
         } ?: return
         val clipStartMillis = video.first().wallMicros / 1000
+        tape.want(video.first().wallMicros, w.endMillis * 1000)
         writeEngine(file, video.first().wallMicros, w.endMillis * 1000)
         writeLevels(file, video.first().wallMicros / 1000, w.endMillis)
         writePairClip(file, video.first().wallMicros, video.last().wallMicros)
@@ -1434,6 +1452,7 @@ class MomentRecorder(
             return
         }
         live = Live(recording, r, startPairLive(recording))
+        tape.want(if (restart) askedAt * 1000 else fromMillis * 1000, Long.MAX_VALUE)
         // A chain of events counts from the clip's start, look-back included (the HUD's "cam 00:10");
         // one that continues the last clip counts on from that clip's start (0:23 → 0:30 …).
         val prev = lastClip
@@ -1482,6 +1501,11 @@ class MomentRecorder(
         buffer.stopTap()
         pairBuffer.stopTap()
         live = null
+        tape.stopWanting(System.currentTimeMillis() * 1000)
+        if (reopenAfterVideo) {
+            reopenAfterVideo = false
+            scope.launch(Dispatchers.Main) { if (twoMicLogged == TwoMicKind.MONO && audio != null && live == null) reopenOnCopy() }
+        }
         val length = l.rec.finish()
         val pairLength = l.pair?.finish()
         if (l.pair != null) {

@@ -106,6 +106,9 @@ object ExportShare {
                             onProgress(Step("Video $video of $videoCount", ++done, total))
                         }
                         if (index.length > INDEX_HEADER.length) put("${folder}audio/index.csv", index.toString())
+                        // Both mics exactly as recorded (lossless), named by the wall-clock ms each stretch starts.
+                        File(c.moments.dir(ride.id), com.ridetrack.app.moments.LosslessFiles.FOLDER).listFiles { f -> f.extension == "flac" }
+                            ?.sortedBy { it.name }?.forEach { ensureActive(); putFile("${folder}lossless/${it.name}", it) }
                     }
                 }
                 put("rides_summary.csv", RideExporter.summaryCsv(rides.map { it to bikes[it.bikeId]?.displayName }))

@@ -73,14 +73,14 @@ class AudioEncoder(
     private val voiceTrees: com.ridetrack.telemetry.moments.VoiceTrees? = null,
     /** The speed now (km/h; null = no GPS), for [voiceModel]. */
     private val speedKmh: () -> Float? = { null },
+    /** Each read, both mics as recorded: (wall µs of its first sample, rate, helmet side, engine side or null, frames). */
+    private val onPcm: ((Long, Int, ShortArray, ShortArray?, Int) -> Unit)? = null,
 ) {
     /**
      * The voice mic is on the right channel. Changes live (the app found the mics swapped mid-ride):
      * read once per chunk, so a chunk's voice and engine always come from one side each.
      */
     @Volatile var swap: Boolean = swap
-    /** [swap] as the last chunk read it (that chunk's engine side). */
-    private var chunkSwap = swap
 
     private val dewindWindows = VoiceWindows(SAMPLE_RATE)
     // Wind roar sits mostly below 250 Hz; a voice hardly does.
@@ -109,6 +109,7 @@ class AudioEncoder(
     @Volatile
     private var running = true
     private val thread = Thread(::loop, "moments-audio")
+    private val reader = Thread(::read, "moments-mic")
 
     // Bluetooth mics only arrive on the voice path; everything else films like a camcorder.
     private val sourceType = if (bluetooth) MediaRecorder.AudioSource.MIC else source ?: MediaRecorder.AudioSource.CAMCORDER
@@ -204,70 +205,140 @@ class AudioEncoder(
     private var skippedReported = 0L
     private var skippedReportedAt = 0L
 
-    private fun loop() {
+    /** One read from the mic, as it came (interleaved with two mics), and when the read returned. */
+    private class Raw(val nowMicros: Long, val pcm: ShortArray, val frames: Int)
+
+    /**
+     * Reads waiting for the encoders (about 5 s). The reading thread does nothing but read
+     * (30 Dec 2026: reading and encoding on one thread let a slow encoder hold up the reads, and
+     * Android threw that sound away); only a stall longer than this loses sound.
+     */
+    private val raw = java.util.concurrent.ArrayBlockingQueue<Raw>(RAW_CHUNKS)
+    @Volatile private var droppedMicros = 0L
+
+    private fun read() {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
+        val ch = if (stereo) 2 else 1
+        try {
+            while (running) {
+                val buf = ShortArray(FRAMES * ch)
+                val got = record.read(buf, 0, buf.size)
+                val nowMicros = System.nanoTime() / 1000
+                val frames = got.coerceAtLeast(0) / ch
+                shortfall.onRead(nowMicros, frames)?.let { onSoundLost?.invoke(it) }
+                if (got <= 0) {
+                    if (got < 0) Thread.sleep(5)
+                    continue
+                }
+                val c = Raw(nowMicros, buf, frames)
+                if (!raw.offer(c)) {
+                    raw.poll()?.let { droppedMicros += it.frames * 1_000_000L / rate }
+                    raw.offer(c)
+                }
+            }
+        } catch (_: InterruptedException) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Audio capture stopped", e)
+        }
+    }
+
+    /** The encoding thread: each read split into the two mics, encoded, and handed on. */
+    private fun loop() {
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
         val info = MediaCodec.BufferInfo()
         // Wall clock = monotonic + a fixed offset measured once.
         val offsetMicros = System.currentTimeMillis() * 1000 - System.nanoTime() / 1000
+        var droppedReported = 0L
+        var droppedReportedAt = 0L
         try {
             while (running) {
-                val inIndex = codec.dequeueInputBuffer(10_000)
-                if (inIndex >= 0) {
-                    val inBuf = codec.getInputBuffer(inIndex) ?: continue
-                    inBuf.clear()
-                    val read = if (stereo) readStereo(inBuf) else record.read(inBuf, minOf(inBuf.capacity(), 4096))
-                    val nowMicros = System.nanoTime() / 1000
-                    shortfall.onRead(nowMicros, read.coerceAtLeast(0) / 2)?.let { onSoundLost?.invoke(it) }
-                    if (read > 0) {
-                        val samples = read / 2
-                        val b = inBuf.duplicate().order(java.nio.ByteOrder.nativeOrder())
-                        val voice = ShortArray(samples) { i -> b.getShort(i * 2) }
-                        val chunk = Heard(
-                            at = (nowMicros + offsetMicros) / 1000,
-                            startMillis = nowMicros / 1000 + wallOffsetMillis - samples * 1000L / rate,
-                            voice = voice,
-                            engine = if (stereo) (if (chunkSwap) left else right).copyOf(samples) else null,
-                            n = samples,
-                            leftDb = lastLeftDb,
-                            rightDb = lastRightDb,
-                        )
-                        if (!heard.offer(chunk)) {
-                            heard.poll()
-                            skippedChecks++
-                            heard.offer(chunk)
-                        }
-                        if (skippedChecks > skippedReported && nowMicros - skippedReportedAt >= 10_000_000L) {
-                            onChecksBehind?.invoke(skippedChecks - skippedReported)
-                            skippedReported = skippedChecks
-                            skippedReportedAt = nowMicros
-                        }
-                    }
-                    // pts = when the first sample of this chunk was captured.
-                    val pts = nowMicros - (read.coerceAtLeast(0) / 2) * 1_000_000L / rate
-                    codec.queueInputBuffer(inIndex, 0, read.coerceAtLeast(0), pts, 0)
+                val c = raw.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                val n = c.frames
+                val voice: ShortArray
+                val engine: ShortArray?
+                if (stereo) {
+                    val (lDb, rDb) = twoMicCheck.split(c.pcm, n, left, right, rate)
+                    lastLeftDb = lDb
+                    lastRightDb = rDb
+                    onChannels?.invoke(lDb, rDb)
+                    val sw = swap
+                    voice = (if (sw) right else left).copyOf(n)
+                    engine = (if (sw) left else right).copyOf(n)
+                } else {
+                    voice = c.pcm
+                    engine = null
                 }
-                while (true) {
-                    val outIndex = codec.dequeueOutputBuffer(info, 0)
-                    if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        format = codec.outputFormat
-                        continue
-                    }
-                    if (outIndex < 0) break
-                    val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
-                    if (!config && info.size > 0) {
-                        codec.getOutputBuffer(outIndex)?.let { out ->
-                            val bytes = ByteArray(info.size)
-                            out.position(info.offset)
-                            out.get(bytes, 0, info.size)
-                            buffer.addAudio(EncodedSample(info.presentationTimeUs + offsetMicros, true, bytes))
-                        }
-                    }
-                    codec.releaseOutputBuffer(outIndex, false)
-                }
+                // pts = when the first sample of this read was captured.
+                val pts = c.nowMicros - n * 1_000_000L / rate
+                feed(codec, voice, n, pts) { drainVoice(info, offsetMicros) }
+                if (engine != null) engineCodec?.let { ec -> feed(ec, engine, n, pts) { drainEngine(ec, info, offsetMicros) } }
+                drainVoice(info, offsetMicros)
                 engineCodec?.let { drainEngine(it, info, offsetMicros) }
+                onPcm?.invoke(pts + offsetMicros, rate, voice, engine, n)
+                val chunk = Heard(
+                    at = (c.nowMicros + offsetMicros) / 1000,
+                    startMillis = c.nowMicros / 1000 + wallOffsetMillis - n * 1000L / rate,
+                    voice = voice,
+                    engine = engine,
+                    n = n,
+                    leftDb = lastLeftDb,
+                    rightDb = lastRightDb,
+                )
+                if (!heard.offer(chunk)) {
+                    heard.poll()
+                    skippedChecks++
+                    heard.offer(chunk)
+                }
+                if (skippedChecks > skippedReported && c.nowMicros - skippedReportedAt >= 10_000_000L) {
+                    onChecksBehind?.invoke(skippedChecks - skippedReported)
+                    skippedReported = skippedChecks
+                    skippedReportedAt = c.nowMicros
+                }
+                val dropped = droppedMicros
+                if (dropped > droppedReported && c.nowMicros - droppedReportedAt >= 10_000_000L) {
+                    onSoundLost?.invoke(dropped - droppedReported)
+                    droppedReported = dropped
+                    droppedReportedAt = c.nowMicros
+                }
             }
+        } catch (_: InterruptedException) {
         } catch (e: Exception) {
-            Log.e(TAG, "Audio capture stopped", e)
+            Log.e(TAG, "Audio encoding stopped", e)
+        }
+    }
+
+    /** [n] samples of [x] into [mc], waiting for room (and emptying its output meanwhile, [drain]). */
+    private fun feed(mc: MediaCodec, x: ShortArray, n: Int, pts: Long, drain: () -> Unit) {
+        var off = 0
+        while (off < n && running) {
+            val idx = mc.dequeueInputBuffer(10_000)
+            if (idx < 0) { drain(); continue }
+            val b = mc.getInputBuffer(idx)?.apply { clear(); order(java.nio.ByteOrder.nativeOrder()) } ?: continue
+            val m = minOf(n - off, b.capacity() / 2)
+            for (i in off until off + m) b.putShort(x[i])
+            mc.queueInputBuffer(idx, 0, m * 2, pts + off * 1_000_000L / rate, 0)
+            off += m
+        }
+    }
+
+    private fun drainVoice(info: MediaCodec.BufferInfo, offsetMicros: Long) {
+        while (true) {
+            val outIndex = codec.dequeueOutputBuffer(info, 0)
+            if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                format = codec.outputFormat
+                continue
+            }
+            if (outIndex < 0) break
+            val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+            if (!config && info.size > 0) {
+                codec.getOutputBuffer(outIndex)?.let { out ->
+                    val bytes = ByteArray(info.size)
+                    out.position(info.offset)
+                    out.get(bytes, 0, info.size)
+                    buffer.addAudio(EncodedSample(info.presentationTimeUs + offsetMicros, true, bytes))
+                }
+            }
+            codec.releaseOutputBuffer(outIndex, false)
         }
     }
 
@@ -358,44 +429,8 @@ class AudioEncoder(
     val engineLevels = com.ridetrack.telemetry.moments.MicLevels()
     private val wallOffsetMillis = System.currentTimeMillis() - System.nanoTime() / 1_000_000
     private val shortfall by lazy { com.ridetrack.telemetry.moments.SoundShortfall(rate) }
-    private val pcm = ShortArray(FRAMES * 2)
     private val left = ShortArray(FRAMES)
     private val right = ShortArray(FRAMES)
-
-    /**
-     * Reads a stereo chunk: the voice side into [voiceBuf] (as the mono path would), the engine
-     * side into its own encoder. Returns the bytes put in [voiceBuf].
-     */
-    private fun readStereo(voiceBuf: java.nio.ByteBuffer): Int {
-        val frames = minOf(FRAMES, voiceBuf.capacity() / 2)
-        val got = record.read(pcm, 0, frames * 2)
-        if (got <= 0) return got
-        val n = got / 2
-        val (lDb, rDb) = twoMicCheck.split(pcm, n, left, right, rate)
-        lastLeftDb = lDb
-        lastRightDb = rDb
-        onChannels?.invoke(lDb, rDb)
-        val sw = swap
-        chunkSwap = sw
-        val voice = if (sw) right else left
-        val engine = if (sw) left else right
-        val vb = voiceBuf.order(java.nio.ByteOrder.nativeOrder())
-        for (i in 0 until n) vb.putShort(voice[i])
-        vb.flip()
-        val pts = System.nanoTime() / 1000 - n * 1_000_000L / rate
-        engineCodec?.let { ec ->
-            val idx = ec.dequeueInputBuffer(5_000)
-            if (idx >= 0) {
-                val eb = ec.getInputBuffer(idx)?.apply { clear(); order(java.nio.ByteOrder.nativeOrder()) }
-                if (eb != null) {
-                    val m = minOf(n, eb.capacity() / 2)
-                    for (i in 0 until m) eb.putShort(engine[i])
-                    ec.queueInputBuffer(idx, 0, m * 2, pts, 0)
-                }
-            }
-        }
-        return n * 2
-    }
 
     private fun drainEngine(ec: MediaCodec, info: MediaCodec.BufferInfo, offsetMicros: Long) {
         while (true) {
@@ -502,7 +537,8 @@ class AudioEncoder(
 
     fun release() {
         running = false
-        runCatching { thread.join(500) }
+        runCatching { reader.interrupt(); reader.join(500) }
+        runCatching { thread.interrupt(); thread.join(500) }
         runCatching { listener.interrupt(); listener.join(500) }
         runCatching { record.stop() }
         record.release()
@@ -521,6 +557,7 @@ class AudioEncoder(
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
         }
         // Your voice at 160 kbps (27 Dec 2026, was 96): clearer consonants, about 1 MB a minute more.
+        // The engine mic too (30 Dec 2026, was 96): its detail is what Studio cleans the voice with.
         codec.configure(aac(VOICE_BIT_RATE), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         codec.start()
         engineCodec?.configure(aac(ENGINE_BIT_RATE), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -539,6 +576,7 @@ class AudioEncoder(
             }, null)
         }
         record.startRecording()
+        reader.start()
         thread.start()
         listener.start()
     }
@@ -559,9 +597,11 @@ class AudioEncoder(
         /** What the mic is recorded at (the DJI receiver's own rate). */
         const val RECORD_RATE = 48_000
         const val VOICE_BIT_RATE = 160_000
-        const val ENGINE_BIT_RATE = 96_000
-        /** Stereo frames read per chunk (as much as the mono path reads: 2048 samples). */
+        const val ENGINE_BIT_RATE = 160_000
+        /** Frames read per chunk (2048, about 43 ms). */
         private const val FRAMES = 2048
+        /** Reads that can wait for the encoders: about 5 s. */
+        private const val RAW_CHUNKS = 120
         /** The call link takes a moment to come up; routing flips during it don't count as a drop. */
         private const val SETTLE_NANOS = 4_000_000_000L
     }
