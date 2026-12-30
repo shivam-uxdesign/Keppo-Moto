@@ -44,6 +44,9 @@ object GeminiNet {
             it.javaClass.simpleName.contains("Timeout")
     }
 
+    /** Gemini stopped because its answer matched published words (a song the rider sang along to). */
+    fun isRecitation(e: Throwable): Boolean = chain(e).any { it.message?.contains("RECITATION") == true }
+
     /** [e], what caused it and what it suppressed (a retry's earlier failure). */
     private fun chain(e: Throwable): Sequence<Throwable> =
         generateSequence(e) { it.cause }.take(8).flatMap { sequenceOf(it) + it.suppressed.asSequence() }

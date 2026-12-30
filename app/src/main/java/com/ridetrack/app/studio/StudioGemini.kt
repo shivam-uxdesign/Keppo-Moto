@@ -66,22 +66,28 @@ class StudioGemini(private val preferred: () -> String?, private val onWorking: 
      * Captions for several clips in one request (the free tier allows few requests a day): each
      * clip's lines, in the same order; null for a clip Gemini skipped, empty for no speech.
      */
-    suspend fun captionsBatch(audios: List<File>, models: List<String> = HEAR_MODELS): List<List<CaptionLine>?> = hear(audios, models).map { it?.lines }
+    suspend fun captionsBatch(audios: List<File>, models: List<String> = HEAR_MODELS, singing: Boolean = false, slow: Boolean = false): List<List<CaptionLine>?> = hear(audios, models, singing, slow).map { it?.lines }
 
     /** What was said in each clip, and the sounds heard in it (scream, laugh…), in one request. */
     data class Heard(val lines: List<CaptionLine>, val sounds: List<String>)
 
-    suspend fun hear(audios: List<File>, models: List<String> = HEAR_MODELS): List<Heard?> {
+    /**
+     * [singing]: asked again after Gemini refused to write a song's words (RECITATION, the rider
+     * singing along): the song becomes "♪ singing" and the rest is written as usual.
+     * [slow]: asked again after one clip alone took too long: twice the time.
+     */
+    suspend fun hear(audios: List<File>, models: List<String> = HEAR_MODELS, singing: Boolean = false, slow: Boolean = false): List<Heard?> {
         if (audios.isEmpty()) return emptyList()
         val parts = audios.map { it.readBytes() }
-        val text = call(json = true, models = models, timeoutMs = timeoutFor(parts.sumOf { it.size.toLong() })) { m ->
+        val wait = timeoutFor(parts.sumOf { it.size.toLong() }).let { if (slow) it * 2 else it }
+        val text = call(json = true, models = models, timeoutMs = wait) { m ->
             m.generateContent(
                 content {
                     parts.forEachIndexed { i, bytes ->
                         text("Clip ${i + 1}:")
                         inlineData(bytes, "audio/mp4")
                     }
-                    text(StudioText.batchPrompt(parts.size))
+                    text(StudioText.batchPrompt(parts.size) + if (singing) "\n$SINGING_RULE" else "")
                 },
             ).text.orEmpty()
         }
@@ -310,6 +316,9 @@ internal suspend fun <T : Any> steady(
         }
     }
 }
+
+/** Added to the prompt after a RECITATION refusal: the rider's singing as a marker, never the lyrics. */
+internal const val SINGING_RULE = "When someone sings a song, never write its lyrics: write that part as one line, \"♪ singing\", with its start and end. Write everything spoken as usual."
 
 /** How long to give a request that sends [bytes] of sound or pictures: a minute, plus time to upload them slowly (about 24 kB/s, weak mobile data), up to 5 minutes. */
 internal fun timeoutFor(bytes: Long, base: Long = REQUEST_TIMEOUT_MS): Long =

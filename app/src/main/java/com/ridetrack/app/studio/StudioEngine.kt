@@ -257,6 +257,9 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
         // Fewer clips per request on mobile data (slow uploads, more drops); halved again when Gemini answers too slowly.
         var most = if (GeminiNet.metered(c.appContext)) METERED_BATCH else BATCH
         val queue = ArrayDeque(todo.chunked(most))
+        // Clips asked again on their own: after a refusal over a song's words, and after taking too long.
+        val sing = HashSet<String>()
+        val slow = HashSet<String>()
         // Clips whose timings didn't fit: each asked again on its own, with the full model.
         val again = ArrayList<CaptionJob>()
         val tally = HashMap<String, CaptionCheck.Tally>()
@@ -282,7 +285,8 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             try {
                 val usable = audios.filter { (j, f) -> j.extract(f) && f.length() <= MAX_AUDIO_BYTES / 2 }
                 audios.filter { it !in usable }.forEach { (j, _) -> StudioText.save(j.key, emptyList()) }
-                val results = if (usable.isEmpty()) emptyList() else g.captionsBatch(usable.map { it.second })
+                val one = batch.singleOrNull()?.key?.path
+                val results = if (usable.isEmpty()) emptyList() else g.captionsBatch(usable.map { it.second }, singing = one in sing, slow = one in slow)
                 usable.forEachIndexed { i, (j, _) ->
                     val raw = results.getOrNull(i)
                     if (raw == null) { missed++; return@forEachIndexed }
@@ -296,10 +300,31 @@ class StudioEngine(private val c: AppContainer, val rideId: String) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Too slow for this connection: the same clips in smaller requests (one clip can't be split).
-                if ((e as? com.ridetrack.app.transcribe.GeminiUnreachable)?.timedOut == true && batch.size > 1) {
-                    most = (batch.size / 2).coerceAtLeast(1)
-                    batch.chunked(most).asReversed().forEach { queue.addFirst(it) }
+                // Refused over a song's words (the rider singing along): only that clip is asked again,
+                // with the song as "♪ singing"; still refused, it goes without words and the rest go on.
+                if (GeminiNet.isRecitation(e)) {
+                    if (batch.size > 1) { batch.chunked(1).asReversed().forEach { queue.addFirst(it) }; continue@batches }
+                    val j = batch.single()
+                    if (sing.add(j.key.path)) { queue.addFirst(batch); continue@batches }
+                    StudioText.save(j.key, emptyList())
+                    j.saved(emptyList())
+                    c.errors.warn("Studio captions", "${j.name}: Gemini wouldn't write it (a song in it); left without words", e)
+                    done += 1
+                    continue@batches
+                }
+                // Too slow for this connection: the same clips in smaller requests.
+                if ((e as? com.ridetrack.app.transcribe.GeminiUnreachable)?.timedOut == true) {
+                    if (batch.size > 1) {
+                        most = (batch.size / 2).coerceAtLeast(1)
+                        batch.chunked(most).asReversed().forEach { queue.addFirst(it) }
+                        continue@batches
+                    }
+                    // One clip alone: once more with twice the time, then it's left for next time (the rest go on).
+                    val j = batch.single()
+                    if (slow.add(j.key.path)) { queue.addFirst(batch); continue@batches }
+                    c.errors.warn("Studio captions", "${j.name}: Gemini took too long twice; read next time", e)
+                    missed += 1
+                    done += 1
                     continue@batches
                 }
                 val what = "Couldn't read ${batch.size} clips (${batch.joinToString { it.name }})"

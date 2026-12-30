@@ -174,6 +174,9 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
             var left = todo.size
             val queue = ArrayDeque(batches(todo, most))
             val drops = GeminiNet.drops.get()
+            // Clips asked again on their own: after a refusal over a song's words, and after taking too long.
+            val sing = HashSet<String>()
+            val slow = HashSet<String>()
             while (queue.isNotEmpty()) {
                 if (isStopped) break
                 val batch = queue.removeFirst()
@@ -182,7 +185,8 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 try {
                     val usable = audios.filter { (m, f) -> ClipAudio.extract(m.file, f) && f.length() <= MAX_BYTES }
                     audios.filter { it !in usable }.forEach { (m, _) -> c.moments.setTranscript(m.id, ""); rides += m.rideId }
-                    val results = if (usable.isEmpty()) emptyList() else g.hear(usable.map { it.second })
+                    val one = batch.singleOrNull()?.id
+                    val results = if (usable.isEmpty()) emptyList() else g.hear(usable.map { it.second }, singing = one in sing, slow = one in slow)
                     usable.forEachIndexed { i, (m, _) ->
                         val heard = results.getOrNull(i) ?: run { leftOut += m; return@forEachIndexed } // left out by Gemini: asked again
                         // Checked against the clip's voice: slid into place, or asked again with full Flash below.
@@ -201,11 +205,29 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         rides += m.rideId
                     }
                 } catch (e: GeminiUnreachable) {
-                    // Too slow for this connection: the same clips in smaller requests (one clip can't be split).
-                    if (!e.timedOut || batch.size == 1) throw e
-                    most = (batch.size / 2).coerceAtLeast(1)
-                    batch.chunked(most).asReversed().forEach { queue.addFirst(it) }
-                    continue
+                    // Too slow for this connection: the same clips in smaller requests.
+                    if (!e.timedOut) throw e
+                    if (batch.size > 1) {
+                        most = (batch.size / 2).coerceAtLeast(1)
+                        batch.chunked(most).asReversed().forEach { queue.addFirst(it) }
+                        continue
+                    }
+                    // One clip alone too slow: once more with twice the time, then it waits for the next run (the rest go on).
+                    val m = batch.single()
+                    if (slow.add(m.id)) { queue.addFirst(batch); continue }
+                    leftOut += m
+                    c.errors.warn("Transcripts", "${m.file.name}: Gemini took too long twice; asked again on the next run", e)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException || !GeminiNet.isRecitation(e)) throw e
+                    // Refused over a song's words (the rider singing along): only that clip is asked again,
+                    // with the song as "♪ singing"; still refused, it goes without words and the rest go on.
+                    if (batch.size > 1) { batch.chunked(1).asReversed().forEach { queue.addFirst(it) }; continue }
+                    val m = batch.single()
+                    if (sing.add(m.id)) { queue.addFirst(batch); continue }
+                    com.ridetrack.app.studio.StudioText.save(m.file, emptyList())
+                    c.moments.setTranscript(m.id, "")
+                    rides += m.rideId
+                    c.errors.warn("Transcripts", "${m.file.name}: Gemini wouldn't write it (a song in it); left without words", e)
                 } finally {
                     audios.forEach { it.second.delete() }
                 }
