@@ -813,7 +813,8 @@ class MomentRecorder(
                 onDropout = hub::reportDropout,
                 source = if (untouchedNow && untouchedOk) android.media.MediaRecorder.AudioSource.UNPROCESSED else null,
                 onTrace = if (trace != null) hub::reportTrace else null,
-                onSoundLost = { us -> log.log("mic sound lost: ${"%.1f".format(java.util.Locale.US, us / 1_000_000.0)} s in the last 10 s (the app fell behind; recordings have a hole there)") },
+                onSoundLost = { us -> log.log("mic sound lost: ${"%.1f".format(java.util.Locale.US, us / 1_000_000.0)} s around 10–20 s ago, not made up after (recordings have a hole there)") },
+                onReadPaused = { n, ms -> log.log("mic read paused: $n time${if (n > 1) "s" else ""} in the last 10 s, longest $ms ms (Android held the sound; nothing lost) · thermal ${thermal()}") },
                 onChecksBehind = { n -> log.log("voice checks behind: skipped $n chunks (about ${"%.1f".format(java.util.Locale.US, n * 2048 / 48_000.0)} s) to keep up; the recording kept all its sound · thermal ${thermal()}") },
                 // The engine mic's level, for revs and exhaust pops (only when the two mics really differ).
                 onChannels = { l, r ->

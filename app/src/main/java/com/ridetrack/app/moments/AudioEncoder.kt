@@ -66,6 +66,8 @@ class AudioEncoder(
     private val onSoundLost: ((Long) -> Unit)? = null,
     /** Chunks the voice checks skipped in the last 10 s because they fell behind (the recording kept them). */
     private val onChecksBehind: ((Long) -> Unit)? = null,
+    /** Reading the mic paused in the last 10 s: (how many pauses over 200 ms, the longest in ms). Android held the sound. */
+    private val onReadPaused: ((Int, Long) -> Unit)? = null,
     /** The recording mode (MediaRecorder.AudioSource) to use; null = the usual one (camcorder). */
     private val source: Int? = null,
     /** The rider's voice model, on the helmet mic alone; null = the old checks decide. */
@@ -133,8 +135,9 @@ class AudioEncoder(
             hz,
             channels,
             AudioFormat.ENCODING_PCM_16BIT,
-            // About a second of sound: a short stall (a hot phone, a busy moment) is caught up, not lost.
-            maxOf(AudioRecord.getMinBufferSize(hz, channels, AudioFormat.ENCODING_PCM_16BIT) * 2, hz * 2 * (if (channels == AudioFormat.CHANNEL_IN_STEREO) 2 else 1)),
+            // Four seconds of sound (about 0.75 MB): a stall in reading (a video saving, memory being
+            // tidied) is caught up, not lost. Was one second; 30 Dec pauses reached half of that.
+            maxOf(AudioRecord.getMinBufferSize(hz, channels, AudioFormat.ENCODING_PCM_16BIT) * 2, BUFFER_SECONDS * hz * 2 * (if (channels == AudioFormat.CHANNEL_IN_STEREO) 2 else 1)),
         )
         val r = runCatching { at(RECORD_RATE) }.getOrNull()
         if (r != null && r.state == AudioRecord.STATE_INITIALIZED) { rate = RECORD_RATE; return r }
@@ -217,15 +220,25 @@ class AudioEncoder(
      */
     private val raw = java.util.concurrent.ArrayBlockingQueue<Raw>(RAW_CHUNKS)
     @Volatile private var droppedMicros = 0L
+    /** Pauses in reading over [PAUSE_MICROS] since the last report, and the longest (µs); the reader writes, the encoder reports. */
+    @Volatile private var pauses = 0
+    @Volatile private var longestPause = 0L
 
     private fun read() {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val ch = if (stereo) 2 else 1
+        var lastMicros = -1L
         try {
             while (running) {
                 val buf = ShortArray(FRAMES * ch)
                 val got = record.read(buf, 0, buf.size)
                 val nowMicros = System.nanoTime() / 1000
+                // A read that took far longer than its sound: the thread was held up (or the mic was).
+                if (lastMicros >= 0 && nowMicros - lastMicros > PAUSE_MICROS) {
+                    longestPause = maxOf(longestPause, nowMicros - lastMicros)
+                    pauses++
+                }
+                lastMicros = nowMicros
                 val frames = got.coerceAtLeast(0) / ch
                 shortfall.onRead(nowMicros, frames)?.let { onSoundLost?.invoke(it) }
                 if (got <= 0) {
@@ -252,6 +265,7 @@ class AudioEncoder(
         val offsetMicros = System.currentTimeMillis() * 1000 - System.nanoTime() / 1000
         var droppedReported = 0L
         var droppedReportedAt = 0L
+        var pausesReportedAt = 0L
         try {
             while (running) {
                 val c = raw.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
@@ -295,6 +309,14 @@ class AudioEncoder(
                     onChecksBehind?.invoke(skippedChecks - skippedReported)
                     skippedReported = skippedChecks
                     skippedReportedAt = c.nowMicros
+                }
+                if (pauses > 0 && c.nowMicros - pausesReportedAt >= 10_000_000L) {
+                    val n = pauses
+                    val longest = longestPause
+                    pauses = 0
+                    longestPause = 0L
+                    pausesReportedAt = c.nowMicros
+                    onReadPaused?.invoke(n, longest / 1000)
                 }
                 val dropped = droppedMicros
                 if (dropped > droppedReported && c.nowMicros - droppedReportedAt >= 10_000_000L) {
@@ -606,6 +628,10 @@ class AudioEncoder(
         private const val FRAMES = 2048
         /** Reads that can wait for the encoders: about 5 s. */
         private const val RAW_CHUNKS = 120
+        /** Android's own mic buffer, in seconds of sound. */
+        private const val BUFFER_SECONDS = 4
+        /** A read this much later than the last one counts as a pause (a read is about 43 ms of sound). */
+        private const val PAUSE_MICROS = 200_000L
         /** The call link takes a moment to come up; routing flips during it don't count as a drop. */
         private const val SETTLE_NANOS = 4_000_000_000L
     }

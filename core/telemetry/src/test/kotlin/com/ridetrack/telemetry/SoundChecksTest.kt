@@ -37,6 +37,24 @@ class SoundChecksTest {
         assertNull(lost)
         // Then 10 s where half a second of reads came back empty (dropped).
         repeat(431) { i -> now += 23_220; s.onRead(now, if (i < 22) 0 else 1024)?.let { lost = it } }
+        // Said once the next window shows it wasn't made up.
+        repeat(431) { now += 23_220; s.onRead(now, 1024)?.let { lost = it } }
         assertEquals(true, lost!! in 450_000L..560_000L, "lost $lost")
+    }
+
+    @Test
+    fun `a pause that Android's buffer held and the next reads caught up is not a loss`() {
+        val s = SoundShortfall(44_100)
+        s.onRead(0, 1024)
+        var now = 0L
+        var lost: Long? = null
+        repeat(431) { now += 23_220; lost = s.onRead(now, 1024) ?: lost }
+        // Half a second with no read at all, then the held sound in a burst, across a window's end.
+        repeat(410) { now += 23_220; lost = s.onRead(now, 1024) ?: lost }
+        now += 500_000
+        lost = s.onRead(now, 1024) ?: lost
+        repeat(21) { now += 1_000; lost = s.onRead(now, 1024) ?: lost }
+        repeat(900) { now += 23_220; lost = s.onRead(now, 1024) ?: lost }
+        assertNull(lost)
     }
 }

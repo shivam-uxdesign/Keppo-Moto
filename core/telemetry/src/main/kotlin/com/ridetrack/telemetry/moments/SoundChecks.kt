@@ -42,6 +42,10 @@ class SoundCoverage(private val holeMicros: Long = 200_000L) {
  * Sound the mic delivered against the time that passed: when the app falls behind, Android drops
  * what didn't fit in its buffer, and the recording comes out short. Reports, for each [windowMicros],
  * how much went missing when it's more than [minLostMicros]. Pure; fed every read.
+ *
+ * A window's shortfall is held until the next one closes: a pause in reading that Android's buffer
+ * held is made up straight after (the next window comes out long), and wasn't a loss (30 Dec 2026:
+ * two "sound lost" lines were such pauses, right after a video saved). Only what isn't made up is reported.
  */
 class SoundShortfall(
     private val sampleRate: Int,
@@ -50,6 +54,8 @@ class SoundShortfall(
 ) {
     private var windowStart = -1L
     private var frames = 0L
+    /** The last window's shortfall, not yet made up (µs). */
+    private var pending = 0L
 
     /** [nowMicros] = when the read returned, [read] = frames it gave. The µs lost when a window closes short; else null. */
     fun onRead(nowMicros: Long, read: Int): Long? {
@@ -61,9 +67,16 @@ class SoundShortfall(
         frames += read.coerceAtLeast(0)
         val elapsed = nowMicros - windowStart
         if (elapsed < windowMicros) return null
-        val lost = elapsed - frames * 1_000_000L / sampleRate
+        val short = elapsed - frames * 1_000_000L / sampleRate
         windowStart = nowMicros
         frames = 0
+        if (short < 0) {
+            // A long window: sound held back by a pause came through. It makes up the last one's shortfall.
+            pending = (pending + short).coerceAtLeast(0)
+            return null
+        }
+        val lost = pending
+        pending = short
         return lost.takeIf { it > minLostMicros }
     }
 }
