@@ -197,8 +197,13 @@ class MomentShareViewModel(private val c: AppContainer, private val rideId: Stri
             render()
             renderThumbs()
             if (moment.kind == MomentKind.CLIP) loadTrim(moment)
-            // Two-mic clips: the engine mic joins the shared video at 70% (voice at 100%).
-            if (moment.kind == MomentKind.CLIP && moment.engineFile.isFile) _state.update { it.copy(sound = it.sound.copy(engine = moment.engineFile, engineLevel = 0.7f)) }
+            // The moment's Sound settings (the viewer's Sound panel): its levels and fades here, Clean and the rest in the video.
+            if (moment.kind == MomentKind.CLIP) {
+                val st = withContext(Dispatchers.IO) { runCatching { com.ridetrack.app.studio.MomentSoundJson.load(moment.file) }.getOrNull() } ?: com.ridetrack.app.studio.MomentSoundSettings()
+                momentSound = st
+                val engine = moment.engineFile.takeIf { it.isFile }
+                _state.update { it.copy(sound = MomentSound(voice = st.voice, engine = engine, engineLevel = if (engine != null) st.engine else 0f, fadeInMs = st.fadeInMs, fadeOutMs = st.fadeOutMs)) }
+            }
         }
     }
 
@@ -253,7 +258,18 @@ class MomentShareViewModel(private val c: AppContainer, private val rideId: Stri
         return result.getOrNull()
     }
 
-    fun setSound(f: (MomentSound) -> MomentSound) = _state.update { it.copy(sound = f(it.sound), exported = null) }
+    /** The moment's Sound settings, as last saved; the levels set here go back into them. */
+    private var momentSound: com.ridetrack.app.studio.MomentSoundSettings? = null
+
+    fun setSound(f: (MomentSound) -> MomentSound) {
+        _state.update { it.copy(sound = f(it.sound), exported = null) }
+        val m = _state.value.moment ?: return
+        val st = momentSound ?: return
+        val now = _state.value.sound
+        val next = st.copy(voice = now.voice, engine = if (now.engine != null) now.engineLevel else st.engine, fadeInMs = now.fadeInMs, fadeOutMs = now.fadeOutMs)
+        momentSound = next
+        viewModelScope.launch(Dispatchers.IO) { runCatching { com.ridetrack.app.studio.MomentSoundJson.save(m.file, next) } }
+    }
 
     fun toggle(field: MomentField) = change { it.copy(fields = if (field in it.fields) it.fields - field else it.fields + field) }
     fun setChoice(choice: OverlayChoice) {
@@ -402,6 +418,11 @@ class MomentShareViewModel(private val c: AppContainer, private val rideId: Stri
         _state.update { it.copy(exportProgress = 0, exported = null, error = null) }
         exportJob = viewModelScope.launch {
             val out = File(ShareImages.sharesDir(c.appContext), "ridetrack-moment-${m.timeMillis}.mp4")
+            // The moment's sound as its Sound panel sets it; the fades go on the trimmed part, below.
+            val mix = momentSound?.let { st ->
+                val use = st.copy(voice = s.sound.voice, engine = if (s.sound.engine != null) s.sound.engineLevel else st.engine, fadeInMs = 0, fadeOutMs = 0)
+                withContext(Dispatchers.Default) { runCatching { com.ridetrack.app.studio.MomentSoundMix.render(c.appContext, m.file, m.engineFile.takeIf { it.isFile }, use) }.getOrNull() }?.file
+            }
             val result = MomentVideoExporter(c.appContext).export(
                 input = m.file,
                 output = out,
@@ -416,6 +437,7 @@ class MomentShareViewModel(private val c: AppContainer, private val rideId: Stri
                 onProgress = { p -> _state.update { it.copy(exportProgress = p) } },
                 trim = s.trim,
                 sound = s.sound,
+                mixAudio = mix,
             )
             _state.update {
                 it.copy(

@@ -5,9 +5,12 @@ import kotlin.math.sqrt
 
 /**
  * Audio FX › Clean: one switch per mic (30 Dec 2026). Measured on the 29 Dec ride:
- * - The helmet mic: a low cut at 90 Hz, then the voice model, then a tenth of the rest back so it
- *   still sounds like a ride. Average DNSMOS 1.75 → 2.41 overall, the voice itself 2.76 → 3.14,
- *   the best of the recipes tried.
+ * - The helmet mic: a low cut at 90 Hz, then the voice model, with 3% (−30 dB) of the rest kept;
+ *   [CleanStrength] mixes it with the low-cut sound, so Normal keeps the rest at about −18 dB
+ *   (the old fixed recipe kept a tenth, −20 dB: DNSMOS 1.75 → 2.41 overall, voice 2.76 → 3.14).
+ *   The model's output lines up with its input to the sample (checked on the 30 Dec ride), so
+ *   mixing them doesn't comb. A pop tamer before the model was tried: thumps at stops 2.28% → 2.18%
+ *   of talk once the low cut is in, so it was left out.
  * - The engine mic: a low cut at 40 Hz (wind rumble, 2–7 dB less), then the rider's voice taken
  *   out (1–6 dB less while talking, the engine 0.2–1 dB).
  * Using the engine mic to clean the helmet mic was measured and dropped: the two mics share
@@ -16,7 +19,7 @@ import kotlin.math.sqrt
  */
 object CleanSound {
     const val VOICE_LOW_CUT_HZ = 90.0
-    const val VOICE_BACKGROUND = 0.1f
+    const val VOICE_BACKGROUND = 0.03f
     const val ENGINE_LOW_CUT_HZ = 40.0
 
     /** [x] through a 4th-order high-pass at [hz] (two Butterworth stages). */
@@ -33,6 +36,21 @@ object CleanSound {
     /** The engine mic cleaned: [cut] with the voice model's [voice] of it taken out. */
     fun engineMix(cut: FloatArray, voice: FloatArray): FloatArray =
         FloatArray(cut.size) { cut[it] - voice[it] }
+}
+
+/**
+ * How strongly Clean works on the voice: how much of the rest (wind, engine) stays under it.
+ * [amount] is the mix of the cleaned sound over the low-cut one ([SoundFx.clean]).
+ */
+enum class CleanStrength(val label: String, val restDb: Int, val amount: Float) {
+    LIGHT("Light", -10, 0.70f),
+    NORMAL("Normal", -18, 0.90f),
+    STRONG("Strong", -30, 1f);
+
+    companion object {
+        /** The strength nearest [amount]. */
+        fun of(amount: Float): CleanStrength = entries.minBy { kotlin.math.abs(it.amount - amount) }
+    }
 }
 
 /**

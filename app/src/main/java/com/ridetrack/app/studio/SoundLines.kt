@@ -144,7 +144,7 @@ object SoundLines {
     )
 
     /** How far the dip goes when none is chosen (0..1 of the track's level). */
-    const val DUCK_LEVEL = 0.3f
+    const val DUCK_LEVEL = 0.5f
     /** The dip's floor in dB: at or below it the track is silent while you talk. */
     const val DUCK_FLOOR_DB = -30f
     /** How fast the dip goes in once "Comes back" is chosen: quick, so it never clips your first word. */

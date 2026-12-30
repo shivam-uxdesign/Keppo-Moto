@@ -27,7 +27,7 @@ object PreparedSound {
     /** The part of a recording worked out: its used part, out to whole 5 s steps (small trims don't redo it). */
     private const val STEP_MS = 5_000L
     /** Clean's recipe, in its cache name: a new recipe works the sound out again. */
-    private const val CLEAN_RECIPE = "clean-v1"
+    private const val CLEAN_RECIPE = "clean-v2"
     /** How far before a video's name time its look-back can start, and after it its first frame. */
     private const val LOOK_BACK_MS = 60_000L
     private const val LOOK_AHEAD_MS = 15_000L

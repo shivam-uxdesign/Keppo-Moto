@@ -29,8 +29,8 @@ import kotlin.coroutines.resume
 /**
  * Burns the moment overlay into a clip, with numbers that follow the footage: the overlay
  * is redrawn about 10 times a second from the ride's telemetry at each frame's time.
- * Audio is kept as is. With a [TrimRange] only that part is written; with no overlay
- * ([draw] null) it's the plain clip, cut.
+ * Audio is kept as is, or replaced by [mixAudio] (the moment's Sound panel mix, both mics).
+ * With a [TrimRange] only that part is written; with no overlay ([draw] null) it's the plain clip, cut.
  */
 @UnstableApi
 class MomentVideoExporter(private val context: Context) {
@@ -48,6 +48,8 @@ class MomentVideoExporter(private val context: Context) {
         trim: TrimRange? = null,
         /** The two mics' mix: the clip's own sound (voice) and the engine mic's file beside it, if any. */
         sound: MomentSound = MomentSound(),
+        /** The moment's own sound file (cleaned and mixed, from the clip's start): replaces the clip's sound and [sound]. */
+        mixAudio: File? = null,
     ): Result<File> {
         val (w, h) = withContext(Dispatchers.IO) { displaySize(input) } ?: return Result.failure(IllegalStateException("Unreadable clip"))
         output.delete()
@@ -84,17 +86,22 @@ class MomentVideoExporter(private val context: Context) {
         }.build()
         val lengthMs = trim?.takeIf { !it.isWhole }?.let { it.endMillis - it.startMillis } ?: withContext(Dispatchers.IO) { lengthMs(input) } ?: 0L
         fun gain(level: Float): (Long) -> Float = { us -> level * sound.fade(us / 1000, lengthMs) }
-        val mixed = sound.voice != 1f || sound.fadeInMs > 0 || sound.fadeOutMs > 0
+        val mix = mixAudio?.takeIf { it.isFile }
+        val mixed = mix == null && (sound.voice != 1f || sound.fadeInMs > 0 || sound.fadeOutMs > 0)
         val item = EditedMediaItem.Builder(media).apply {
+            if (mix != null) setRemoveAudio(true)
             val audio = if (mixed) listOf<androidx.media3.common.audio.AudioProcessor>(com.ridetrack.app.studio.GainProcessor(gain(sound.voice))) else emptyList()
             if (overlay != null || audio.isNotEmpty()) setEffects(Effects(audio, if (overlay != null) listOf(OverlayEffect(listOf(overlay))) else emptyList()))
         }.build()
-        // The engine mic as a second sound, trimmed the same, at its own level.
-        val engine = sound.engine?.takeIf { it.isFile && sound.engineLevel > 0f }?.let { f ->
+        // The engine mic as a second sound, trimmed the same, at its own level (or the moment's mix in place of both).
+        val engine = (mix ?: sound.engine?.takeIf { it.isFile && sound.engineLevel > 0f })?.let { f ->
             val em = MediaItem.Builder().setUri(android.net.Uri.fromFile(f)).apply {
                 if (trim != null && !trim.isWhole) setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(trim.startMillis).setEndPositionMs(trim.endMillis).build())
             }.build()
-            androidx.media3.transformer.EditedMediaItemSequence(listOf(EditedMediaItem.Builder(em).setEffects(Effects(listOf(com.ridetrack.app.studio.GainProcessor(gain(sound.engineLevel))), emptyList())).build()))
+            // The mix has its levels in it: only the fades (on the part shared) go on top.
+            val level = if (mix != null) 1f else sound.engineLevel
+            val gainFx = if (mix != null && sound.fadeInMs <= 0 && sound.fadeOutMs <= 0) emptyList() else listOf<androidx.media3.common.audio.AudioProcessor>(com.ridetrack.app.studio.GainProcessor(gain(level)))
+            androidx.media3.transformer.EditedMediaItemSequence(listOf(EditedMediaItem.Builder(em).setEffects(Effects(gainFx, emptyList())).build()))
         }
         val composition = Composition.Builder(listOfNotNull(androidx.media3.transformer.EditedMediaItemSequence(listOf(item)), engine)).build()
 

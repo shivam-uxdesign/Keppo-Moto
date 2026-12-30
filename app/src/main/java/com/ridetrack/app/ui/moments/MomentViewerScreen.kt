@@ -78,6 +78,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.ridetrack.telemetry.moments.telemetryAt
 import kotlin.math.roundToInt
+import com.ridetrack.app.studio.MomentSoundJson
+import com.ridetrack.app.studio.MomentSoundMix
+import com.ridetrack.app.studio.MomentSoundSettings
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -182,9 +185,27 @@ class MomentViewerViewModel(private val c: AppContainer, rideId: String) : ViewM
             done(if (ok) "Saved · Studio › Library › Saved clips" else "Couldn't save the clip")
         }
     }
+
+    /** [st] on every clip of this ride, each keeping its own fixes (they belong to its recording). */
+    fun soundOnAll(st: MomentSoundSettings, done: (String) -> Unit) {
+        viewModelScope.launch {
+            val clips = state.value.moments.filter { it.kind == MomentKind.CLIP && it.file.isFile }
+            val n = withContext(Dispatchers.IO) {
+                clips.count { m ->
+                    runCatching {
+                        val own = MomentSoundJson.load(m.file) ?: MomentSoundSettings()
+                        MomentSoundJson.save(m.file, st.copy(voiceFx = st.voiceFx.copy(fixes = own.voiceFx.fixes), engineFx = st.engineFx.copy(fixes = own.engineFx.fixes)))
+                    }.isSuccess
+                }
+            }
+            done("Sound set on $n moment${if (n == 1) "" else "s"}")
+        }
+    }
 }
 
 /** Full-screen moments of one ride; swipe between them. Clips loop, photos sit still. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onShareMoment: (String) -> Unit, startAtMs: Long? = null) {
     // Opened at a second of the clip (a note in Keppo Journal): only the first time it loads.
@@ -218,18 +239,32 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
     val pairPlayer = remember { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE; volume = 0f } }
     DisposableEffect(pairPlayer) { onDispose { pairPlayer.release() } }
     var pairInfo by remember { mutableStateOf<com.ridetrack.app.moments.DualPair.Info?>(null) }
-    // Your voice first: with Both, the engine mic (louder at speed) buried it.
-    var listen by remember { mutableStateOf(Listen.VOICE) }
     val engineSync = remember { com.ridetrack.app.moments.EngineTrackSync() }
+    // The moment's sound as its Sound panel sets it (both mics, cleaned and mixed), kept in step like the engine.
+    val mixPlayer = remember { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE; volume = 0f } }
+    DisposableEffect(mixPlayer) { onDispose { mixPlayer.release() } }
+    val mixSync = remember { com.ridetrack.app.moments.EngineTrackSync() }
+    var mixFile by remember { mutableStateOf<java.io.File?>(null) }
+    // Hold to compare: the clip as recorded (your voice, the engine under it).
+    var comparing by remember { mutableStateOf(false) }
     // What you said: cleaned (fillers and false starts out) or word for word.
     var asSaid by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
-    LaunchedEffect(muted, listen, hasEngine) {
-        player.volume = if (muted || (hasEngine && listen == Listen.ENGINE)) 0f else 1f
-        enginePlayer.volume = when {
-            muted || !hasEngine || listen == Listen.VOICE -> 0f
-            listen == Listen.BOTH -> ENGINE_UNDER_VOICE
-            else -> 1f
+    LaunchedEffect(muted, hasEngine, mixFile, comparing) {
+        val mixing = mixFile != null && !comparing
+        player.volume = if (muted || mixing) 0f else 1f
+        enginePlayer.volume = if (muted || mixing || !hasEngine) 0f else ENGINE_UNDER_VOICE
+        mixPlayer.volume = if (muted || !mixing) 0f else 1f
+    }
+    LaunchedEffect(mixFile) {
+        val f = mixFile
+        if (f == null) {
+            mixPlayer.stop()
+            mixPlayer.clearMediaItems()
+        } else {
+            mixPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(f)))
+            mixPlayer.prepare()
+            mixPlayer.seekTo(player.currentPosition.coerceAtLeast(0))
         }
     }
     LaunchedEffect(player) {
@@ -238,6 +273,7 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
             durationMs = player.duration.takeIf { it > 0 } ?: durationMs
             isPlaying = player.playWhenReady
             if (hasEngine) engineSync.keepInStep(player, enginePlayer, positionMs)
+            if (mixFile != null) mixSync.keepInStep(player, mixPlayer, positionMs)
             pairInfo?.let { info ->
                 if (pairPlayer.playWhenReady != player.playWhenReady) pairPlayer.playWhenReady = player.playWhenReady
                 val want = info.pairAt(positionMs)
@@ -297,6 +333,37 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
             }
             positionMs = 0
             more = false
+        }
+        // Its sound settings (Clean on unless set otherwise), and its mix made a moment after a change.
+        var sound by remember(current.id) { mutableStateOf<MomentSoundSettings?>(null) }
+        var soundNote by remember(current.id) { mutableStateOf<String?>(null) }
+        var soundTouched by remember(current.id) { mutableStateOf(false) }
+        var soundOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(current.id) {
+            mixFile = null
+            sound = if (clip) withContext(Dispatchers.IO) { runCatching { MomentSoundJson.load(current.file) }.getOrNull() } ?: MomentSoundSettings() else null
+        }
+        LaunchedEffect(current.id, sound) {
+            val st = sound ?: return@LaunchedEffect
+            val engine = current.engineFile.takeIf { it.isFile }
+            withContext(Dispatchers.IO) { MomentSoundMix.cached(context, current.file, engine, st) }?.let { mixFile = it; soundNote = null; return@LaunchedEffect }
+            // Swiping past a moment doesn't start the work; a change waits for the finger to stop.
+            delay(if (soundTouched) 500 else 1_500)
+            if (soundTouched) withContext(Dispatchers.IO) { runCatching { MomentSoundJson.save(current.file, st) } }
+            val job = coroutineContext[kotlinx.coroutines.Job]
+            var shown = -1
+            soundNote = if (st.clean) "Cleaning…" else "Mixing…"
+            val r = withContext(Dispatchers.Default) {
+                runCatching {
+                    MomentSoundMix.render(context, current.file, engine, st, cancelled = { job?.isActive == false }) { p ->
+                        val pc = (p * 100).roundToInt()
+                        if (pc / 5 != shown / 5) { shown = pc; soundNote = (if (st.clean) "Cleaning… " else "Mixing… ") + "$pc%" }
+                    }
+                }.getOrNull()
+            }
+            if (job?.isActive == false) return@LaunchedEffect
+            soundNote = if (r == null) "Couldn't make the sound; playing it as recorded." else null
+            r?.let { mixFile = it.file }
         }
         var menu by remember { mutableStateOf(false) }
 
@@ -381,7 +448,7 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                                 eventColor = momentColor(current),
                                 muted = muted,
                                 onToggle = { player.playWhenReady = !player.playWhenReady },
-                                onSeek = { ms -> player.seekTo(ms); positionMs = ms; if (hasEngine) engineSync.follow(enginePlayer, ms) },
+                                onSeek = { ms -> player.seekTo(ms); positionMs = ms; if (hasEngine) engineSync.follow(enginePlayer, ms); if (mixFile != null) mixSync.follow(mixPlayer, ms) },
                                 onMute = { muted = !muted },
                             )
                         }
@@ -390,11 +457,37 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
 
                 dual?.let { l -> DualControls(l, { dualLayout = it }) }
 
-                // Which mic to hear: your voice (the helmet), the engine (the back seat), or both.
-                if (clip && hasEngine) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                // The moment's Sound: Clean or Original, and the panel with every setting.
+                sound?.let { st ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RtColors.Surface)
+                            .clickable(role = Role.Button, onClickLabel = "Open the sound settings") { soundOpen = true }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text("Sound", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.width(64.dp))
-                        Segmented(Listen.entries.map { it.label }, Listen.entries.indexOf(listen), Modifier.weight(1f)) { listen = Listen.entries[it] }
+                        Text(soundNote ?: if (st.clean) "Clean · ${st.strength.label}" else "Original", style = RtType.body, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
+                        Text("Change", style = RtType.button, color = RtColors.Primary)
+                    }
+                    if (soundOpen) {
+                        androidx.compose.material3.ModalBottomSheet(
+                            onDismissRequest = { soundOpen = false; comparing = false },
+                            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                            containerColor = RtColors.Surface,
+                        ) {
+                            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Sound", style = RtType.headline, color = RtColors.TextPrimary)
+                                MomentSoundPanel(
+                                    s = st, clip = current.file, engineFile = current.engineFile.takeIf { it.isFile },
+                                    lengthMs = durationMs, posMs = positionMs, note = soundNote,
+                                    onChange = { sound = it; soundTouched = true },
+                                    onCompare = { comparing = it },
+                                    onSeek = { ms -> player.seekTo(ms); positionMs = ms; if (hasEngine) engineSync.follow(enginePlayer, ms); if (mixFile != null) mixSync.follow(mixPlayer, ms) },
+                                    onAll = { vm.soundOnAll(st) { toast = it } },
+                                    onReset = { sound = MomentSoundSettings(); soundTouched = true },
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -501,7 +594,7 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                     com.ridetrack.app.ui.components.PrimaryButton("Keep", { vm.saveClip(current) { toast = it } }, Modifier.weight(1f), icon = Icons.Outlined.BookmarkAdd)
                 } else {
                     com.ridetrack.app.ui.components.PrimaryButton("Save to gallery", {
-                        scope.launch { toast = if (saveToGallery(context, current)) "Saved to your gallery" else "Couldn't save" }
+                        scope.launch { toast = if (saveToGallery(context, current, sound)) "Saved to your gallery" else "Couldn't save" }
                     }, Modifier.weight(1f), icon = Icons.Outlined.Download)
                 }
                 RoundAction(Icons.Outlined.IosShare, "Share") { onShareMoment(current.id) }
@@ -511,7 +604,7 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                         androidx.compose.material3.DropdownMenuItem(text = { Text("Share the original file") }, onClick = { menu = false; share(context, current) })
                         if (clip) androidx.compose.material3.DropdownMenuItem(text = { Text("Save to gallery") }, onClick = {
                             menu = false
-                            scope.launch { toast = if (saveToGallery(context, current)) "Saved to your gallery" else "Couldn't save" }
+                            scope.launch { toast = if (saveToGallery(context, current, sound)) "Saved to your gallery" else "Couldn't save" }
                         })
                         if (clip) {
                             // Only clips sent here go into Keppo Journal; the rest of the ride is its notes there.
@@ -644,7 +737,6 @@ private fun TalkMarker(m: Moment, positionMs: Long, durationMs: Long, onSeek: (L
     }
 }
 
-private enum class Listen(val label: String) { VOICE("Your voice"), ENGINE("Engine"), BOTH("Both") }
 
 /** One number at the frame on screen: label over value. */
 @Composable
@@ -668,24 +760,6 @@ private fun Pill(label: String, on: Boolean, onClick: () -> Unit) = Text(
 )
 
 /** Choices side by side in one rounded bar; the picked one filled. */
-@Composable
-private fun Segmented(labels: List<String>, picked: Int, modifier: Modifier, onPick: (Int) -> Unit) {
-    Row(modifier.background(RtColors.Surface, RoundedCornerShape(50)).padding(3.dp)) {
-        labels.forEachIndexed { i, l ->
-            val on = i == picked
-            Text(
-                l,
-                style = RtType.caption,
-                color = if (on) RtColors.OnPrimary else RtColors.TextSecondary,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (on) RtColors.Primary else Color.Transparent)
-                    .clickable(role = Role.Button) { onPick(i) }.padding(vertical = 7.dp),
-            )
-        }
-    }
-}
-
 @Composable
 private fun RoundAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.size(48.dp).border(1.dp, RtColors.Outline, CircleShape)) {
@@ -767,9 +841,25 @@ private fun share(context: Context, m: Moment) {
     }
 }
 
-/** Copies into Movies/ or Pictures/Keppo Moto (no permission needed on Android 10+). */
-private suspend fun saveToGallery(context: Context, m: Moment): Boolean = withContext(Dispatchers.IO) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext false
+/**
+ * Copies into Movies/ or Pictures/Keppo Moto (no permission needed on Android 10+). A clip goes
+ * with its sound as its Sound panel sets it (both mics, cleaned and mixed); as recorded if that
+ * can't be made.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private suspend fun saveToGallery(context: Context, m: Moment, sound: MomentSoundSettings?): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    if (sound == null || m.kind != MomentKind.CLIP) return copyToGallery(context, m, m.file)
+    val made = runCatching {
+        val engine = m.engineFile.takeIf { it.isFile }
+        val mix = withContext(Dispatchers.Default) { MomentSoundMix.render(context, m.file, engine, sound) }?.file ?: return@runCatching null
+        val out = java.io.File(context.cacheDir, "save-${m.timeMillis}.mp4")
+        com.ridetrack.app.share.MomentVideoExporter(context).export(m.file, out, m.videoStartMillis, draw = null, onProgress = {}, mixAudio = mix).getOrNull()
+    }.getOrNull()
+    return try { copyToGallery(context, m, made ?: m.file) } finally { made?.delete() }
+}
+
+private suspend fun copyToGallery(context: Context, m: Moment, file: java.io.File): Boolean = withContext(Dispatchers.IO) {
     val video = m.kind == MomentKind.CLIP
     val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     val values = ContentValues().apply {
@@ -781,7 +871,7 @@ private suspend fun saveToGallery(context: Context, m: Moment): Boolean = withCo
     val resolver = context.contentResolver
     val uri = resolver.insert(collection, values) ?: return@withContext false
     runCatching {
-        resolver.openOutputStream(uri)?.use { out -> m.file.inputStream().use { it.copyTo(out) } }
+        resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
         resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
     }.onFailure { resolver.delete(uri, null, null) }.isSuccess
 }

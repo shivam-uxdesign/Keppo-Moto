@@ -1359,7 +1359,8 @@ class StudioViewModel(
         val st = _state.value
         val label = if (st.options.introOn) st.label.takeIf { st.series.isNotBlank() } else st.label
         val start = TimelineEdits.liftOpener(draft ?: TimelineEdits.liftTexts(plan) { newTextId() }, label, st.hookLine) { newTextId() }
-        history = EditHistory(Stack.normalize(TrackEdits.withEngine(start, engine) { newId("e") }))
+        momentSounds = readMomentSounds()
+        history = EditHistory(Stack.normalize(MomentSoundCarry.apply(TrackEdits.withEngine(start, engine) { newId("e") }, momentSounds)))
         val saved = c.savedClips.clips.value.associate { "saved:${it.id}" to c.savedClips.thumb(it.id).takeIf(File::isFile) }
         _state.update { it.copy(step = StudioStep.EDIT, pick = null, footage = footage(), thumbs = it.thumbs + saved, engineFiles = engine) }
         // Good parts the Reel left out: say so once, so they're easy to find (Add › Clips lists them).
@@ -1431,7 +1432,8 @@ class StudioViewModel(
 
     fun change(label: String = "Change", f: (StudioPlan) -> StudioPlan) {
         val h = history ?: return
-        val raw = f(h.current)
+        // A clip added from a moment whose Sound was set comes with it.
+        val raw = MomentSoundCarry.apply(f(h.current), momentSounds)
         val kept = Stack.normalize(Stack.placeNewItems(Cutouts.clampAll(raw)) { k -> lastRow[k] })
         h.apply(kept, label)
         if (Cutouts.count(kept) < Cutouts.count(raw)) say("Its cutout had nothing left in the clip, so it's gone · Undo brings it back")
@@ -2227,7 +2229,13 @@ class StudioViewModel(
         coach()
     }
 
-    private fun renderInput(plan: StudioPlan, s: StudioState, baseCard: RideCard, voice: File?) = engine.renderInput(plan, s, baseCard, voice)
+    /** Each moment's own Sound settings (the moment viewer's Sound panel), by moment id; only those set. */
+    private var momentSounds: Map<String, MomentSoundSettings> = emptyMap()
+
+    private fun readMomentSounds(): Map<String, MomentSoundSettings> =
+        (clips + borrowed.values).mapNotNull { m -> runCatching { MomentSoundJson.load(m.file) }.getOrNull()?.let { m.id to it } }.toMap()
+
+    private fun renderInput(plan: StudioPlan, s: StudioState, baseCard: RideCard, voice: File?) = engine.renderInput(MomentSoundCarry.apply(plan, momentSounds.ifEmpty { readMomentSounds().also { momentSounds = it } }), s, baseCard, voice)
         .let { if (s.quality != Quality()) it.copy(output = Exports.withQuality(OutputSpec(), s.quality)) else it }
 
     fun setQuality(q: Quality) = _state.update { it.copy(quality = q) }

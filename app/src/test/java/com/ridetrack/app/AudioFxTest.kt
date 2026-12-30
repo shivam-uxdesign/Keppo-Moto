@@ -174,14 +174,16 @@ class AudioFxTest {
     }
 
     @Test
-    fun `each sound keeps its own Audio FX, and all off leaves none`() {
+    fun `each sound keeps its own Audio FX, and all off stays all off on a clip`() {
         val bit = Bit("a#0", "a", 10_000, 0, 10_000, 1, emptyList(), 40.0, 3f)
         val p = StudioPlan(listOf(ClipSegment(bit, 0, 3_000, emptyList(), hook = false), ClipSegment(bit, 3_000, 3_000, emptyList(), hook = false)), Vibe.HYPE)
         val on = SoundFx(windOn = true)
         val q = withFx(p, SoundTarget.Clip(1), on)
         assertEquals(on, fxOf(q, SoundTarget.Clip(1)))
         assertEquals(null, fxOf(q, SoundTarget.Clip(0)))
-        assertEquals(null, fxOf(withFx(q, SoundTarget.Clip(1), on.allOff()), SoundTarget.Clip(1)))
+        // Kept as all off (not none), so the moment's own Sound isn't carried in again.
+        assertEquals(on.allOff(), fxOf(withFx(q, SoundTarget.Clip(1), on.allOff()), SoundTarget.Clip(1)))
+        assertEquals(null, fxOf(withFx(p, SoundTarget.Take(0), SoundFx()), SoundTarget.Take(0)))
         assertEquals(on, fxOf(withFx(p, SoundTarget.Take(0), on), SoundTarget.Take(3)))
     }
 }

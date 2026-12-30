@@ -20,6 +20,7 @@ object MomentFiles {
             "$stem.layout.json",
             "$fileName.lines.json",
             "$fileName.seen.json",
+            "$fileName.sound.json",
         ).distinct().filter { it != fileName }
     }
 

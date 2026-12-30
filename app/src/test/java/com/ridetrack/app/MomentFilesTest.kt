@@ -14,6 +14,7 @@ class MomentFilesTest {
             listOf(
                 "video-1-abc.engine.m4a", "video-1-abc.talk.csv", "video-1-abc.pair.mp4", "video-1-abc.pair.jpg",
                 "video-1-abc.pair.json", "video-1-abc.layout.json", "video-1-abc.mp4.lines.json", "video-1-abc.mp4.seen.json",
+                "video-1-abc.mp4.sound.json",
             ),
             s,
         )

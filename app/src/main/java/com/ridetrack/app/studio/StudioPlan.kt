@@ -591,6 +591,9 @@ data class AudioItem(
 /** A horn or bump in the engine sound: turned down (the default), silenced there, or left as it is. */
 enum class NoiseChoice { REDUCE, MUTE, KEEP }
 
+/** The engine mic's Clean by default (0..1). */
+const val ENGINE_CLEAN = 0.5f
+
 /** The mixer: each track's volume, muted tracks, a soloed one, and the voice clean-up. */
 data class TrackMix(
     val volumes: Map<TrackKind, Float> = emptyMap(),
@@ -600,10 +603,11 @@ data class TrackMix(
     val duck: Boolean = true,
     /** The old "Clean up my voice" (a low cut); read from older Reels and turned into [reelClean] ([ReelClean.upgrade]). */
     val cleanVoice: Boolean = false,
-    /** Clean for the whole Reel, on for new Reels ([ReelClean]); its strength on the voice and on the engine, 0..1. */
+    /** Clean for the whole Reel, on for new Reels ([ReelClean]); its strength on the voice ([CleanStrength]'s amount) and on the engine, 0..1. */
     val reelClean: Boolean = true,
-    val voiceClean: Float = 1f,
-    val engineClean: Float = 1f,
+    val voiceClean: Float = CleanStrength.NORMAL.amount,
+    /** Half of the voice taken out of the engine mic: all of it warbles the exhaust note. */
+    val engineClean: Float = ENGINE_CLEAN,
 ) {
     fun volume(k: TrackKind): Float = volumes[k] ?: 1f
 
