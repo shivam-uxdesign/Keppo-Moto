@@ -84,6 +84,7 @@ class HudController(
         }
         override fun undoMicSwap() = moments.undoMicSwap()
         override fun dismissMicSwap() = moments.dismissMicSwap()
+        override fun dismissDropping() = moments.dismissDropping()
         override fun setVoiceLevel(level: Int) {
             voice.value = voice.value.first to VoiceDial.clamp(level)
             scope.launch { settings.setVoiceLevel(level) }
@@ -203,6 +204,7 @@ class HudController(
             // The app swapped the mics: the note with Undo shows at once and stays until tapped.
             moments.micSwapBanner.collect { refreshData() }
         }
+        scope.launch { moments.micDropping.collect { refreshData() } }
 
         scope.launch {
             // Riding off after a break: say so briefly under the pop-up.
@@ -272,6 +274,7 @@ class HudController(
             voiceLike = moments.voiceLike.value,
             twoMics = moments.twoMics.value,
             micsSwapped = moments.micSwapBanner.value,
+            micDropping = moments.micDropping.value,
         )
     }
 

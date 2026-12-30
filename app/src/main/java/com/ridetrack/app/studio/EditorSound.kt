@@ -109,13 +109,6 @@ internal fun MixerSheet(vm: StudioViewModel, s: StudioState, plan: StudioPlan, v
             Text("Lower the rest while I talk", style = RtType.body, color = RtColors.TextPrimary, modifier = Modifier.weight(1f))
             Switch(checked = plan.mix.duck, onCheckedChange = { on -> vm.change("Dip under voice") { TrackEdits.duck(it, on) } })
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Clean up my voice", style = RtType.body, color = RtColors.TextPrimary)
-                Text("Takes out wind rumble and engine drone", style = RtType.caption, color = RtColors.TextSecondary)
-            }
-            Switch(checked = plan.mix.cleanVoice, onCheckedChange = { on -> vm.change("Clean voice") { TrackEdits.cleanVoice(it, on) } })
-        }
         if (s.engineFiles.isNotEmpty() && plan.audio.none { it.kind == TrackKind.ENGINE }) {
             SheetRow("+ Engine sound from the second mic") { vm.addEngine() }
         }

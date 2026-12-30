@@ -70,6 +70,8 @@ interface HudControlActions {
     fun undoMicSwap() {}
     /** The app swapped the mics: keep it, hide the note. */
     fun dismissMicSwap() {}
+    /** The mic-dropping note: its time is up or it was tapped. */
+    fun dismissDropping() {}
     /** The voice dial under the pop-up: 0 as measured, higher needs crisper sound to start a video. */
     fun setVoiceLevel(level: Int) {}
 }
@@ -102,6 +104,7 @@ fun HudOverlayContent(
                         VideoButtons(data, actions, Modifier.onGloballyPositioned { onButtonsTop(it.positionInRoot().y) })
                         data.savedNote?.let { SavedNote(it) }
                         if (data.micsSwapped) MicSwapNote(onUndo = actions::undoMicSwap, onOk = actions::dismissMicSwap)
+                        if (data.micDropping) DroppingNote(onDone = actions::dismissDropping)
                     }
                 }
             } else {
@@ -209,6 +212,29 @@ private fun MicSwapNote(onUndo: () -> Unit, onOk: () -> Unit) {
             NoteButton("Undo", "Undo the mic swap") { haptics.tick(); onUndo() }
             NoteButton("OK", "Keep the mic swap") { haptics.tick(); onOk() }
         }
+    }
+}
+
+/** The helmet mic's wireless link keeps dropping: shown 10 s (or until tapped). */
+@Composable
+private fun DroppingNote(onDone: () -> Unit) {
+    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(10_000); onDone() }
+    Box(
+        Modifier
+            .padding(top = 10.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xEB0C0C0E))
+            .border(1.dp, RtColors.Warning.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onDone)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "Mic signal dropping · move the receiver where it can see the helmet",
+            fontSize = 11.sp, lineHeight = 14.sp, color = Color.White,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
     }
 }
 

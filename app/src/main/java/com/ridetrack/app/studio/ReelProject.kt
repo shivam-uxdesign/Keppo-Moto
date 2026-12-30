@@ -248,7 +248,7 @@ object ReelJson {
                     com.ridetrack.app.studio.storyboard.ClipSource.of(t.optString("clips")) ?: com.ridetrack.app.studio.storyboard.ClipSource.AUTO,
                     com.ridetrack.app.studio.storyboard.CaptionSource.of(t.optString("captions")) ?: com.ridetrack.app.studio.storyboard.CaptionSource.WRITTEN)
             },
-        ).let { p -> p.copy(plan = Cards.settle(p.plan, Cards.back(p.options))) }
+        ).let { p -> p.copy(plan = ReelClean.upgrade(Cards.settle(p.plan, Cards.back(p.options)))) }
     }.getOrNull()
 
     fun writeOptionsJson(o: StudioOptions): String = options(o).toString()
@@ -470,6 +470,7 @@ object ReelJson {
     private fun mix(m: TrackMix) = JSONObject()
         .put("volumes", JSONObject().apply { m.volumes.forEach { (k, v) -> put(k.name, v.toDouble()) } })
         .put("muted", JSONArray(m.muted.map { it.name })).put("solo", m.solo?.name ?: JSONObject.NULL).put("duck", m.duck).put("clean", m.cleanVoice)
+        .put("reelClean", m.reelClean).put("voiceClean", m.voiceClean.toDouble()).put("engineClean", m.engineClean.toDouble())
 
     private fun readMix(o: JSONObject) = TrackMix(
         volumes = o.optJSONObject("volumes")?.let { v -> TrackKind.entries.filter { v.has(it.name) }.associateWith { v.getDouble(it.name).toFloat() } }.orEmpty(),
@@ -477,6 +478,10 @@ object ReelJson {
         solo = o.optStringOrNull("solo")?.let { n -> TrackKind.entries.firstOrNull { it.name == n } },
         duck = o.optBoolean("duck", true),
         cleanVoice = o.optBoolean("clean", false),
+        // Older Reels: off unless they cleaned the old ways (ReelClean.upgrade turns those on).
+        reelClean = o.optBoolean("reelClean", false),
+        voiceClean = o.optDouble("voiceClean", 1.0).toFloat().coerceIn(0f, 1f),
+        engineClean = o.optDouble("engineClean", 1.0).toFloat().coerceIn(0f, 1f),
     )
 
     private fun lines(l: List<CaptionLine>) = JSONArray().apply { l.forEach { put(JSONObject().put("s", it.startMs).put("e", it.endMs).put("t", it.text).apply { it.en?.let { e -> put("en", e) }; it.key?.let { k -> put("k", k) } }) } }

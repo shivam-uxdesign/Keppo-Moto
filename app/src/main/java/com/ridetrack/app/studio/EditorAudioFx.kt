@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -149,14 +151,22 @@ private fun hz(f: Float) = if (f >= 1000) String.format(Locale.US, "%.1f kHz", f
 @Composable
 internal fun AudioFxTab(target: SoundTarget?, vm: StudioViewModel, s: StudioState, plan: StudioPlan, posMs: Long, onCompare: (Boolean) -> Unit, onSeek: (Long) -> Unit, onNote: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // The whole Reel: Ready for Reels.
-        FxSwitch("Ready for Reels", "The whole Reel at −14 LUFS, as Instagram plays it, with a limiter so nothing clips. Set in the made video.", plan.sound.loudness) { on ->
-            vm.change(if (on) "Ready for Reels" else "Ready for Reels off") { it.copy(sound = it.sound.copy(loudness = on)) }
-        }
+        ReelCleanPanel(vm, s, plan, onCompare)
         if (target == null) {
-            Text("Tap a sound on the timeline for its Audio FX: a clip, the engine, a voice-over or a song.", style = RtType.caption, color = RtColors.TextSecondary)
+            Text("Tap a sound on the timeline to fine-tune it: a clip, the engine, a voice-over or a song.", style = RtType.caption, color = RtColors.TextSecondary)
             return@Column
         }
+        var tune by remember(target) { mutableStateOf(false) }
+        FxRow("Fine-tune this sound", "EQ, wind, even out, soften S, fix a sound", tune, { tune = it }, switchless = true) {
+            FineTune(target, vm, s, plan, posMs, onCompare, onSeek, onNote)
+        }
+    }
+}
+
+/** One sound's own Audio FX (under Fine-tune): Original for this sound, then the live rows and Fix a sound. */
+@Composable
+private fun FineTune(target: SoundTarget, vm: StudioViewModel, s: StudioState, plan: StudioPlan, posMs: Long, onCompare: (Boolean) -> Unit, onSeek: (Long) -> Unit, onNote: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val fx = fxOf(plan, target) ?: SoundFx()
         val music = isMusic(plan, target)
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -173,74 +183,25 @@ internal fun AudioFxTab(target: SoundTarget?, vm: StudioViewModel, s: StudioStat
             look = spot?.let { sp -> withContext(Dispatchers.Default) { runCatching { look(context, sp, withPic = !music) }.getOrNull() } }
         }
 
-        // Noise, voice and fixes worked out in the background.
-        var working by remember { mutableStateOf<Float?>(null) }
-        LaunchedEffect(target, fx.cleanOn, fx.noiseOn, fx.voiceOn, fx.preparedKey, plan.segments.size) {
-            if (!fx.prepared) { working = null; return@LaunchedEffect }
+        // Fixes worked out in the background (Clean's own work is the Reel panel's).
+        LaunchedEffect(target, fx.preparedKey, plan.segments.size) {
+            if (fx.fixes.none { it.mode != FixMode.KEEP }) return@LaunchedEffect
             delay(500)
-            working = 0f
-            val did = vm.prepareFx(plan) { p -> working = p }
-            working = null
-            if (did) vm.refreshPreview()
+            if (vm.prepareFx(plan)) vm.refreshPreview()
         }
-        working?.let { p ->
-            Text("Working out ${if (fx.cleanOn) "Clean" else "noise, voice and fixes"}… ${(p * 100).roundToInt()}% (the voice takes longest)", style = RtType.caption, color = RtColors.TextSecondary)
-        }
-
-        // Hold to compare, and the meter.
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(
-                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised)
-                    .border(1.dp, RtColors.Hairline, RoundedCornerShape(10.dp))
-                    .pointerInput(target) { detectTapGestures(onPress = { onCompare(true); tryAwaitRelease(); onCompare(false) }) }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            ) { Text("Hold: original", style = RtType.button, color = RtColors.TextPrimary) }
-            Meter(look, spot, posMs, Modifier.weight(1f))
-        }
+        Meter(look, spot, posMs, Modifier.fillMaxWidth())
         val over = look?.peaks?.let { pk -> overloads(pk) } ?: 0
         if (over > 0) Text("Distorted in the recording in $over place${if (over > 1) "s" else ""} (the mic overloaded). Even out and a lower level soften it; it can't be fully undone.", style = RtType.caption, color = RtColors.Error)
         if (target is SoundTarget.Take) Text("Voice-over FX are for every take.", style = RtType.caption, color = RtColors.TextTertiary)
 
-        if (!music) {
-            // One switch per mic, its recipe measured on real rides (CleanSound).
-            val engineSound = spot?.uri?.let(PreparedSound::isEngine) == true
-            FxRow(
-                "Clean",
-                if (engineSound) "Wind rumble and your voice taken out of the engine sound" else "Your voice clear: wind and engine taken down, dropouts smoothed",
-                fx.cleanOn, { on -> set(if (on) "Clean on" else "Clean off") { it.copy(cleanOn = on) } },
-            ) {
-                FxSlider("Amount", "${(fx.clean * 100).roundToInt()}%", fx.clean, 0f..1f, 0.05f, { v -> drag { it.copy(clean = v) } }, end)
-                Text(
-                    "From the lossless copy of both mics when this video has one. Noise and Voice ↔ Background wait while Clean is on.",
-                    style = RtType.caption, color = RtColors.TextTertiary,
-                )
-            }
-        }
-        if (!music) {
-            FxRow("Noise", "A steady hiss or hum taken off", fx.noiseOn, { on -> set(if (on) "Noise on" else "Noise off") { it.copy(noiseOn = on) } }) {
-                FxSlider("Amount", "${(fx.noise * 100).roundToInt()}%", fx.noise, 0f..1f, 0.05f, { v -> drag { it.copy(noise = v) } }, end)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val learnt = fx.learnFrom?.let { "Learnt from ${secs(it)} in the file" } ?: "Learns from the quietest part"
-                    Text(learnt, style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.weight(1f))
-                    if (fx.learnFrom != null) TextButton("Clear") { set("Noise: learn anywhere") { it.copy(learnFrom = null, learnTo = null) } }
-                    TextButton("Learn from here") {
-                        val sp = spot ?: return@TextButton
-                        val at = sp.toFile(posMs).coerceIn(sp.fromMs, (sp.toMs - 500).coerceAtLeast(sp.fromMs))
-                        set("Noise: learn from here") { it.copy(learnFrom = at, learnTo = (at + 1_000).coerceAtMost(sp.toMs)) }
-                        onNote("Learning the noise from this second: pick a moment with no talking")
-                    }
-                }
+        if (!music && plan.mix.reelClean) {
+            FxSwitch("This sound: Original", "Left as recorded while the rest of the Reel is cleaned", fx.cleanSkip) { on ->
+                set(if (on) "This sound: Original" else "This sound: Clean") { it.copy(cleanSkip = on) }
             }
         }
         FxRow("Wind", "Low rumble cut, and gusts tamed", fx.windOn, { on -> set(if (on) "Wind on" else "Wind off") { it.copy(windOn = on) } }) {
             FxSlider("Low cut", if (fx.lowCutHz == 0) "Off" else "${fx.lowCutHz} Hz", fx.lowCutHz.toFloat(), 0f..300f, 10f, { v -> drag { it.copy(lowCutHz = v.roundToInt()) } }, end)
             FxSlider("Gust tamer", "${(fx.gust * 100).roundToInt()}%", fx.gust, 0f..1f, 0.05f, { v -> drag { it.copy(gust = v) } }, end)
-        }
-        if (!music) {
-            FxRow("Voice ↔ Background", "Your voice and the engine around it, apart", fx.voiceOn, { on -> set(if (on) "Voice on" else "Voice off") { it.copy(voiceOn = on) } }) {
-                FxSlider("Voice", "${(fx.voice * 100).roundToInt()}%", fx.voice, 0f..1.5f, 0.05f, { v -> drag { it.copy(voice = v) } }, end)
-                FxSlider("Background", "${(fx.background * 100).roundToInt()}%", fx.background, 0f..1.5f, 0.05f, { v -> drag { it.copy(background = v) } }, end)
-            }
         }
         FxRow("EQ", "Shape the tone", fx.eqOn, { on -> set(if (on) "EQ on" else "EQ off") { it.copy(eqOn = on) } }) {
             EqGraphPanel(target, vm, s, plan, posMs)
@@ -265,6 +226,65 @@ internal fun AudioFxTab(target: SoundTarget?, vm: StudioViewModel, s: StudioStat
         }
         if (fx.active) TextButton("Turn all off") { set("Audio FX off") { it.allOff() } }
         Text("Changes play a moment later in the preview (it's made as the video will be).", style = RtType.caption, color = RtColors.TextTertiary)
+    }
+}
+
+/**
+ * The Reel's one Clean: Original or Clean for every clip, the engine and the voice-over; how
+ * strongly on the voice and on the engine; hold to hear the original; and the work as it goes.
+ */
+@Composable
+private fun ReelCleanPanel(vm: StudioViewModel, s: StudioState, plan: StudioPlan, onCompare: (Boolean) -> Unit) {
+    val mix = plan.mix
+    val on = mix.reelClean
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf(false to "Original", true to "Clean").forEach { (v, label) ->
+            Text(
+                label, style = RtType.button,
+                color = if (on == v) RtColors.OnPrimary else RtColors.TextPrimary,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on == v) RtColors.Primary else RtColors.Surface)
+                    .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { if (on != v) vm.change(if (v) "Clean" else "Original sound") { p -> p.copy(mix = p.mix.copy(reelClean = v)) } }
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        Box(
+            Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(RtColors.SurfaceRaised)
+                .border(1.dp, RtColors.Hairline, RoundedCornerShape(10.dp))
+                .pointerInput(Unit) { detectTapGestures(onPress = { onCompare(true); tryAwaitRelease(); onCompare(false) }) }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) { Text("Hold: original", style = RtType.button, color = RtColors.TextPrimary) }
+    }
+    if (!on) {
+        Text("Every sound as recorded.", style = RtType.caption, color = RtColors.TextSecondary)
+        return
+    }
+    val end = { vm.endDrag("Clean") }
+    FxSlider("Voice clean", "${(mix.voiceClean * 100).roundToInt()}%", mix.voiceClean, 0f..1f, 0.05f, { v -> vm.drag { p -> p.copy(mix = p.mix.copy(voiceClean = v)) } }, end)
+    val engine = plan.audio.any { it.kind == TrackKind.ENGINE }
+    if (engine) {
+        FxSlider("Engine clean", "${(mix.engineClean * 100).roundToInt()}%", mix.engineClean, 0f..1f, 0.05f, { v -> vm.drag { p -> p.copy(mix = p.mix.copy(engineClean = v)) } }, end)
+    }
+    Text(
+        (if (engine) "Voice: wind and engine taken down under what you say. Engine: wind rumble and your voice taken out of it." else "Wind and engine taken down under what you say.") +
+            " Short mic dropouts smoothed. From the lossless copy of both mics when there is one.",
+        style = RtType.caption, color = RtColors.TextTertiary,
+    )
+    // Worked out in the background as soon as it's on, so the video is ready to make.
+    var working by remember { mutableStateOf<Float?>(null) }
+    val skips = plan.segments.count { (it as? ClipSegment)?.fx?.cleanSkip == true } + plan.audio.count { it.fx?.cleanSkip == true }
+    LaunchedEffect(on, plan.segments.size, plan.audio.size, skips, s.recordingAt) {
+        if (s.recordingAt != null) return@LaunchedEffect
+        delay(500)
+        working = 0f
+        val did = vm.prepareFx(plan) { p -> working = p }
+        working = null
+        if (did) vm.refreshPreview()
+    }
+    working?.let { p ->
+        val sounds = (plan.segments.count { it is ClipSegment } + plan.audio.count { it.kind == TrackKind.ENGINE || it.kind == TrackKind.DETACHED }).coerceAtLeast(1)
+        val at = (p * sounds).toInt().coerceIn(0, sounds - 1) + 1
+        Text("Cleaning $at of $sounds sounds… ${(p * 100).roundToInt()}%", style = RtType.caption, color = RtColors.TextSecondary)
     }
 }
 

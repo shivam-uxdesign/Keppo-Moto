@@ -91,6 +91,41 @@ class LosslessFiles(private val dir: File, private val log: (String) -> Unit) {
 
     companion object {
         const val FOLDER = "sound"
+
+        /** A FLAC file's (rate, channels, total frames; 0 = not known) from its STREAMINFO. */
+        fun info(f: File): Triple<Int, Int, Long>? = runCatching {
+            val b = ByteArray(26)
+            java.io.FileInputStream(f).use { if (it.read(b) != 26) return null }
+            if (String(b, 0, 4, Charsets.US_ASCII) != "fLaC") return null
+            var v = 0L
+            for (k in 18 until 26) v = (v shl 8) or (b[k].toLong() and 0xFF)
+            Triple((v ushr 44).toInt(), ((v ushr 41) and 7).toInt() + 1, v and 0xF_FFFF_FFFFL)
+        }.getOrNull()
+
+        /** A lossless stretch's (start, end) wall ms from its name and header; end unknown = a day on. */
+        fun span(f: File): Pair<Long, Long>? {
+            val start = f.nameWithoutExtension.toLongOrNull() ?: return null
+            val (rate, _, total) = info(f) ?: return start to start + DAY
+            return start to if (total > 0 && rate > 0) start + total * 1000 / rate else start + DAY
+        }
+
+        /**
+         * The stretches no video uses any more: [files]' (name, start, end) against the videos'
+         * (start, end) wall ms (those in Recently deleted count: they can come back). A stretch
+         * any video touches stays whole. Pure.
+         */
+        fun unused(files: List<Triple<String, Long, Long>>, videos: List<Pair<Long, Long>>): List<String> =
+            files.filter { (_, a, b) -> videos.none { (s, e) -> s - MARGIN_MS < b && e + MARGIN_MS > a } }.map { it.first }
+
+        /** Deletes [dir]'s lossless stretches that none of [videos] uses. Returns how many went. */
+        fun prune(dir: File, videos: List<Pair<Long, Long>>): Int {
+            val folder = File(dir, FOLDER)
+            val files = folder.listFiles { f -> f.extension == "flac" }.orEmpty().mapNotNull { f -> span(f)?.let { (a, b) -> Triple(f.name, a, b) } }
+            return unused(files, videos).count { File(folder, it).delete() }
+        }
+
+        private const val DAY = 86_400_000L
+        private const val MARGIN_MS = 2_000L
         /** Below this free, no lossless sound: the videos come first. */
         private const val MIN_FREE_BYTES = 800_000_000L
     }

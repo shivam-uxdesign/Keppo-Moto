@@ -2569,7 +2569,11 @@ internal fun TimelineEditor(vm: StudioViewModel, s: StudioState, modifier: Modif
                     val rt = reelTab ?: "Quality"
                     HalfCard(title = "Reel", tabs = listOf("Quality", "Safe zones", "History"), tab = rt, onTab = { reelTab = it }, onDone = { reelTab = null }) {
                         when (rt) {
-                            "Quality" -> QualityPicker(s.quality, plan.totalMs, choices = qualityChoices, onPick = vm::setQuality)
+                            "Quality" -> QualityPicker(
+                                s.quality, plan.totalMs, choices = qualityChoices, onPick = vm::setQuality,
+                                loudness = plan.sound.loudness,
+                                onLoudness = { on -> vm.change(if (on) "Ready for Reels" else "Sound as mixed") { it.copy(sound = it.sound.copy(loudness = on)) } },
+                            )
                             "Safe zones" -> Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("Show safe zones", style = RtType.body, color = RtColors.TextPrimary)

@@ -96,6 +96,10 @@ class RecentlyDeleted(
             val dir = momentsDir(m.rideId)
             File(dir, m.file).delete()
             m.thumbFile?.let { File(dir, it).delete() }
+            // Its own files beside it (the engine mic, both cameras, marks…), and the lossless sound no other video uses.
+            com.ridetrack.app.moments.MomentFiles.sidecars(m.file).forEach { File(dir, it).delete() }
+            val left = db.momentDao().allForRide(m.rideId).map { o -> (o.clipStartMillis ?: o.timeMillis) to (o.clipStartMillis ?: o.timeMillis) + (o.durationMillis ?: 0L) }
+            com.ridetrack.app.moments.LosslessFiles.prune(dir, left)
         }
         log.update { it.momentPurged(momentId, now) }
         journal.onContentsChanged()

@@ -129,6 +129,9 @@ class MomentRepository(private val context: Context, private val dao: MomentDao)
             // Its pictures made for Reels laid out their own way.
             m.file.parentFile?.listFiles { f -> f.name.startsWith(m.file.nameWithoutExtension + ".dual-") }?.forEach { it.delete() }
         }
+        // The lossless sound only it used (a joined clip's stretch lies inside the joined one, so it stays).
+        val left = dao.allForRide(m.rideId).map { o -> (o.clipStartMillis ?: o.timeMillis) to (o.clipStartMillis ?: o.timeMillis) + (o.durationMillis ?: 0L) }
+        withContext(Dispatchers.IO) { m.file.parentFile?.let { LosslessFiles.prune(it, left) } }
     }
 
     /**

@@ -41,6 +41,8 @@ data class SoundFx(
     /** Clean: the mic's own recipe ([CleanSound]), [clean] 0..1 of it; Noise and Voice wait while it's on. */
     val cleanOn: Boolean = false,
     val clean: Float = 1f,
+    /** This sound left as recorded when the Reel's Clean is on ("This clip: Original"). */
+    val cleanSkip: Boolean = false,
     /** Noise: a noise print taken off, [noise] 0..1. [learnFrom]..[learnTo]: the quiet stretch it learnt from (file ms); null = the quietest part. */
     val noiseOn: Boolean = false,
     val noise: Float = 0.6f,
@@ -84,7 +86,7 @@ data class SoundFx(
 /** Audio FX ↔ JSON, and copying it to every clip. Pure, unit-tested. */
 object SoundFxJson {
     fun write(f: SoundFx): JSONObject = JSONObject()
-        .put("cleanOn", f.cleanOn).put("clean", f.clean.toDouble())
+        .put("cleanOn", f.cleanOn).put("clean", f.clean.toDouble()).put("cleanSkip", f.cleanSkip)
         .put("noiseOn", f.noiseOn).put("noise", f.noise.toDouble())
         .apply { f.learnFrom?.let { put("learnFrom", it) }; f.learnTo?.let { put("learnTo", it) } }
         .put("windOn", f.windOn).put("lowCut", f.lowCutHz).put("gust", f.gust.toDouble())
@@ -99,7 +101,7 @@ object SoundFxJson {
     fun read(o: JSONObject?): SoundFx? = o?.let {
         runCatching {
             SoundFx(
-                cleanOn = o.optBoolean("cleanOn"), clean = o.optDouble("clean", 1.0).toFloat().coerceIn(0f, 1f),
+                cleanOn = o.optBoolean("cleanOn"), clean = o.optDouble("clean", 1.0).toFloat().coerceIn(0f, 1f), cleanSkip = o.optBoolean("cleanSkip"),
                 noiseOn = o.optBoolean("noiseOn"), noise = o.optDouble("noise", 0.6).toFloat().coerceIn(0f, 1f),
                 learnFrom = if (o.has("learnFrom")) o.optLong("learnFrom") else null,
                 learnTo = if (o.has("learnTo")) o.optLong("learnTo") else null,

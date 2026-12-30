@@ -97,6 +97,8 @@ data class HudData(
     val triggers: Set<com.ridetrack.telemetry.model.RideEventType> = emptySet(),
     /** The app swapped the two mics this ride: a note with Undo stays under the buttons until tapped. */
     val micsSwapped: Boolean = false,
+    /** The helmet mic's wireless link kept dropping: a short note to move the receiver. */
+    val micDropping: Boolean = false,
 ) {
     companion object {
         fun from(

@@ -75,6 +75,8 @@ class AudioEncoder(
     private val speedKmh: () -> Float? = { null },
     /** Each read, both mics as recorded: (wall µs of its first sample, rate, helmet side, engine side or null, frames). */
     private val onPcm: ((Long, Int, ShortArray, ShortArray?, Int) -> Unit)? = null,
+    /** A wireless dropout on the helmet mic (digital silence between sound), at its wall ms. */
+    private val onDropout: ((Long) -> Unit)? = null,
 ) {
     /**
      * The voice mic is on the right channel. Changes live (the app found the mics swapped mid-ride):
@@ -366,7 +368,9 @@ class AudioEncoder(
     private fun check(c: Heard) {
         val v0 = c.voice
         // Levels and clipping on the sound as recorded.
+        val dropsBefore = voiceLevels.totalDropouts
         voiceLevels.feed(c.startMillis, rate, c.n) { i -> v0[i] }
+        if (voiceLevels.totalDropouts > dropsBefore) onDropout?.invoke(c.startMillis)
         c.engine?.let { e -> engineLevels.feed(c.startMillis, rate, c.n) { i -> e[i] } }
         onClipping?.let { clip ->
             lastClipped = clipWatch.count({ i -> v0[i] }, c.n)

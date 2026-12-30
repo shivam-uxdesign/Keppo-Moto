@@ -333,7 +333,7 @@ class StudioRenderer(private val context: Context) {
             if (mix.duck && SoundLines.ducks(shape, k)) SoundLines.duckRamps(shape).let { (dn, up) -> GainProcessor.ducking(talk, shape.duckLevel ?: level, dn, up) } else { _ -> 1f }
         input.voice?.let { wav ->
             val g = mix.gain(TrackKind.VOICE_OVER)
-            val fx = listOfNotNull(shape.voiceFx?.takeIf { it.active }?.let { FxProcessor(it, prepared["voice"], 0) })
+            val fx = listOfNotNull(ReelClean.forVoiceOver(plan)?.takeIf { it.active }?.let { FxProcessor(it, prepared["voice"], 0) })
             sequences += EditedMediaItemSequence(listOf(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav))).setEffects(Effects(fx + GainProcessor { us -> g * line(TrackKind.VOICE_OVER, us / 1000) }, emptyList())).build()))
         }
         input.music?.let { uri ->
@@ -358,8 +358,8 @@ class StudioRenderer(private val context: Context) {
             } else {
                 null
             }
-            val fx = au.fx?.takeIf { it.active }?.let { FxProcessor(it, prepared["audio:${au.id}"], au.inMs) }
-            sequences += audioSequence(au.startMs, uri, au.inMs, au.durMs, clean = mix.cleanVoice && au.kind == TrackKind.DETACHED, extra = listOfNotNull(fx, cleanEngine)) { local ->
+            val fx = ReelClean.forAudio(plan, au)?.takeIf { it.active }?.let { FxProcessor(it, prepared["audio:${au.id}"], au.inMs) }
+            sequences += audioSequence(au.startMs, uri, au.inMs, au.durMs, clean = false, extra = listOfNotNull(fx, cleanEngine)) { local ->
                 TrackEdits.levelAt(au, local) * g * duck((au.startMs + local) * 1000) * line(au.kind, au.startMs + local)
             }
         }
@@ -415,7 +415,7 @@ class StudioRenderer(private val context: Context) {
 
     /** Segments whose own sound has Audio FX on (the preview plays these from [soundMix] with fxClips). */
     fun fxClips(plan: StudioPlan): Set<Int> = plan.segments.indices.filter { i ->
-        (plan.segments[i] as? ClipSegment)?.takeIf { !it.tail && it.still == null && it.reverse == null }?.fx?.active == true
+        (plan.segments[i] as? ClipSegment)?.takeIf { !it.tail && it.still == null && it.reverse == null }?.let { ReelClean.forClip(plan, it) }?.active == true
     }.toSet()
 
     /** The clips with Audio FX, their sound only, each at its place in the Reel. Null when there are none. */
@@ -678,9 +678,8 @@ class StudioRenderer(private val context: Context) {
         // Sped up or slowed: the sound at the same speed. The voice clean-up on talking clips.
         return listOfNotNull(
             // Audio FX first, on the file's own time.
-            cs?.fx?.takeIf { it.active }?.let { FxProcessor(it, prepared["clip:$i"], from) },
+            cs?.let { ReelClean.forClip(plan, it) }?.takeIf { it.active }?.let { FxProcessor(it, prepared["clip:$i"], from) },
             if (sped) SpeedChangingAudioProcessor(RampSpeed(cs!!.speed, cs.steps, srcLen * 1000)) else null,
-            if (plan.mix.cleanVoice && seg is ClipSegment && seg.lines.isNotEmpty()) HighPassProcessor() else null,
             audio,
         )
     }
@@ -804,18 +803,18 @@ class StudioRenderer(private val context: Context) {
         val out = ArrayList<FxSource>()
         plan.segments.forEachIndexed { i, seg ->
             val cs = (seg as? ClipSegment)?.takeIf { !it.tail && it.still == null && it.reverse == null } ?: return@forEachIndexed
-            val fx = cs.fx?.takeIf { it.prepared } ?: return@forEachIndexed
+            val fx = ReelClean.forClip(plan, cs)?.takeIf { it.prepared } ?: return@forEachIndexed
             val uri = uriOf(input, cs.bit) ?: return@forEachIndexed
             val (a, b) = PreparedSound.range(cs.inMs, cs.inMs + cs.sourceMs)
             out += FxSource("clip:$i", uri, a, b, fx)
         }
         plan.audio.forEach { au ->
-            val fx = au.fx?.takeIf { it.prepared } ?: return@forEach
+            val fx = ReelClean.forAudio(plan, au)?.takeIf { it.prepared } ?: return@forEach
             val uri = au.file?.let(Uri::parse) ?: uriOf(input, au.bit) ?: return@forEach
             val (a, b) = PreparedSound.range(au.inMs, au.inMs + au.durMs)
             out += FxSource("audio:${au.id}", uri, a, b, fx)
         }
-        val vfx = plan.sound.voiceFx?.takeIf { it.prepared }
+        val vfx = ReelClean.forVoiceOver(plan)?.takeIf { it.prepared }
         if (vfx != null && input.voice != null) out += FxSource("voice", Uri.fromFile(input.voice), 0, PreparedSound.range(0, plan.totalMs).second, vfx)
         return out
     }

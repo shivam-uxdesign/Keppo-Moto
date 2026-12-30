@@ -121,13 +121,6 @@ private fun VolumeTab(target: SoundTarget?, vm: StudioViewModel, s: StudioState,
             val clipStart = plan.startOf(i)
             Level(c.volume, onChange = { v -> vm.drag { TimelineEdits.volume(it, i, v) } }, onEnd = { vm.endDrag("Sound") })
             MuteRow(c.volume == 0f) { m -> vm.change(if (m) "Mute" else "Unmute") { TimelineEdits.volume(it, i, if (m) 0f else 1f) } }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Clean up voice", style = RtType.body, color = RtColors.TextPrimary)
-                    Text("Less wind and engine under what you say, on every clip", style = RtType.caption, color = RtColors.TextSecondary)
-                }
-                Switch(plan.mix.cleanVoice, onCheckedChange = { on -> vm.change("Clean voice") { TrackEdits.cleanVoice(it, on) } }, colors = SwitchDefaults.colors(checkedTrackColor = RtColors.Primary))
-            }
             VolumeLinePanel(
                 "clip-$i", c.curve, c.durMs, { t -> c.volume * VolumeCurve.at(c.curve, t) * SoundLines.edge(t, c.durMs, c.fadeInMs, c.fadeOutMs) }, posMs - clipStart,
                 onAdd = { at, level -> vm.change("Volume point") { TimelineEdits.addClipPoint(it, i, at, level) } },

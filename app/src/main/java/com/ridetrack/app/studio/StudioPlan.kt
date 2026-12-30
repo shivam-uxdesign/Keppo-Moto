@@ -598,8 +598,12 @@ data class TrackMix(
     val solo: TrackKind? = null,
     /** Music and engine dip while you talk. */
     val duck: Boolean = true,
-    /** Cuts wind rumble and engine drone under your voice. */
+    /** The old "Clean up my voice" (a low cut); read from older Reels and turned into [reelClean] ([ReelClean.upgrade]). */
     val cleanVoice: Boolean = false,
+    /** Clean for the whole Reel, on for new Reels ([ReelClean]); its strength on the voice and on the engine, 0..1. */
+    val reelClean: Boolean = true,
+    val voiceClean: Float = 1f,
+    val engineClean: Float = 1f,
 ) {
     fun volume(k: TrackKind): Float = volumes[k] ?: 1f
 

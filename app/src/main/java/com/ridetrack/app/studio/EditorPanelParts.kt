@@ -229,7 +229,7 @@ internal fun pickerOrder(vibe: Vibe): List<TransitionKind> {
 
 /** Size, frame rate and quality of the made video, with how big the file will be. */
 @Composable
-internal fun QualityPicker(q: Quality, totalMs: Long, choices: Pair<Boolean, Boolean>, onPick: (Quality) -> Unit) {
+internal fun QualityPicker(q: Quality, totalMs: Long, choices: Pair<Boolean, Boolean>, onPick: (Quality) -> Unit, loudness: Boolean? = null, onLoudness: (Boolean) -> Unit = {}) {
     @Composable
     fun Group(title: String, note: String?, content: @Composable () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -261,6 +261,14 @@ internal fun QualityPicker(q: Quality, totalMs: Long, choices: Pair<Boolean, Boo
             Pick("Recommended", q.level == 1) { onPick(q.copy(level = 1)) }
             Pick("Best", q.level == 2) { onPick(q.copy(level = 2)) }
         }
+        if (loudness != null) Group("Sound", null) {
+            Pick("Ready for Reels", loudness) { onLoudness(true) }
+            Pick("As mixed", !loudness) { onLoudness(false) }
+        }
+        if (loudness != null) Text(
+            if (loudness) "The whole Reel at −14 LUFS, as Instagram plays it, with a limiter so nothing clips." else "The sound as you mixed it, its level unchanged.",
+            style = RtType.caption, color = RtColors.TextTertiary,
+        )
         val spec = Exports.withQuality(OutputSpec(), q)
         Text(
             "${Exports.sizeLabel(Exports.sizeBytes(spec, totalMs))} for ${com.ridetrack.app.ui.format.Format.clock(totalMs)} · 9:16 for Reels, Shorts and Stories",

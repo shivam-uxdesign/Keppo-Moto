@@ -126,7 +126,7 @@ object Styles {
      * sound. [newId] names new stickers.
      */
     fun apply(plan: StudioPlan, s: StudioStyle, newId: () -> String): StudioPlan {
-        var p = plan.copy(vibe = s.base, captionLook = s.captions.copy(english = s.captions.english || plan.captionLook.english), mix = plan.mix.copy(duck = s.duck, cleanVoice = s.cleanVoice), offerBehind = s.titleBehind)
+        var p = plan.copy(vibe = s.base, captionLook = s.captions.copy(english = s.captions.english || plan.captionLook.english), mix = plan.mix.copy(duck = s.duck, reelClean = plan.mix.reelClean || s.cleanVoice), offerBehind = s.titleBehind)
         // Text presets onto the timeline's text.
         p = p.copy(texts = p.texts.map { it.copy(look = s.textLook, color = s.textColor, animIn = s.textIn, animOut = s.textOut, font = s.textFont, size = s.textSize, y = s.textY ?: it.y) })
         // Pace: riding shots (no words) longer or shorter, within their clip.
@@ -167,7 +167,7 @@ object Styles {
             transition = common, everyCut = clips.size > 2 && transitions.size == clips.size - 1 && transitions.all { it == common },
             punchIn = clips.any { c -> c.frame.size >= 3 && c.frame.any { it.zoom > 1.05f } },
             color = clips.map { it.color }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: ClipColor(),
-            duck = plan.mix.duck, cleanVoice = plan.mix.cleanVoice, brand = o.brand, accent = o.accent,
+            duck = plan.mix.duck, cleanVoice = plan.mix.reelClean, brand = o.brand, accent = o.accent,
         )
     }
 

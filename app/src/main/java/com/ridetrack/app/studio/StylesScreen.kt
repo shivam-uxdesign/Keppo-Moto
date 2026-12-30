@@ -606,7 +606,7 @@ internal fun StyleEditor(start: StudioStyle, frame: Bitmap?, onSaved: (StudioSty
                     }
                     StylePart.SOUND -> {
                         Toggle("Music and engine dip while I talk", st.duck) { st = st.copy(duck = it) }
-                        Toggle("Clean up my voice", st.cleanVoice) { st = st.copy(cleanVoice = it) }
+                        Toggle("Clean the sound", st.cleanVoice) { st = st.copy(cleanVoice = it) }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

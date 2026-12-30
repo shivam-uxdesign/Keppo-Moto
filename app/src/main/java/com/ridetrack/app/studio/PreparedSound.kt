@@ -158,7 +158,7 @@ object PreparedSound {
         val files = folder.listFiles { f -> f.extension == "flac" }?.sortedBy { it.name }.orEmpty()
         for (f in files) {
             val start = f.nameWithoutExtension.toLongOrNull() ?: continue
-            val (fr, chans, total) = flacInfo(f) ?: continue
+            val (fr, chans, total) = com.ridetrack.app.moments.LosslessFiles.info(f) ?: continue
             if (fr != rate || chans <= channel) continue
             val end = if (total > 0) start + total * 1000 / fr else Long.MAX_VALUE
             if (end < wantFrom || start > wantTo) continue
@@ -174,16 +174,6 @@ object PreparedSound {
         }
         null
     }.onFailure { Log.w(TAG, "lossless copy not used", it) }.getOrNull()
-
-    /** A FLAC file's (rate, channels, total frames; 0 = not known) from its STREAMINFO. */
-    private fun flacInfo(f: File): Triple<Int, Int, Long>? = runCatching {
-        val b = ByteArray(26)
-        java.io.FileInputStream(f).use { if (it.read(b) != 26) return null }
-        if (String(b, 0, 4, Charsets.US_ASCII) != "fLaC") return null
-        var v = 0L
-        for (k in 18 until 26) v = (v shl 8) or (b[k].toLong() and 0xFF)
-        Triple((v ushr 44).toInt(), ((v ushr 41) and 7).toInt() + 1, v and 0xF_FFFF_FFFFL)
-    }.getOrNull()
 
     /** [x]'s voice alone (at [rate]), through the model at 48 kHz; null if the model can't load. */
     private fun voice(context: Context, x: FloatArray, rate: Int, progress: (Float) -> Unit): FloatArray? = runCatching {

@@ -39,7 +39,7 @@ data class SoundShape(
     val voiceFx: SoundFx? = null,
     val musicFx: SoundFx? = null,
     /** The whole Reel's loudness made ready for Reels (−14 LUFS), with a limiter so it never distorts. */
-    val loudness: Boolean = false,
+    val loudness: Boolean = true,
 ) {
     val empty: Boolean get() = this == SoundShape()
 }
@@ -186,7 +186,7 @@ object SoundLines {
         if (s.musicOff) put("musicOff", true)
         s.voiceFx?.let { put("voiceFx", SoundFxJson.write(it)) }
         s.musicFx?.let { put("musicFx", SoundFxJson.write(it)) }
-        if (s.loudness) put("loudness", true)
+        put("loudness", s.loudness)
         if (s.takes.isNotEmpty()) put("takes", JSONObject().apply {
             s.takes.forEach { (f, t) -> put(f, JSONObject().put("level", t.level.toDouble()).put("in", t.fadeInMs).put("out", t.fadeOutMs).put("curve", points(t.curve)).put("deleted", t.deleted)) }
         })
@@ -215,7 +215,7 @@ object SoundLines {
             musicOff = o.optBoolean("musicOff"),
             voiceFx = SoundFxJson.read(o.optJSONObject("voiceFx")),
             musicFx = SoundFxJson.read(o.optJSONObject("musicFx")),
-            loudness = o.optBoolean("loudness"),
+            loudness = o.optBoolean("loudness", false),
             takes = o.optJSONObject("takes")?.let { m ->
                 m.keys().asSequence().associateWith { f ->
                     m.getJSONObject(f).let { t -> TakeSound(t.optDouble("level", 1.0).toFloat(), t.optLong("in"), t.optLong("out"), readPoints(t.optJSONArray("curve")), t.optBoolean("deleted")) }

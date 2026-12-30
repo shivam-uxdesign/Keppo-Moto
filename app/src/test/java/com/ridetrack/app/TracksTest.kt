@@ -175,7 +175,7 @@ class TracksTest {
         plan = TrackEdits.detach(plan, 1, "d")
         plan = TrackEdits.addVolumePoint(plan, "d", 300, 0.8f)
         plan = TrackEdits.mute(TrackEdits.trackVolume(plan, TrackKind.MUSIC, 0.3f), TrackKind.ENGINE)
-        plan = TrackEdits.cleanVoice(plan, true)
+        plan = plan.copy(mix = plan.mix.copy(reelClean = true, voiceClean = 0.4f, engineClean = 0.7f))
         plan = TrackEdits.addMarker(plan, 2_500, "m1")
         plan = TrackEdits.addSound(plan, "s1", "Song", "content://song", 60_000, 500)
         val p = ReelProject(

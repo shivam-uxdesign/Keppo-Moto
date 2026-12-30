@@ -810,6 +810,7 @@ class MomentRecorder(
                 voiceTrees = if (settings.voice) voiceTrees else null,
                 speedKmh = { hub.speedKmh },
                 onPcm = tape::add,
+                onDropout = hub::reportDropout,
                 source = if (untouchedNow && untouchedOk) android.media.MediaRecorder.AudioSource.UNPROCESSED else null,
                 onTrace = if (trace != null) hub::reportTrace else null,
                 onSoundLost = { us -> log.log("mic sound lost: ${"%.1f".format(java.util.Locale.US, us / 1_000_000.0)} s in the last 10 s (the app fell behind; recordings have a hole there)") },

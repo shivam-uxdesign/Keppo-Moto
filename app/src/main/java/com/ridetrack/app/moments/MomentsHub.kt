@@ -273,6 +273,27 @@ class MomentsHub {
     /** The rider pressed Undo: they know their mics, so no more checks this ride. */
     @Volatile private var rolesDecided = false
 
+    private val dropouts = ArrayDeque<Long>()
+    @Volatile private var dropoutShownAt = 0L
+    private val _micDropping = MutableStateFlow(false)
+    /** The helmet mic's wireless link kept dropping: a note on the HUD for a few seconds (at most every 5 min). */
+    val micDropping: StateFlow<Boolean> = _micDropping.asStateFlow()
+
+    /** A wireless dropout on the helmet mic at [timeMillis]: three in a minute show the note. */
+    fun reportDropout(timeMillis: Long) = synchronized(dropouts) {
+        dropouts.addLast(timeMillis)
+        while (dropouts.isNotEmpty() && timeMillis - dropouts.first() > DROPOUT_WINDOW_MILLIS) dropouts.removeFirst()
+        if (dropouts.size >= DROPOUTS_FOR_NOTE && timeMillis - dropoutShownAt >= DROPOUT_NOTE_EVERY_MILLIS) {
+            dropoutShownAt = timeMillis
+            dropouts.clear()
+            _micDropping.value = true
+            log("mic signal dropping: $DROPOUTS_FOR_NOTE+ wireless dropouts in a minute on the helmet mic (note on the HUD: move the receiver)")
+        }
+    }
+
+    /** The note's time is up, or the rider tapped it. */
+    fun dismissDropping() { _micDropping.value = false }
+
     private val _micSwapBanner = MutableStateFlow(false)
     /** The app swapped the mics: the pop-up says so, with Undo, until the rider taps Undo or OK. */
     val micSwapBanner: StateFlow<Boolean> = _micSwapBanner.asStateFlow()
@@ -490,6 +511,9 @@ class MomentsHub {
     private var clipStart: Long? = null
 
     private companion object {
+        private const val DROPOUT_WINDOW_MILLIS = 60_000L
+        private const val DROPOUTS_FOR_NOTE = 3
+        private const val DROPOUT_NOTE_EVERY_MILLIS = 5 * 60_000L
         /** ~5 s of chunks: more than a tick ever needs. */
         const val MAX_LEVELS = 120
     }
