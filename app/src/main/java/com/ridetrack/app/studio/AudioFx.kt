@@ -38,6 +38,9 @@ enum class EqPreset(val label: String, val gains: List<Float>) {
  * so trims, speed, splits and slips keep it.
  */
 data class SoundFx(
+    /** Clean: the mic's own recipe ([CleanSound]), [clean] 0..1 of it; Noise and Voice wait while it's on. */
+    val cleanOn: Boolean = false,
+    val clean: Float = 1f,
     /** Noise: a noise print taken off, [noise] 0..1. [learnFrom]..[learnTo]: the quiet stretch it learnt from (file ms); null = the quietest part. */
     val noiseOn: Boolean = false,
     val noise: Float = 0.6f,
@@ -63,10 +66,10 @@ data class SoundFx(
     val fixes: List<FixBox> = emptyList(),
 ) {
     /** Something changes the sound. */
-    val active: Boolean get() = noiseOn || (windOn && (lowCutHz > 0 || gust > 0f)) || voiceOn || (eqOn && eq.any { it != 0f }) || (evenOn && even > 0f) || (deEssOn && deEss > 0f) || fixes.any { it.mode != FixMode.KEEP }
+    val active: Boolean get() = cleanOn || noiseOn || (windOn && (lowCutHz > 0 || gust > 0f)) || voiceOn || (eqOn && eq.any { it != 0f }) || (evenOn && even > 0f) || (deEssOn && deEss > 0f) || fixes.any { it.mode != FixMode.KEEP }
 
     /** Needs the prepared copy (worked out once per recording): noise, voice and fixes. */
-    val prepared: Boolean get() = noiseOn || voiceOn || fixes.any { it.mode != FixMode.KEEP }
+    val prepared: Boolean get() = cleanOn || noiseOn || voiceOn || fixes.any { it.mode != FixMode.KEEP }
 
     /** What the prepared copy depends on (its cache key): the fixes and the noise print's stretch. */
     val preparedKey: String get() = buildString {
@@ -75,12 +78,13 @@ data class SoundFx(
     }
 
     /** Every row off, its settings kept. */
-    fun allOff() = copy(noiseOn = false, windOn = false, voiceOn = false, eqOn = false, evenOn = false, deEssOn = false, fixes = fixes.map { it.copy(mode = FixMode.KEEP) })
+    fun allOff() = copy(cleanOn = false, noiseOn = false, windOn = false, voiceOn = false, eqOn = false, evenOn = false, deEssOn = false, fixes = fixes.map { it.copy(mode = FixMode.KEEP) })
 }
 
 /** Audio FX ↔ JSON, and copying it to every clip. Pure, unit-tested. */
 object SoundFxJson {
     fun write(f: SoundFx): JSONObject = JSONObject()
+        .put("cleanOn", f.cleanOn).put("clean", f.clean.toDouble())
         .put("noiseOn", f.noiseOn).put("noise", f.noise.toDouble())
         .apply { f.learnFrom?.let { put("learnFrom", it) }; f.learnTo?.let { put("learnTo", it) } }
         .put("windOn", f.windOn).put("lowCut", f.lowCutHz).put("gust", f.gust.toDouble())
@@ -95,6 +99,7 @@ object SoundFxJson {
     fun read(o: JSONObject?): SoundFx? = o?.let {
         runCatching {
             SoundFx(
+                cleanOn = o.optBoolean("cleanOn"), clean = o.optDouble("clean", 1.0).toFloat().coerceIn(0f, 1f),
                 noiseOn = o.optBoolean("noiseOn"), noise = o.optDouble("noise", 0.6).toFloat().coerceIn(0f, 1f),
                 learnFrom = if (o.has("learnFrom")) o.optLong("learnFrom") else null,
                 learnTo = if (o.has("learnTo")) o.optLong("learnTo") else null,

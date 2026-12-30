@@ -175,7 +175,7 @@ internal fun AudioFxTab(target: SoundTarget?, vm: StudioViewModel, s: StudioStat
 
         // Noise, voice and fixes worked out in the background.
         var working by remember { mutableStateOf<Float?>(null) }
-        LaunchedEffect(target, fx.noiseOn, fx.voiceOn, fx.preparedKey, plan.segments.size) {
+        LaunchedEffect(target, fx.cleanOn, fx.noiseOn, fx.voiceOn, fx.preparedKey, plan.segments.size) {
             if (!fx.prepared) { working = null; return@LaunchedEffect }
             delay(500)
             working = 0f
@@ -184,7 +184,7 @@ internal fun AudioFxTab(target: SoundTarget?, vm: StudioViewModel, s: StudioStat
             if (did) vm.refreshPreview()
         }
         working?.let { p ->
-            Text("Working out noise, voice and fixes… ${(p * 100).roundToInt()}% (the voice takes longest)", style = RtType.caption, color = RtColors.TextSecondary)
+            Text("Working out ${if (fx.cleanOn) "Clean" else "noise, voice and fixes"}… ${(p * 100).roundToInt()}% (the voice takes longest)", style = RtType.caption, color = RtColors.TextSecondary)
         }
 
         // Hold to compare, and the meter.
@@ -201,6 +201,21 @@ internal fun AudioFxTab(target: SoundTarget?, vm: StudioViewModel, s: StudioStat
         if (over > 0) Text("Distorted in the recording in $over place${if (over > 1) "s" else ""} (the mic overloaded). Even out and a lower level soften it; it can't be fully undone.", style = RtType.caption, color = RtColors.Error)
         if (target is SoundTarget.Take) Text("Voice-over FX are for every take.", style = RtType.caption, color = RtColors.TextTertiary)
 
+        if (!music) {
+            // One switch per mic, its recipe measured on real rides (CleanSound).
+            val engineSound = spot?.uri?.let(PreparedSound::isEngine) == true
+            FxRow(
+                "Clean",
+                if (engineSound) "Wind rumble and your voice taken out of the engine sound" else "Your voice clear: wind and engine taken down, dropouts smoothed",
+                fx.cleanOn, { on -> set(if (on) "Clean on" else "Clean off") { it.copy(cleanOn = on) } },
+            ) {
+                FxSlider("Amount", "${(fx.clean * 100).roundToInt()}%", fx.clean, 0f..1f, 0.05f, { v -> drag { it.copy(clean = v) } }, end)
+                Text(
+                    "From the lossless copy of both mics when this video has one. Noise and Voice ↔ Background wait while Clean is on.",
+                    style = RtType.caption, color = RtColors.TextTertiary,
+                )
+            }
+        }
         if (!music) {
             FxRow("Noise", "A steady hiss or hum taken off", fx.noiseOn, { on -> set(if (on) "Noise on" else "Noise off") { it.copy(noiseOn = on) } }) {
                 FxSlider("Amount", "${(fx.noise * 100).roundToInt()}%", fx.noise, 0f..1f, 0.05f, { v -> drag { it.copy(noise = v) } }, end)

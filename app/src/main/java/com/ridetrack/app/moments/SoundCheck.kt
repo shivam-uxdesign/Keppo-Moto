@@ -24,10 +24,12 @@ data class SoundCheck(val startMillis: Long, val voice: MicReport?, val engine: 
         private fun mic(r: MicReport) = JSONObject()
             .put("peak", r.peakDbfs.toDouble()).put("avg", r.averageDbfs.toDouble()).put("samples", r.samples)
             .put("full", r.atFullScale).put("events", r.clippingEvents).put("perSecond", JSONArray(r.eventsPerSecond))
+            .put("dropouts", r.dropouts).put("dropoutMs", r.dropoutMs).put("hot", r.hotSeconds).put("seconds", r.seconds)
 
         private fun report(o: JSONObject) = MicReport(
             o.optDouble("peak").toFloat(), o.optDouble("avg").toFloat(), o.optInt("samples"), o.optInt("full"), o.optInt("events"),
             o.optJSONArray("perSecond")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty(),
+            o.optInt("dropouts"), o.optInt("dropoutMs"), o.optInt("hot"), o.optInt("seconds"),
         )
     }
 }

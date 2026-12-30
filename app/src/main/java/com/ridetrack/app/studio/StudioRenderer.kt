@@ -342,7 +342,7 @@ class StudioRenderer(private val context: Context) {
             val music = EditedMediaItem.Builder(MediaItem.fromUri(uri))
                 .setRemoveVideo(true)
                 // The song fades in and out at the ends, and dips while the rider talks.
-                .setEffects(Effects(listOfNotNull(shape.musicFx?.takeIf { it.active }?.let { FxProcessor(it.copy(noiseOn = false, voiceOn = false, fixes = emptyList()), null, 0) }) + GainProcessor { us -> MUSIC_LEVEL * g * duck(us) * fade(us / 1000, total) * line(TrackKind.MUSIC, us / 1000) * VolumeCurve.at(shape.musicLine, us / 1000) }, emptyList()))
+                .setEffects(Effects(listOfNotNull(shape.musicFx?.takeIf { it.active }?.let { FxProcessor(it.copy(cleanOn = false, noiseOn = false, voiceOn = false, fixes = emptyList()), null, 0) }) + GainProcessor { us -> MUSIC_LEVEL * g * duck(us) * fade(us / 1000, total) * line(TrackKind.MUSIC, us / 1000) * VolumeCurve.at(shape.musicLine, us / 1000) }, emptyList()))
                 .build()
             sequences += EditedMediaItemSequence(listOf(music), true)
         }

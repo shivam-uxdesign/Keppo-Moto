@@ -26,15 +26,23 @@ object PreparedSound {
     private const val TAG = "PreparedSound"
     /** The part of a recording worked out: its used part, out to whole 5 s steps (small trims don't redo it). */
     private const val STEP_MS = 5_000L
+    /** Clean's recipe, in its cache name: a new recipe works the sound out again. */
+    private const val CLEAN_RECIPE = "clean-v1"
+    /** How far before a video's name time its look-back can start, and after it its first frame. */
+    private const val LOOK_BACK_MS = 60_000L
+    private const val LOOK_AHEAD_MS = 15_000L
+    /** Longer stretches use the track (decoding a long lossless window takes too much memory). */
+    private const val MAX_LOSSLESS_S = 600
 
     /** One recording's prepared parts, 16-bit mono at its own rate from [startMs] (file time). */
-    class Data(val rate: Int, val startMs: Long, private val dry: ShortBuffer, private val clean: ShortBuffer?, private val voice: ShortBuffer?) {
+    class Data(val rate: Int, val startMs: Long, private val dry: ShortBuffer, private val clean: ShortBuffer?, private val voice: ShortBuffer?, private val tidy: ShortBuffer? = null) {
         val frames: Int = dry.limit()
 
         /** The sound at [i] (frames from [startMs]) as [fx]'s amounts mix it. */
         fun mono(fx: SoundFx, i: Int): Float {
             if (i < 0 || i >= frames) return 0f
             val d = dry.get(i) / 32768f
+            if (fx.cleanOn && tidy != null) return d + (tidy.get(i) / 32768f - d) * fx.clean
             val base = if (fx.noiseOn && clean != null) d + (clean.get(i) / 32768f - d) * fx.noise else d
             if (!fx.voiceOn || voice == null) return base
             val v = voice.get(i) / 32768f
@@ -42,7 +50,7 @@ object PreparedSound {
         }
 
         /** Ready for everything [fx] asks of it. */
-        fun covers(fx: SoundFx) = (!fx.noiseOn || clean != null) && (!fx.voiceOn || voice != null)
+        fun covers(fx: SoundFx) = (!fx.noiseOn || clean != null) && (!fx.voiceOn || voice != null) && (!fx.cleanOn || tidy != null)
     }
 
     /** The part of a recording to work out for a sound using [fromMs]..[toMs] of it. */
@@ -54,23 +62,24 @@ object PreparedSound {
     private fun hash(vararg parts: Any?): String =
         MessageDigest.getInstance("SHA-1").digest(parts.joinToString("|").toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
 
-    private fun names(uri: Uri, fromMs: Long, toMs: Long, fx: SoundFx): Triple<String, String, String> {
+    private fun names(uri: Uri, fromMs: Long, toMs: Long, fx: SoundFx): List<String> {
         val fixes = fx.copy(learnFrom = null, learnTo = null).preparedKey
         // A file made again under the same name (the voice-over) is a new recording.
         val stamp = uri.takeIf { it.scheme == "file" }?.path?.let(::File)?.let { "${it.length()}@${it.lastModified()}" }
         val dry = hash(uri, stamp, fromMs, toMs, fixes)
-        return Triple(dry, hash(dry, fx.learnFrom, fx.learnTo), hash(dry, "voice"))
+        return listOf(dry, hash(dry, fx.learnFrom, fx.learnTo), hash(dry, "voice"), hash(dry, CLEAN_RECIPE))
     }
 
     /** What's already worked out (no work); null when the dry part isn't. */
     fun cached(context: Context, uri: Uri, fromMs: Long, toMs: Long, fx: SoundFx): Data? {
         if (!fx.prepared) return null
-        val (d, c, v) = names(uri, fromMs, toMs, fx)
+        val (d, c, v, t) = names(uri, fromMs, toMs, fx)
         val meta = File(dir(context), "$d.meta").takeIf { it.isFile }?.readText()?.split(',') ?: return null
         val rate = meta.getOrNull(0)?.toIntOrNull() ?: return null
         val start = meta.getOrNull(1)?.toLongOrNull() ?: return null
         val dry = map(File(dir(context), "$d.pcm")) ?: return null
-        return Data(rate, start, dry, if (fx.noiseOn) map(File(dir(context), "$c.pcm")) else null, if (fx.voiceOn) map(File(dir(context), "$v.pcm")) else null)
+        return Data(rate, start, dry, if (fx.noiseOn) map(File(dir(context), "$c.pcm")) else null, if (fx.voiceOn) map(File(dir(context), "$v.pcm")) else null,
+            if (fx.cleanOn) map(File(dir(context), "$t.pcm")) else null)
     }
 
     /**
@@ -79,7 +88,7 @@ object PreparedSound {
      */
     fun make(context: Context, uri: Uri, fromMs: Long, toMs: Long, fx: SoundFx, progress: (Float) -> Unit = {}): Data? {
         if (!fx.prepared) return null
-        val (d, c, v) = names(uri, fromMs, toMs, fx)
+        val (d, c, v, t) = names(uri, fromMs, toMs, fx)
         val dir = dir(context)
         cached(context, uri, fromMs, toMs, fx)?.takeIf { it.covers(fx) }?.let { return it }
         var dryPcm: FloatArray? = null
@@ -103,14 +112,78 @@ object PreparedSound {
             write(File(dir, "$c.pcm"), Spectral.denoise(x, r, fromMs, fx.learnFrom, fx.learnTo))
         }
         progress(0.2f)
+        // The voice and Clean each run the voice model: the bar shares out between them.
+        val split = if (fx.voiceOn && fx.cleanOn) 0.6f else 1f
         if (fx.voiceOn && !File(dir, "$v.pcm").isFile) {
             val (x, r) = dry()
-            val voice = voice(context, x, r) { p -> progress(0.2f + 0.8f * p) }
+            val voice = voice(context, x, r) { p -> progress(0.2f + (split - 0.2f) * p) }
             if (voice != null) write(File(dir, "$v.pcm"), voice)
+        }
+        if (fx.cleanOn && !File(dir, "$t.pcm").isFile) {
+            val (x, r) = dry()
+            val engine = isEngine(uri)
+            // From the lossless copy when it lines up exactly, else the track as it is; fixes on it as on the track.
+            val src = lossless(context, uri, fromMs, x, r, engine)?.let { Spectral.fix(it, r, fromMs, fx.fixes) } ?: x
+            val (filled, _) = GapRepair.fill(src, r)
+            val cut = CleanSound.lowCut(filled, r, if (engine) CleanSound.ENGINE_LOW_CUT_HZ else CleanSound.VOICE_LOW_CUT_HZ)
+            val from = if (split < 1f) split else 0.2f
+            val voice = voice(context, cut, r) { p -> progress(from + (1f - from) * p) }
+            if (voice != null) write(File(dir, "$t.pcm"), if (engine) CleanSound.engineMix(cut, voice) else CleanSound.voiceMix(cut, voice))
         }
         progress(1f)
         return cached(context, uri, fromMs, toMs, fx)
     }
+
+    /** The engine mic's own track (`<clip>.engine.m4a`), not a clip's voice. */
+    fun isEngine(uri: Uri): Boolean = uri.path?.endsWith(".engine.m4a") == true
+
+    /**
+     * The same stretch as [x] (the decoded track, [fromMs] into [uri], at [rate]) from the lossless
+     * copy beside it (`sound/<wall ms>.flac`: the helmet mic first, the engine mic second), when it
+     * lines up to the sample at both ends; null otherwise (an older recording, a pause or a join
+     * inside, a different rate), and Clean uses the track.
+     */
+    private fun lossless(context: Context, uri: Uri, fromMs: Long, x: FloatArray, rate: Int, engine: Boolean): FloatArray? = runCatching {
+        val file = uri.path?.takeIf { uri.scheme == "file" }?.let(::File) ?: return null
+        val folder = File(file.parentFile, "sound").takeIf { it.isDirectory } ?: return null
+        if (x.size < rate * 3 || x.size > rate * MAX_LOSSLESS_S) return null
+        // Videos and clips are named by the wall ms they were asked for; their look-back starts before it.
+        val named = Regex("-(\\d{12,})-").find(file.name)?.groupValues?.get(1)?.toLongOrNull() ?: return null
+        val lenMs = x.size * 1000L / rate
+        val wantFrom = named - LOOK_BACK_MS + fromMs
+        val wantTo = named + LOOK_AHEAD_MS + fromMs + lenMs
+        val head = x.copyOf(rate * 2)
+        val tail = x.copyOfRange(x.size - rate * 2, x.size)
+        val channel = if (engine) 1 else 0
+        val files = folder.listFiles { f -> f.extension == "flac" }?.sortedBy { it.name }.orEmpty()
+        for (f in files) {
+            val start = f.nameWithoutExtension.toLongOrNull() ?: continue
+            val (fr, chans, total) = flacInfo(f) ?: continue
+            if (fr != rate || chans <= channel) continue
+            val end = if (total > 0) start + total * 1000 / fr else Long.MAX_VALUE
+            if (end < wantFrom || start > wantTo) continue
+            val a = (wantFrom - start).coerceAtLeast(0)
+            val b = (wantTo - start).coerceAtMost(end - start)
+            val (y, yr) = decode(context, Uri.fromFile(f), a, b, channel) ?: continue
+            if (yr != rate) continue
+            val o = LosslessMatch.offset(head, y) ?: continue
+            if (o + x.size > y.size) continue
+            if (LosslessMatch.likeness(tail, y, o + x.size - tail.size) < LosslessMatch.MIN_LIKENESS) continue
+            Log.i(TAG, "Clean from the lossless copy: ${f.name} +${a + o * 1000L / rate} ms")
+            return y.copyOfRange(o, o + x.size)
+        }
+        null
+    }.onFailure { Log.w(TAG, "lossless copy not used", it) }.getOrNull()
+
+    /** A FLAC file's (rate, channels, total frames; 0 = not known) from its STREAMINFO. */
+    private fun flacInfo(f: File): Triple<Int, Int, Long>? = runCatching {
+        val b = ByteArray(26)
+        java.io.FileInputStream(f).use { if (it.read(b) != 26) return null }
+        if (String(b, 0, 4, Charsets.US_ASCII) != "fLaC") return null
+        var v = 0L
+        for (k in 18 until 26) v = (v shl 8) or (b[k].toLong() and 0xFF)
+        Triple((v ushr 44).toInt(), ((v ushr 41) and 7).toInt() + 1, v and 0xF_FFFF_FFFFL)
+    }.getOrNull()
 
     /** [x]'s voice alone (at [rate]), through the model at 48 kHz; null if the model can't load. */
     private fun voice(context: Context, x: FloatArray, rate: Int, progress: (Float) -> Unit): FloatArray? = runCatching {
@@ -148,8 +221,8 @@ object PreparedSound {
         java.io.RandomAccessFile(f, "r").use { raf -> raf.channel.map(FileChannel.MapMode.READ_ONLY, 0, raf.length()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer() }
     }.getOrNull()
 
-    /** [uri]'s first sound track, mono at its own rate, from [fromMs] to [toMs]. */
-    fun decode(context: Context, uri: Uri, fromMs: Long, toMs: Long): Pair<FloatArray, Int>? {
+    /** [uri]'s first sound track, mono at its own rate (its [channel] alone, or all mixed), from [fromMs] to [toMs]. */
+    fun decode(context: Context, uri: Uri, fromMs: Long, toMs: Long, channel: Int? = null): Pair<FloatArray, Int>? {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -188,10 +261,14 @@ object PreparedSound {
                         val us = info.presentationTimeUs + k * 1_000_000L / rate
                         if (us < fromMs * 1000) continue
                         if (us >= toMs * 1000) break
-                        var s = 0
-                        for (q in 0 until ch) s += sb.get(k * ch + q)
                         if (n == out.size) out = out.copyOf(out.size * 2)
-                        out[n++] = s / ch / 32768f
+                        if (channel != null && channel < ch) {
+                            out[n++] = sb.get(k * ch + channel) / 32768f
+                        } else {
+                            var s = 0
+                            for (q in 0 until ch) s += sb.get(k * ch + q)
+                            out[n++] = s / ch / 32768f
+                        }
                     }
                     c.releaseOutputBuffer(o, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break

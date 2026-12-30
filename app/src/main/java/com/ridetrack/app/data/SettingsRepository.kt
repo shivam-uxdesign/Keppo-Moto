@@ -106,7 +106,7 @@ data class MomentSettings(
     /** Automatic may pick a Bluetooth headset's mic; off = never, unless chosen by name. */
     val headsetMic: Boolean = false,
     /** How Android records the mic. */
-    val micMode: MicMode = MicMode.COMPARE,
+    val micMode: MicMode = MicMode.STANDARD,
     /** With two mics: a rev or exhaust pop on the engine mic films a moment. */
     val engineMoments: Boolean = true,
     /** Leans held through a bend ("Held lean · 15° for 4 s") shown on the ride and used by Studio. */
@@ -387,7 +387,7 @@ class SettingsRepository(private val context: Context) {
                 swapMics = p[Keys.momentsSwapMics] ?: false,
                 headsetMic = p[Keys.momentsHeadsetMic] ?: false,
                 engineMoments = p[Keys.momentsEngine] ?: true,
-                micMode = enumOf(p[Keys.momentsMicMode], MicMode.COMPARE),
+                micMode = enumOf(p[Keys.momentsMicMode], MicMode.STANDARD),
                 heldLean = p[Keys.momentsHeldLean] ?: true,
                 bothCameras = p[Keys.momentsBothCameras] ?: false,
             ),

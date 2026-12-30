@@ -93,6 +93,12 @@ class MomentRecorder(
     private val lossless = LosslessFiles(repo.dir(rideId), log::log)
     private val tape = com.ridetrack.telemetry.moments.LosslessTape(open = lossless::open)
 
+    /** The ride's wireless dropouts (both mics), their ms, and the helmet mic's seconds near full scale of all heard. */
+    private var rideDropouts = 0
+    private var rideDropoutMs = 0L
+    private var rideHot = 0
+    private var rideSeconds = 0
+
     /** The receiver started copying one mic while a video was filming: reopen once it ends, not mid-video. */
     @Volatile private var reopenAfterVideo = false
 
@@ -327,6 +333,8 @@ class MomentRecorder(
             micCheck?.cancel()
         }
         stopAudio()
+        log.log("sound this ride: $rideDropouts wireless dropout${if (rideDropouts == 1) "" else "s"} (${"%.1f".format(java.util.Locale.US, rideDropoutMs / 1000.0)} s), helmet mic within 3 dB of full scale in $rideHot of $rideSeconds s" +
+            if (rideSeconds >= 60 && rideHot * 10 >= rideSeconds) ": loud words are likely squashed by the transmitter's limiter, turn its gain down a step" else "")
         // The last held sound decided and written (bounded), off the main thread.
         withContext(Dispatchers.IO) { tape.close(); lossless.shutdown() }
         if (settings.voice) vad?.close()
@@ -1004,6 +1012,12 @@ class MomentRecorder(
         // A new mic starts its own check: a copy in progress ends here.
         if (twoMicLogged == TwoMicKind.MONO) oneMic.end(System.currentTimeMillis())
         twoMicLogged = null
+        audio?.let { enc ->
+            rideDropouts += enc.voiceLevels.totalDropouts + enc.engineLevels.totalDropouts
+            rideDropoutMs += enc.voiceLevels.totalDropoutMs + enc.engineLevels.totalDropoutMs
+            rideHot += enc.voiceLevels.totalHotSeconds
+            rideSeconds += enc.voiceLevels.totalSeconds
+        }
         audio?.release()
         audio = null
         audioMic = null
@@ -1043,7 +1057,8 @@ class MomentRecorder(
             val engine = enc.engineLevels.report(fromMillis, toMillis).takeIf { enc.recordingTwo }
             if (voice == null && engine == null) return
             SoundCheck.write(clip, SoundCheck(fromMillis, voice, engine))
-            log.log("sound check: voice " + (voice?.summary() ?: "none") + " | engine " + (engine?.summary() ?: "none"))
+            log.log("sound check: voice " + (voice?.summary() ?: "none") + " | engine " + (engine?.summary() ?: "none") +
+                if (voice != null && voice.seconds >= 5 && voice.hotSeconds * 3 >= voice.seconds) " · helmet mic often near full scale: turn the transmitter's gain down a step" else "")
         }.onFailure { log.error("sound check couldn't be written", it) }
     }
 
