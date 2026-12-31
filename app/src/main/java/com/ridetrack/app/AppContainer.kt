@@ -73,6 +73,8 @@ class AppContainer(context: Context) {
                 // Keywords to find each clip by: lean, speed runs, top speed, turns, time of day…
                 runCatching { com.ridetrack.app.moments.KeywordTagger.tagRide(this@AppContainer, id) }
                     .onFailure { errors.warn("Moments", "Couldn't add keywords to the clips", it) }
+                // Each video's sound cleaned and mixed now, so it opens ready.
+                runCatching { com.ridetrack.app.studio.SoundPrepWorker.schedule(appContext, id) }
                 transcribeSoon()
                 // Storyboard templates with empty shots get the new ride's best matches.
                 runCatching { com.ridetrack.app.studio.storyboard.TemplateFill.suggestOpen(this@AppContainer) }

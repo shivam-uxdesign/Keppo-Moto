@@ -28,6 +28,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,6 +140,7 @@ private fun PopupPill(label: String, onClick: () -> Unit, modifier: Modifier = M
 }
 
 /** The clip, with sound, started where the replay is and running with it; cropped to the square card. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun PopupClip(moment: Moment, startAtMs: Long, playing: Boolean) {
     val context = LocalContext.current
@@ -149,6 +153,23 @@ private fun PopupClip(moment: Moment, startAtMs: Long, playing: Boolean) {
     }
     DisposableEffect(player) { onDispose { player.release() } }
     LaunchedEffect(player, playing) { player.playWhenReady = playing }
+    // Its cleaned sound when it's ready (made after the ride), so it sounds as it does everywhere else.
+    var mix by remember(moment.id) { mutableStateOf<java.io.File?>(null) }
+    LaunchedEffect(moment.id) {
+        mix = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.ridetrack.app.studio.MomentSoundMix.cached(context, moment.file, moment.engineFile.takeIf { it.isFile }, com.ridetrack.app.studio.MomentSoundDefaults.of(context, moment.file)) }.getOrNull()
+        }
+    }
+    val mixPlayer = com.ridetrack.app.ui.moments.rememberMixPlayer(player, mix)
+    LaunchedEffect(mix) {
+        val sync = com.ridetrack.app.moments.EngineTrackSync()
+        player.volume = if (mix == null) 1f else 0f
+        mixPlayer.volume = if (mix == null) 0f else 1f
+        while (mix != null) {
+            sync.keepInStep(player, mixPlayer, player.currentPosition)
+            kotlinx.coroutines.delay(50)
+        }
+    }
     AndroidView(
         factory = { ctx -> LayoutInflater.from(ctx).inflate(R.layout.moment_popup_player, null) as PlayerView },
         update = { it.player = player },

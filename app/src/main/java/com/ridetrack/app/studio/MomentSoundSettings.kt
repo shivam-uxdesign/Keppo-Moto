@@ -42,6 +42,9 @@ data class MomentSoundSettings(
     /** Each mic's own rows (wind, EQ, even out, soften S, fixes). Clean is set from [clean], not here. */
     val voiceFx: SoundFx = VOICE_FX,
     val engineFx: SoundFx = SoundFx(),
+    /** Each mic's volume line over the clip (clip ms; empty = steady), as Studio's. */
+    val voiceLine: List<VolumePoint> = emptyList(),
+    val engineLine: List<VolumePoint> = emptyList(),
 ) {
     /** The voice as it plays: these rows with Clean at its strength. */
     val voicePlay: SoundFx get() = voiceFx.copy(cleanOn = clean, clean = strength.amount, noiseOn = false, voiceOn = false, cleanSkip = false)
@@ -60,6 +63,54 @@ data class MomentSoundSettings(
     }
 }
 
+/**
+ * A sound style: the top of the Sound panel, and what new videos start with (You › Settings ›
+ * Sound). Each sets the clean, the two mics' levels and how far the engine dips while you talk;
+ * the rows below stay as they were.
+ */
+enum class SoundStyle(val label: String, val blurb: String) {
+    BALANCED("Balanced", "Crisp voice over the engine"),
+    VOICE("Voice first", "Engine low, most cleaning"),
+    ENGINE("Engine forward", "Exhaust up, voice still clear"),
+    RECORDED("As recorded", "No cleaning, mics as they were");
+
+    fun apply(s: MomentSoundSettings): MomentSoundSettings = when (this) {
+        BALANCED -> s.copy(clean = true, strength = CleanStrength.NORMAL, voice = 1f, engine = MomentSoundSettings.ENGINE_LEVEL, duck = true, duckDb = -6f)
+        VOICE -> s.copy(clean = true, strength = CleanStrength.STRONG, voice = 1f, engine = 0.2f, duck = true, duckDb = -12f)
+        ENGINE -> s.copy(clean = true, strength = CleanStrength.NORMAL, voice = 1f, engine = 0.7f, duck = true, duckDb = -3f)
+        RECORDED -> s.copy(clean = false, voice = 1f, engine = MomentSoundSettings.ENGINE_LEVEL, duck = false)
+    }
+
+    companion object {
+        /** The style [s] is set to; null when it's been changed from all of them ("Custom"). */
+        fun of(s: MomentSoundSettings): SoundStyle? = entries.firstOrNull { it.apply(s) == s }
+    }
+}
+
+/**
+ * What a video's sound starts as before its own Sound is set: the rider's pick on You › Settings ›
+ * Sound (`sound-default.json` in the app's files), else [MomentSoundSettings]' defaults.
+ */
+object MomentSoundDefaults {
+    @Volatile private var cached: MomentSoundSettings? = null
+    private fun file(context: android.content.Context) = File(context.filesDir, "sound-default.json")
+
+    fun get(context: android.content.Context): MomentSoundSettings = cached ?: run {
+        val f = file(context)
+        val saved = if (f.isFile) runCatching { MomentSoundJson.read(JSONObject(f.readText())) }.getOrNull() else null
+        (saved ?: MomentSoundSettings()).also { cached = it }
+    }
+
+    fun set(context: android.content.Context, s: MomentSoundSettings) {
+        cached = s
+        val f = file(context)
+        if (s == MomentSoundSettings()) f.delete() else f.writeAtomically(MomentSoundJson.write(s).toString())
+    }
+
+    /** [clip]'s own sound, else the default. */
+    fun of(context: android.content.Context, clip: File): MomentSoundSettings = MomentSoundJson.load(clip) ?: get(context)
+}
+
 /** [MomentSoundSettings] ↔ JSON, and its file next to the clip. Pure apart from the file. */
 object MomentSoundJson {
     fun fileOf(clip: File) = File(clip.parentFile, clip.name + ".sound.json")
@@ -71,6 +122,18 @@ object MomentSoundJson {
         .put("duck", s.duck).put("duckDb", s.duckDb.toDouble()).put("duckSpeed", s.duckSpeed.name)
         .put("horns", s.horns.name)
         .put("voiceFx", SoundFxJson.write(s.voiceFx)).put("engineFx", SoundFxJson.write(s.engineFx))
+        .apply { if (s.voiceLine.isNotEmpty()) put("voiceLine", line(s.voiceLine)) }
+        .apply { if (s.engineLine.isNotEmpty()) put("engineLine", line(s.engineLine)) }
+
+    private fun line(points: List<VolumePoint>) = org.json.JSONArray().apply {
+        points.forEach { put(JSONObject().put("at", it.atMs).put("level", it.level.toDouble()).put("ease", it.ease.name)) }
+    }
+
+    private fun readLine(a: org.json.JSONArray?): List<VolumePoint> = a?.let {
+        (0 until it.length()).mapNotNull { i ->
+            it.optJSONObject(i)?.let { o -> VolumePoint(o.optLong("at"), o.optDouble("level", 1.0).toFloat().coerceIn(0f, 1.5f), Ease.entries.firstOrNull { e -> e.name == o.optString("ease") } ?: Ease.LINEAR) }
+        }.sortedBy { p -> p.atMs }
+    }.orEmpty()
 
     fun read(o: JSONObject?): MomentSoundSettings? = o?.let {
         runCatching {
@@ -89,6 +152,8 @@ object MomentSoundJson {
                 horns = HornMode.entries.firstOrNull { it.name == o.optString("horns") } ?: d.horns,
                 voiceFx = SoundFxJson.read(o.optJSONObject("voiceFx")) ?: d.voiceFx,
                 engineFx = SoundFxJson.read(o.optJSONObject("engineFx")) ?: d.engineFx,
+                voiceLine = readLine(o.optJSONArray("voiceLine")),
+                engineLine = readLine(o.optJSONArray("engineLine")),
             )
         }.getOrNull()
     }
@@ -97,9 +162,10 @@ object MomentSoundJson {
     fun load(clip: File): MomentSoundSettings? =
         fileOf(clip).takeIf { it.isFile }?.let { f -> runCatching { read(JSONObject(f.readText())) }.getOrNull() }
 
-    fun save(clip: File, s: MomentSoundSettings) {
+    /** Kept next to the clip; none when it's the same as [default] (what a clip without one plays). */
+    fun save(clip: File, s: MomentSoundSettings, default: MomentSoundSettings = MomentSoundSettings()) {
         val f = fileOf(clip)
-        if (s == MomentSoundSettings()) f.delete() else f.writeAtomically(write(s).toString())
+        if (s == default) f.delete() else f.writeAtomically(write(s).toString())
     }
 }
 
@@ -115,16 +181,22 @@ object MomentSoundCarry {
         var changed = false
         val segments = plan.segments.map { sg ->
             if (sg !is ClipSegment || sg.fx != null || sg.tail || sg.still != null) return@map sg
-            sounds[sg.bit.momentId]?.let { changed = true; sg.copy(fx = it.voiceInReel) } ?: sg
+            sounds[sg.bit.momentId]?.let { st ->
+                changed = true
+                // Its volume line too, the part the clip shows (at normal speed; a sped-up clip's stays its own).
+                val line = if (sg.curve.isEmpty() && st.voiceLine.isNotEmpty() && !sg.sped) VolumeCurve.cut(st.voiceLine, sg.inMs, sg.inMs + sg.durMs) else sg.curve
+                sg.copy(fx = st.voiceInReel, curve = line)
+            } ?: sg
         }
         val audio = plan.audio.map { a ->
             if (a.fx != null) return@map a
             val s = sounds[a.bit.momentId] ?: return@map a
+            val line = when (a.kind) { TrackKind.ENGINE -> s.engineLine; TrackKind.DETACHED -> s.voiceLine; else -> emptyList() }
             when (a.kind) {
                 TrackKind.ENGINE -> s.engineInReel
                 TrackKind.DETACHED -> s.voiceInReel
                 else -> null
-            }?.let { changed = true; a.copy(fx = it) } ?: a
+            }?.let { changed = true; a.copy(fx = it, curve = if (a.curve.isEmpty() && line.isNotEmpty()) VolumeCurve.cut(line, a.inMs, a.inMs + a.durMs) else a.curve) } ?: a
         }
         return if (changed) plan.copy(segments = segments, audio = audio) else plan
     }

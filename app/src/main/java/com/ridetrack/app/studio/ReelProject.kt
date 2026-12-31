@@ -470,7 +470,7 @@ object ReelJson {
     private fun mix(m: TrackMix) = JSONObject()
         .put("volumes", JSONObject().apply { m.volumes.forEach { (k, v) -> put(k.name, v.toDouble()) } })
         .put("muted", JSONArray(m.muted.map { it.name })).put("solo", m.solo?.name ?: JSONObject.NULL).put("duck", m.duck).put("clean", m.cleanVoice)
-        .put("reelClean", m.reelClean).put("cleanV", 2).put("voiceClean", m.voiceClean.toDouble()).put("engineClean", m.engineClean.toDouble())
+        .put("reelClean", m.reelClean).put("cleanV", 3).put("voiceClean", m.voiceClean.toDouble()).put("engineClean", m.engineClean.toDouble())
 
     private fun readMix(o: JSONObject) = TrackMix(
         volumes = o.optJSONObject("volumes")?.let { v -> TrackKind.entries.filter { v.has(it.name) }.associateWith { v.getDouble(it.name).toFloat() } }.orEmpty(),

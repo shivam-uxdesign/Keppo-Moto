@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -114,6 +115,17 @@ private fun MomentTile(m: Moment, selected: Boolean = false, onClick: () -> Unit
             Icon(
                 Icons.Rounded.Star, contentDescription = null, tint = RtColors.Warning,
                 modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(14.dp),
+            )
+        }
+        // Its sound: cleaned and ready (accent), or the mics had a problem (warning).
+        val context = androidx.compose.ui.platform.LocalContext.current
+        var mark by remember(m.id) { mutableStateOf<SoundMark?>(null) }
+        LaunchedEffect(m.id) { mark = withContext(Dispatchers.IO) { runCatching { soundMarkOf(context, m) }.getOrNull() } }
+        mark?.let { mk ->
+            Icon(
+                Icons.Rounded.GraphicEq, contentDescription = if (mk == SoundMark.WARN) "Sound problem" else "Sound cleaned",
+                tint = if (mk == SoundMark.WARN) RtColors.Warning else RtColors.Primary,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(2.dp).size(12.dp),
             )
         }
         if (m.kind == MomentKind.CLIP) {

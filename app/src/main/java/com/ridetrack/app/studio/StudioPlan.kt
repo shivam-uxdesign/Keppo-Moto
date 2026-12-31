@@ -592,7 +592,7 @@ data class AudioItem(
 enum class NoiseChoice { REDUCE, MUTE, KEEP }
 
 /** The engine mic's Clean by default (0..1). */
-const val ENGINE_CLEAN = 0.5f
+const val ENGINE_CLEAN = 1f
 
 /** The mixer: each track's volume, muted tracks, a soloed one, and the voice clean-up. */
 data class TrackMix(

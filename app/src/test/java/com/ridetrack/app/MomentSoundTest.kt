@@ -5,6 +5,7 @@ import com.ridetrack.app.studio.Bit
 import com.ridetrack.app.studio.CleanStrength
 import com.ridetrack.app.studio.ClipSegment
 import com.ridetrack.app.studio.DuckSpeed
+import com.ridetrack.app.studio.Ease
 import com.ridetrack.app.studio.FixBox
 import com.ridetrack.app.studio.FxSummary
 import com.ridetrack.app.studio.HornMode
@@ -15,11 +16,14 @@ import com.ridetrack.app.studio.MomentSoundSettings
 import com.ridetrack.app.studio.ReelJson
 import com.ridetrack.app.studio.ReelProject
 import com.ridetrack.app.studio.SoundFx
+import com.ridetrack.app.studio.SoundStyle
 import com.ridetrack.app.studio.StudioOptions
 import com.ridetrack.app.studio.StudioPlan
 import com.ridetrack.app.studio.TrackKind
 import com.ridetrack.app.studio.TrackMix
 import com.ridetrack.app.studio.Vibe
+import com.ridetrack.app.studio.VolumeCurve
+import com.ridetrack.app.studio.VolumePoint
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,7 +59,7 @@ class MomentSoundTest {
         assertTrue(d.voicePlay.cleanOn)
         assertEquals(CleanStrength.NORMAL.amount, d.voicePlay.clean)
         assertTrue(d.voicePlay.evenOn)
-        assertEquals(0.5f, d.enginePlay.clean)
+        assertEquals(1f, d.enginePlay.clean)
         assertFalse(d.copy(clean = false).voicePlay.cleanOn)
         assertFalse(d.copy(engineClean = 0f).enginePlay.cleanOn)
     }
@@ -94,6 +98,43 @@ class MomentSoundTest {
         val faded = MomentMix.mix(tone(2_000, 0.3f), null, rate, s.copy(fadeInMs = 500), emptyList())
         assertTrue(abs(faded[0]) < 1e-3f)
         assertTrue(MomentMix.rmsDb(faded.copyOfRange(0, rate / 10)) < MomentMix.rmsDb(faded.copyOfRange(rate, rate + rate / 10)) - 10)
+    }
+
+    @Test
+    fun `shared sound lands at -14 LUFS, and volume lines shape each mic`() {
+        val quiet = MomentMix.mix(tone(4_000, 0.1f), null, rate, MomentSoundSettings(), emptyList())
+        assertEquals(-14.0, MomentMix.lufs(quiet, rate), 1.0)
+        val asIs = MomentMix.mix(tone(4_000, 0.05f), null, rate, MomentSoundSettings(), emptyList(), level = false)
+        assertTrue(MomentMix.lufs(asIs, rate) < -20)
+        // Voice line down to a quarter from 2 s: 12 dB lower there.
+        val line = listOf(VolumePoint(0, 1f), VolumePoint(1_900, 1f), VolumePoint(2_000, 0.25f))
+        val lined = MomentMix.mix(tone(4_000, 0.1f), null, rate, MomentSoundSettings(voiceLine = line), emptyList(), level = false)
+        fun rms(out: FloatArray, a: Int, b: Int) = MomentMix.rmsDb(out.copyOfRange(rate * a / 1000, rate * b / 1000))
+        assertEquals(-12.0, rms(lined, 2_500, 3_500) - rms(lined, 500, 1_500), 0.5)
+        // Lines are kept and read back.
+        val st = MomentSoundSettings(voiceLine = line, engineLine = listOf(VolumePoint(500, 0.5f, Ease.SMOOTH)))
+        assertEquals(st, MomentSoundJson.read(MomentSoundJson.write(st)))
+    }
+
+    @Test
+    fun `styles set the mix in one tap, a changed one reads as custom`() {
+        val d = MomentSoundSettings()
+        assertEquals(SoundStyle.BALANCED, SoundStyle.of(d))
+        SoundStyle.entries.forEach { assertEquals(it, SoundStyle.of(it.apply(d))) }
+        val voice = SoundStyle.VOICE.apply(d)
+        assertEquals(CleanStrength.STRONG, voice.strength)
+        assertTrue(voice.engine < d.engine)
+        assertFalse(SoundStyle.RECORDED.apply(d).clean)
+        assertNull(SoundStyle.of(d.copy(engine = 0.9f)))
+    }
+
+    @Test
+    fun `a moment's volume line goes into its Reel clip, cut to the part it shows`() {
+        val line = listOf(VolumePoint(0, 1f), VolumePoint(4_000, 0.2f))
+        val plan = StudioPlan(listOf(ClipSegment(bit, 2_000, 2_000, emptyList(), hook = false)), Vibe.HYPE)
+        val seg = MomentSoundCarry.apply(plan, mapOf("a" to MomentSoundSettings(voiceLine = line))).segments[0] as ClipSegment
+        assertEquals(0.6f, VolumeCurve.at(seg.curve, 0), 0.02f)
+        assertEquals(0.2f, VolumeCurve.at(seg.curve, 2_000), 0.02f)
     }
 
     private val bit = Bit("a#0", "a", 10_000, 0, 10_000, 1, emptyList(), 40.0, 3f)

@@ -199,7 +199,7 @@ class MomentShareViewModel(private val c: AppContainer, private val rideId: Stri
             if (moment.kind == MomentKind.CLIP) loadTrim(moment)
             // The moment's Sound settings (the viewer's Sound panel): its levels and fades here, Clean and the rest in the video.
             if (moment.kind == MomentKind.CLIP) {
-                val st = withContext(Dispatchers.IO) { runCatching { com.ridetrack.app.studio.MomentSoundJson.load(moment.file) }.getOrNull() } ?: com.ridetrack.app.studio.MomentSoundSettings()
+                val st = withContext(Dispatchers.IO) { runCatching { com.ridetrack.app.studio.MomentSoundDefaults.of(c.appContext, moment.file) }.getOrNull() } ?: com.ridetrack.app.studio.MomentSoundSettings()
                 momentSound = st
                 val engine = moment.engineFile.takeIf { it.isFile }
                 _state.update { it.copy(sound = MomentSound(voice = st.voice, engine = engine, engineLevel = if (engine != null) st.engine else 0f, fadeInMs = st.fadeInMs, fadeOutMs = st.fadeOutMs)) }
@@ -261,6 +261,12 @@ class MomentShareViewModel(private val c: AppContainer, private val rideId: Stri
     /** The moment's Sound settings, as last saved; the levels set here go back into them. */
     private var momentSound: com.ridetrack.app.studio.MomentSoundSettings? = null
 
+    /** The sound the shared video gets (and the preview plays): the moment's Sound at this screen's levels; fades go on the trimmed part. */
+    fun mixSettings(): com.ridetrack.app.studio.MomentSoundSettings? = momentSound?.let { st ->
+        val s = _state.value
+        st.copy(voice = s.sound.voice, engine = if (s.sound.engine != null) s.sound.engineLevel else st.engine, fadeInMs = 0, fadeOutMs = 0)
+    }
+
     fun setSound(f: (MomentSound) -> MomentSound) {
         _state.update { it.copy(sound = f(it.sound), exported = null) }
         val m = _state.value.moment ?: return
@@ -268,7 +274,7 @@ class MomentShareViewModel(private val c: AppContainer, private val rideId: Stri
         val now = _state.value.sound
         val next = st.copy(voice = now.voice, engine = if (now.engine != null) now.engineLevel else st.engine, fadeInMs = now.fadeInMs, fadeOutMs = now.fadeOutMs)
         momentSound = next
-        viewModelScope.launch(Dispatchers.IO) { runCatching { com.ridetrack.app.studio.MomentSoundJson.save(m.file, next) } }
+        viewModelScope.launch(Dispatchers.IO) { runCatching { com.ridetrack.app.studio.MomentSoundJson.save(m.file, next, com.ridetrack.app.studio.MomentSoundDefaults.get(c.appContext)) } }
     }
 
     fun toggle(field: MomentField) = change { it.copy(fields = if (field in it.fields) it.fields - field else it.fields + field) }
@@ -419,8 +425,7 @@ class MomentShareViewModel(private val c: AppContainer, private val rideId: Stri
         exportJob = viewModelScope.launch {
             val out = File(ShareImages.sharesDir(c.appContext), "ridetrack-moment-${m.timeMillis}.mp4")
             // The moment's sound as its Sound panel sets it; the fades go on the trimmed part, below.
-            val mix = momentSound?.let { st ->
-                val use = st.copy(voice = s.sound.voice, engine = if (s.sound.engine != null) s.sound.engineLevel else st.engine, fadeInMs = 0, fadeOutMs = 0)
+            val mix = mixSettings()?.let { use ->
                 withContext(Dispatchers.Default) { runCatching { com.ridetrack.app.studio.MomentSoundMix.render(c.appContext, m.file, m.engineFile.takeIf { it.isFile }, use) }.getOrNull() }?.file
             }
             val result = MomentVideoExporter(c.appContext).export(
@@ -568,6 +573,20 @@ fun MomentShareScreen(rideId: String, momentId: String, onBack: () -> Unit) {
     val soundNow by rememberUpdatedState(s.sound)
     val mutedNow by rememberUpdatedState(muted)
     val engineSync = remember { com.ridetrack.app.moments.EngineTrackSync() }
+    // The cleaned mix as it will be shared, when it's made: the preview plays it in place of the two mics.
+    var mixFile by remember { mutableStateOf<File?>(null) }
+    LaunchedEffect(m?.id, s.sound.voice, s.sound.engineLevel) {
+        val clip = m?.takeIf { it.kind == MomentKind.CLIP } ?: return@LaunchedEffect
+        delay(600)
+        val st = vm.mixSettings() ?: return@LaunchedEffect
+        val engine = clip.engineFile.takeIf { it.isFile }
+        mixFile = withContext(Dispatchers.IO) {
+            runCatching { com.ridetrack.app.studio.MomentSoundMix.cached(context, clip.file, engine, st) ?: com.ridetrack.app.studio.MomentSoundMix.render(context, clip.file, engine, st)?.file }.getOrNull()
+        } ?: mixFile
+    }
+    val mixPlayer = com.ridetrack.app.ui.moments.rememberMixPlayer(player, mixFile)
+    val mixNow by rememberUpdatedState(mixFile)
+    val mixSync = remember { com.ridetrack.app.moments.EngineTrackSync() }
     LaunchedEffect(player) {
         // Plays only the kept part, round and round, at the levels and fades that will be shared.
         while (true) {
@@ -576,11 +595,21 @@ fun MomentShareScreen(rideId: String, momentId: String, onBack: () -> Unit) {
             if (t != null && (pos >= t.endMillis || pos < t.startMillis - 250)) {
                 player.seekTo(t.startMillis)
                 pos = t.startMillis
+                if (mixNow != null) mixSync.follow(mixPlayer, pos)
             }
             positionMs = pos
             playing = player.playWhenReady
             val into = pos - (t?.startMillis ?: 0)
             val fade = soundNow.fade(into, t?.durationMillis ?: player.duration.coerceAtLeast(0))
+            if (mixNow != null) {
+                // The mix already has both mics at their levels: only the fade and mute here.
+                player.volume = 0f
+                enginePlayer.volume = 0f
+                mixPlayer.volume = if (mutedNow) 0f else fade.coerceIn(0f, 1f)
+                mixSync.keepInStep(player, mixPlayer, pos)
+                delay(33)
+                continue
+            }
             player.volume = if (mutedNow) 0f else (soundNow.voice * fade).coerceIn(0f, 1f)
             if (soundNow.engine != null) {
                 enginePlayer.volume = if (mutedNow) 0f else (soundNow.engineLevel * fade).coerceIn(0f, 1f)

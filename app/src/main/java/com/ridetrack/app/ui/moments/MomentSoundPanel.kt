@@ -38,6 +38,11 @@ import com.ridetrack.app.studio.HornMode
 import com.ridetrack.app.studio.MomentSoundSettings
 import com.ridetrack.app.studio.PreparedSound
 import com.ridetrack.app.studio.SoundFx
+import com.ridetrack.app.studio.SoundStyle
+import com.ridetrack.app.studio.Ease
+import com.ridetrack.app.studio.VolumeCurve
+import com.ridetrack.app.studio.VolumeLinePanel
+import com.ridetrack.app.studio.VolumePoint
 import com.ridetrack.app.studio.look
 import com.ridetrack.app.ui.theme.RtColors
 import com.ridetrack.app.ui.theme.RtType
@@ -75,23 +80,46 @@ internal fun MomentSoundPanel(
     val none = {}
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // The style first: one tap sets the clean, both mics' levels and the dip while you talk.
+        val style = SoundStyle.of(s)
+        Text("STYLE" + if (style == null) " · CUSTOM" else "", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(bottom = 4.dp))
+        SoundStyle.entries.filter { hasEngine || it != SoundStyle.ENGINE }.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { st -> CardOption(st.label, style == st, Modifier.weight(1f)) { onChange(st.apply(s)) } }
+                if (pair.size == 1) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+            }
+        }
+        style?.let { Text(it.blurb, style = RtType.caption, color = RtColors.TextSecondary) }
+        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 6.dp))
         CleanTop(
             clean = s.clean, strength = s.strength,
             onClean = { onChange(s.copy(clean = it)) }, onStrength = { onChange(s.copy(strength = it)) },
             onCompare = onCompare, note = note,
         )
+        // What the mics did while it was filmed: clipped, dropped out, or clear.
+        var check by remember(clip) { mutableStateOf<com.ridetrack.app.moments.SoundTips.Tip?>(null) }
+        LaunchedEffect(clip) { check = withContext(Dispatchers.IO) { runCatching { soundCheckLine(clip) }.getOrNull() } }
+        check?.let { t -> Text((if (t.warn) "⚠ " else "✓ ") + t.text, style = RtType.caption, color = if (t.warn) RtColors.Warning else RtColors.TextSecondary, modifier = Modifier.padding(top = 6.dp)) }
         Text("FINE-TUNE", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
 
         val volSummary = buildString {
             append("Voice ${(s.voice * 100).roundToInt()}%")
             if (hasEngine) append(" · engine ${(s.engine * 100).roundToInt()}%")
             if (s.fadeInMs > 0 || s.fadeOutMs > 0) append(" · fades")
+            if (s.voiceLine.isNotEmpty() || s.engineLine.isNotEmpty()) append(" · line")
         }
         FoldRow("Volume & fades", volSummary, false, open == "vol", openRow("vol")) {
             FxSlider("Your voice", "${(s.voice * 100).roundToInt()}%", s.voice, 0f..2f, 0.05f, { onChange(s.copy(voice = it)) }, none)
             if (hasEngine) FxSlider("Engine", "${(s.engine * 100).roundToInt()}%", s.engine, 0f..2f, 0.05f, { onChange(s.copy(engine = it)) }, none)
             FxSlider("Fade in", secs(s.fadeInMs), s.fadeInMs / 1000f, 0f..3f, 0.1f, { onChange(s.copy(fadeInMs = (it * 1000).toLong())) }, none)
             FxSlider("Fade out", secs(s.fadeOutMs), s.fadeOutMs / 1000f, 0f..3f, 0.1f, { onChange(s.copy(fadeOutMs = (it * 1000).toLong())) }, none)
+            // Volume lines, as in Studio: tap to add a point, drag it, hold to delete. They go into Studio with the clip.
+            Text("Voice over time", style = RtType.caption, color = RtColors.TextPrimary, modifier = Modifier.padding(top = 6.dp))
+            LineEditor("voice-${clip.name}", s.voiceLine, lengthMs, posMs, s.fadeInMs to s.fadeOutMs, { l -> onChange(s.copy(voiceLine = l)) }) { fi, fo -> onChange(s.copy(fadeInMs = fi, fadeOutMs = fo)) }
+            if (hasEngine) {
+                Text("Engine over time", style = RtType.caption, color = RtColors.TextPrimary, modifier = Modifier.padding(top = 6.dp))
+                LineEditor("engine-${clip.name}", s.engineLine, lengthMs, posMs, null, { l -> onChange(s.copy(engineLine = l)) }, null)
+            }
         }
 
         val fx = s.voiceFx
@@ -125,11 +153,11 @@ internal fun MomentSoundPanel(
                     }
                 }
             }
-            val engSummary = (if (s.clean && s.engineClean > 0f) "Voice ${(s.engineClean * 100).roundToInt()}% out · " else "") + "horns ${s.horns.label.lowercase(Locale.US)}"
+            val engSummary = (if (s.clean && s.engineClean > 0f) "Pure engine ${(s.engineClean * 100).roundToInt()}% · " else "") + "horns ${s.horns.label.lowercase(Locale.US)}"
             FoldRow("Engine mic", engSummary, s.horns != HornMode.KEEP || (s.clean && s.engineClean > 0f), open == "engine", openRow("engine")) {
                 if (s.clean) {
-                    FxSlider("Take your voice out of it", "${(s.engineClean * 100).roundToInt()}%", s.engineClean, 0f..1f, 0.05f, { onChange(s.copy(engineClean = it)) }, none)
-                    Text("Wind rumble is cut too. Past about half, the exhaust note starts to warble.", style = RtType.caption, color = RtColors.TextTertiary)
+                    FxSlider("Pure engine", "${(s.engineClean * 100).roundToInt()}%", s.engineClean, 0f..1f, 0.05f, { onChange(s.copy(engineClean = it)) }, none)
+                    Text("Your voice, wind and road taken out, only the engine's note kept, with its bass brought forward. Lower it to mix some of the mic as it was back in.", style = RtType.caption, color = RtColors.TextTertiary)
                 }
                 Text("Horns and bumps", style = RtType.caption, color = RtColors.TextPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -203,6 +231,21 @@ private fun FixOnClip(fx: SoundFx, clip: File, lengthMs: Long, posMs: Long, onSe
         if (lengthMs > 0) look = withContext(Dispatchers.Default) { runCatching { look(context, spot, withPic = true) }.getOrNull() }
     }
     FixSound(fx, look, spot, posMs, onSet = { _, f -> onSet(f) }, onDrag = { f -> onSet(f) }, onEnd = {}, onSeek = onSeek)
+}
+
+/** One mic's volume line over the clip ([VolumeLinePanel]); [fades] adds the fade tabs. */
+@Composable
+private fun LineEditor(key: String, line: List<VolumePoint>, lengthMs: Long, posMs: Long, fades: Pair<Long, Long>?, onLine: (List<VolumePoint>) -> Unit, onFade: ((Long, Long) -> Unit)?) {
+    val len = lengthMs.coerceAtLeast(1)
+    VolumeLinePanel(
+        key = key, points = line, durMs = len, levelAt = { VolumeCurve.at(line, it) }, playheadMs = posMs,
+        onAdd = { at, level -> onLine(VolumeCurve.add(line, at, level, Ease.SMOOTH, len)) },
+        onMove = { k, at, level -> if (k < line.size) onLine(line.toMutableList().also { it[k] = it[k].copy(atMs = at.coerceIn(0, len), level = level.coerceIn(0f, 1.5f)) }.sortedBy { it.atMs }) },
+        onMoveEnd = {},
+        onDelete = { k -> onLine(line.filterIndexed { i, _ -> i != k }) },
+        onEase = { k, e -> if (k < line.size) onLine(line.toMutableList().also { it[k] = it[k].copy(ease = e) }) },
+        fades = fades, onFade = onFade,
+    )
 }
 
 private fun secs(ms: Long) = if (ms <= 0) "Off" else String.format(Locale.US, "%.1f s", ms / 1000f)

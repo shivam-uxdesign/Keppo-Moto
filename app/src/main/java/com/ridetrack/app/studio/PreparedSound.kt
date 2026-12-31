@@ -27,7 +27,7 @@ object PreparedSound {
     /** The part of a recording worked out: its used part, out to whole 5 s steps (small trims don't redo it). */
     private const val STEP_MS = 5_000L
     /** Clean's recipe, in its cache name: a new recipe works the sound out again. */
-    private const val CLEAN_RECIPE = "clean-v2"
+    private const val CLEAN_RECIPE = "clean-v3"
     /** How far before a video's name time its look-back can start, and after it its first frame. */
     private const val LOOK_BACK_MS = 60_000L
     private const val LOOK_AHEAD_MS = 15_000L
@@ -124,15 +124,48 @@ object PreparedSound {
             val engine = isEngine(uri)
             // From the lossless copy when it lines up exactly, else the track as it is; fixes on it as on the track.
             val src = lossless(context, uri, fromMs, x, r, engine)?.let { Spectral.fix(it, r, fromMs, fx.fixes) } ?: x
-            val (filled, _) = GapRepair.fill(src, r)
+            val (filled, _) = GapRepair.fill(RideSound.declip(src), r)
             val cut = CleanSound.lowCut(filled, r, if (engine) CleanSound.ENGINE_LOW_CUT_HZ else CleanSound.VOICE_LOW_CUT_HZ)
             val from = if (split < 1f) split else 0.2f
-            val voice = voice(context, cut, r) { p -> progress(from + (1f - from) * p) }
-            if (voice != null) write(File(dir, "$t.pcm"), if (engine) CleanSound.engineMix(cut, voice) else CleanSound.voiceMix(cut, voice))
+            val end = if (engine) from + (1f - from) * 0.5f else 1f
+            val voice = voice(context, cut, r) { p -> progress(from + (end - from) * p) }
+            if (voice != null) {
+                // Helmet: crisp. Engine: the voice out (the helmet's voice as the reference), the firing harmonics kept, bass forward.
+                val done = if (engine) {
+                    val ref = helmetVoice(context, uri, fromMs, toMs, cut.size, r) { p -> progress(end + (1f - end) * p) }
+                    PureEngine.bass(PureEngine.clean(cut, voice, ref, r), r)
+                } else {
+                    CrispVoice.mix(cut, voice, r)
+                }
+                write(File(dir, "$t.pcm"), done)
+            }
         }
         progress(1f)
         return cached(context, uri, fromMs, toMs, fx)
     }
+
+    /**
+     * The helmet mic's voice (the voice model's output) over the same stretch as [engineUri]'s
+     * [fromMs]..[toMs], [len] samples at [rate]: from the clip beside the engine track, from the
+     * lossless copy when it lines up. Kept, as the engine's Clean may be made again. Null without
+     * the clip; the engine is then cleaned without it.
+     */
+    private fun helmetVoice(context: Context, engineUri: Uri, fromMs: Long, toMs: Long, len: Int, rate: Int, progress: (Float) -> Unit): FloatArray? = runCatching {
+        val engine = engineUri.path?.takeIf { engineUri.scheme == "file" }?.let(::File) ?: return null
+        val base = engine.name.removeSuffix(".engine.m4a")
+        val clip = listOf("$base.mp4", "$base.dual.mp4").map { File(engine.parentFile, it) }.firstOrNull { it.isFile } ?: return null
+        val cache = File(dir(context), hash(clip.path, clip.lastModified(), fromMs, toMs, "helmet-voice-v1") + ".pcm")
+        map(cache)?.takeIf { it.limit() == len }?.let { b -> return FloatArray(len) { b.get(it) / 32768f } }
+        val clipUri = Uri.fromFile(clip)
+        val (x, r) = decode(context, clipUri, fromMs, toMs) ?: return null
+        if (r != rate) return null
+        val src = lossless(context, clipUri, fromMs, x, r, engine = false) ?: x
+        val cut = CleanSound.lowCut(GapRepair.fill(RideSound.declip(src), r).first, r, CleanSound.VOICE_LOW_CUT_HZ)
+        val v = voice(context, cut, r, progress) ?: return null
+        val out = if (v.size == len) v else v.copyOf(len)
+        write(cache, out)
+        out
+    }.onFailure { Log.w(TAG, "helmet voice not used for the engine", it) }.getOrNull()
 
     /** The engine mic's own track (`<clip>.engine.m4a`), not a clip's voice. */
     fun isEngine(uri: Uri): Boolean = uri.path?.endsWith(".engine.m4a") == true

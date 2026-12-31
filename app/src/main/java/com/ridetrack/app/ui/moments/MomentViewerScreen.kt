@@ -193,8 +193,13 @@ class MomentViewerViewModel(private val c: AppContainer, rideId: String) : ViewM
             val n = withContext(Dispatchers.IO) {
                 clips.count { m ->
                     runCatching {
-                        val own = MomentSoundJson.load(m.file) ?: MomentSoundSettings()
-                        MomentSoundJson.save(m.file, st.copy(voiceFx = st.voiceFx.copy(fixes = own.voiceFx.fixes), engineFx = st.engineFx.copy(fixes = own.engineFx.fixes)))
+                        // Its fixes and volume lines stay its own (they belong to its recording).
+                        val own = com.ridetrack.app.studio.MomentSoundDefaults.of(c.appContext, m.file)
+                        MomentSoundJson.save(
+                            m.file,
+                            st.copy(voiceFx = st.voiceFx.copy(fixes = own.voiceFx.fixes), engineFx = st.engineFx.copy(fixes = own.engineFx.fixes), voiceLine = own.voiceLine, engineLine = own.engineLine),
+                            com.ridetrack.app.studio.MomentSoundDefaults.get(c.appContext),
+                        )
                     }.isSuccess
                 }
             }
@@ -341,7 +346,7 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
         var soundOpen by remember { mutableStateOf(false) }
         LaunchedEffect(current.id) {
             mixFile = null
-            sound = if (clip) withContext(Dispatchers.IO) { runCatching { MomentSoundJson.load(current.file) }.getOrNull() } ?: MomentSoundSettings() else null
+            sound = if (clip) withContext(Dispatchers.IO) { runCatching { com.ridetrack.app.studio.MomentSoundDefaults.of(context, current.file) }.getOrNull() } ?: MomentSoundSettings() else null
         }
         LaunchedEffect(current.id, sound) {
             val st = sound ?: return@LaunchedEffect
@@ -349,7 +354,7 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
             withContext(Dispatchers.IO) { MomentSoundMix.cached(context, current.file, engine, st) }?.let { mixFile = it; soundNote = null; return@LaunchedEffect }
             // Swiping past a moment doesn't start the work; a change waits for the finger to stop.
             delay(if (soundTouched) 500 else 1_500)
-            if (soundTouched) withContext(Dispatchers.IO) { runCatching { MomentSoundJson.save(current.file, st) } }
+            if (soundTouched) withContext(Dispatchers.IO) { runCatching { MomentSoundJson.save(current.file, st, com.ridetrack.app.studio.MomentSoundDefaults.get(context)) } }
             val job = coroutineContext[kotlinx.coroutines.Job]
             var shown = -1
             soundNote = if (st.clean) "Cleaning…" else "Mixing…"
@@ -484,7 +489,7 @@ fun MomentViewerScreen(rideId: String, startId: String?, onBack: () -> Unit, onS
                                     onCompare = { comparing = it },
                                     onSeek = { ms -> player.seekTo(ms); positionMs = ms; if (hasEngine) engineSync.follow(enginePlayer, ms); if (mixFile != null) mixSync.follow(mixPlayer, ms) },
                                     onAll = { vm.soundOnAll(st) { toast = it } },
-                                    onReset = { sound = MomentSoundSettings(); soundTouched = true },
+                                    onReset = { sound = com.ridetrack.app.studio.MomentSoundDefaults.get(context); soundTouched = true },
                                 )
                             }
                         }

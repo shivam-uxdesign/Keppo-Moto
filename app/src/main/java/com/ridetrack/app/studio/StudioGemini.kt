@@ -79,13 +79,15 @@ class StudioGemini(private val preferred: () -> String?, private val onWorking: 
     suspend fun hear(audios: List<File>, models: List<String> = HEAR_MODELS, singing: Boolean = false, slow: Boolean = false): List<Heard?> {
         if (audios.isEmpty()) return emptyList()
         val parts = audios.map { it.readBytes() }
+        // The cleaned voice goes as WAV (CleanVoiceFile); a clip's own sound as AAC.
+        val mimes = audios.map { if (it.extension == "wav") "audio/wav" else "audio/mp4" }
         val wait = timeoutFor(parts.sumOf { it.size.toLong() }).let { if (slow) it * 2 else it }
         val text = call(json = true, models = models, timeoutMs = wait) { m ->
             m.generateContent(
                 content {
                     parts.forEachIndexed { i, bytes ->
                         text("Clip ${i + 1}:")
-                        inlineData(bytes, "audio/mp4")
+                        inlineData(bytes, mimes[i])
                     }
                     text(StudioText.batchPrompt(parts.size) + if (singing) "\n$SINGING_RULE" else "")
                 },

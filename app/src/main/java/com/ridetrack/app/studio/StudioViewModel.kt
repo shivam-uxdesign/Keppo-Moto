@@ -2233,7 +2233,10 @@ class StudioViewModel(
     private var momentSounds: Map<String, MomentSoundSettings> = emptyMap()
 
     private fun readMomentSounds(): Map<String, MomentSoundSettings> =
-        (clips + borrowed.values).mapNotNull { m -> runCatching { MomentSoundJson.load(m.file) }.getOrNull()?.let { m.id to it } }.toMap()
+        MomentSoundDefaults.get(c.appContext).takeIf { it != MomentSoundSettings() }.let { d ->
+            // A clip without its own Sound plays the default style; carried when that isn't the plain default.
+            (clips + borrowed.values).mapNotNull { m -> (runCatching { MomentSoundJson.load(m.file) }.getOrNull() ?: d)?.let { m.id to it } }.toMap()
+        }
 
     private fun renderInput(plan: StudioPlan, s: StudioState, baseCard: RideCard, voice: File?) = engine.renderInput(MomentSoundCarry.apply(plan, momentSounds.ifEmpty { readMomentSounds().also { momentSounds = it } }), s, baseCard, voice)
         .let { if (s.quality != Quality()) it.copy(output = Exports.withQuality(OutputSpec(), s.quality)) else it }

@@ -181,9 +181,13 @@ class TranscribeWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 if (isStopped) break
                 val batch = queue.removeFirst()
                 if (batch.size > most) { batch.chunked(most).asReversed().forEach { queue.addFirst(it) }; continue }
-                val audios = batch.map { m -> m to File(applicationContext.cacheDir, "transcribe-${m.id}.m4a") }
+                // The cleaned voice when it can be made (fewer wrong words at speed), else the clip's own sound.
+                val audios = batch.map { m ->
+                    val wav = File(applicationContext.cacheDir, "transcribe-${m.id}.wav")
+                    m to (if (com.ridetrack.app.studio.CleanVoiceFile.write(applicationContext, m.file, wav) && wav.length() <= MAX_BYTES) wav else File(applicationContext.cacheDir, "transcribe-${m.id}.m4a"))
+                }
                 try {
-                    val usable = audios.filter { (m, f) -> ClipAudio.extract(m.file, f) && f.length() <= MAX_BYTES }
+                    val usable = audios.filter { (m, f) -> (f.extension == "wav" || ClipAudio.extract(m.file, f)) && f.length() <= MAX_BYTES }
                     audios.filter { it !in usable }.forEach { (m, _) -> c.moments.setTranscript(m.id, ""); rides += m.rideId }
                     val one = batch.singleOrNull()?.id
                     val results = if (usable.isEmpty()) emptyList() else g.hear(usable.map { it.second }, singing = one in sing, slow = one in slow)

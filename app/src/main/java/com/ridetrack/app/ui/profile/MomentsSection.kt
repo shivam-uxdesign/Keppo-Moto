@@ -772,6 +772,11 @@ internal fun SoundSection(s: ProfileUiState, vm: ProfileViewModel) {
     }
 
     Spacer(Modifier.height(RtDimens.md))
+    Label("Sound for new videos")
+    Spacer(Modifier.height(RtDimens.xs))
+    RtCard { DefaultSound() }
+
+    Spacer(Modifier.height(RtDimens.md))
     Label("Last ride")
     Spacer(Modifier.height(RtDimens.xs))
     RtCard { LastRideSound() }
@@ -858,5 +863,32 @@ private fun LastRideSound() {
             t.forEach { tip -> Text(tip.text, style = RtType.body, color = if (tip.warn) RtColors.Warning else RtColors.TextPrimary) }
             Text("From $count video${if (count == 1) "" else "s"}", style = RtType.caption, color = RtColors.TextTertiary)
         }
+    }
+}
+
+/**
+ * What every video's sound starts as until its own Sound is set: a style, and Clean's strength.
+ * Changes apply to videos not set by hand (they're cleaned again when next played).
+ */
+@Composable
+private fun DefaultSound() {
+    val context = LocalContext.current
+    var d by remember { mutableStateOf(com.ridetrack.app.studio.MomentSoundDefaults.get(context)) }
+    fun set(n: com.ridetrack.app.studio.MomentSoundSettings) { d = n; com.ridetrack.app.studio.MomentSoundDefaults.set(context, n) }
+    val style = com.ridetrack.app.studio.SoundStyle.of(d)
+    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.ridetrack.app.studio.SoundStyle.entries.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { st -> com.ridetrack.app.studio.CardOption(st.label, style == st, Modifier.weight(1f)) { set(st.apply(d)) } }
+            }
+        }
+        Text(style?.blurb ?: "Custom", style = RtType.caption, color = RtColors.TextSecondary)
+        if (d.clean) {
+            Text("Clean", style = RtType.caption, color = RtColors.TextPrimary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.ridetrack.app.studio.CleanStrength.entries.forEach { st -> com.ridetrack.app.studio.CardOption(st.label, d.strength == st, Modifier.weight(1f)) { set(d.copy(strength = st)) } }
+            }
+        }
+        Text("Each video is cleaned this way after the ride. A video's own Sound button changes just that one.", style = RtType.caption, color = RtColors.TextTertiary)
     }
 }

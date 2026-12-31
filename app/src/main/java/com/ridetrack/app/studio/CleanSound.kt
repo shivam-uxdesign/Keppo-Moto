@@ -16,11 +16,14 @@ import kotlin.math.sqrt
  * Using the engine mic to clean the helmet mic was measured and dropped: the two mics share
  * almost nothing (coherence 0.2–0.4 below 400 Hz, about 0 above), so it could take off 2 dB at most.
  * Short wireless dropouts (the mic's digital silence) are filled first. Pure.
+ * Since 31 Dec (recipe clean-v3) flat tops are repaired first and each mic gets its finish:
+ * [CrispVoice] on the helmet mic, [PureEngine] on the engine mic (see [RideSound]).
  */
 object CleanSound {
     const val VOICE_LOW_CUT_HZ = 90.0
     const val VOICE_BACKGROUND = 0.03f
-    const val ENGINE_LOW_CUT_HZ = 40.0
+    /** Low enough to keep the single cylinder's firing note (rpm/120: about 12 Hz at idle is felt, 25 Hz and up heard). */
+    const val ENGINE_LOW_CUT_HZ = 25.0
 
     /** [x] through a 4th-order high-pass at [hz] (two Butterworth stages). */
     fun lowCut(x: FloatArray, rate: Int, hz: Double): FloatArray {

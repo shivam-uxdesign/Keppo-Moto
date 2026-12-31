@@ -55,11 +55,12 @@ object MomentMix {
     }
 
     /**
-     * [voice] and [engine] (same rate, the engine cut or padded to the voice) mixed at their levels,
-     * the engine dipped by [MomentSoundSettings.duckDb] inside [talk], faded, then limited.
+     * [voice] and [engine] (same rate, the engine cut or padded to the voice) mixed at their levels
+     * and volume lines, the engine dipped by [MomentSoundSettings.duckDb] inside [talk], faded,
+     * brought to −14 LUFS when [level], then limited.
      */
     @androidx.annotation.OptIn(UnstableApi::class)
-    fun mix(voice: FloatArray, engine: FloatArray?, rate: Int, s: MomentSoundSettings, talk: List<LongRange>): FloatArray {
+    fun mix(voice: FloatArray, engine: FloatArray?, rate: Int, s: MomentSoundSettings, talk: List<LongRange>, level: Boolean = true): FloatArray {
         val lengthMs = voice.size * 1000L / rate
         val duck = if (s.duck && engine != null && talk.isNotEmpty()) GainProcessor.ducking(talk, SoundLines.duckLevelOf(s.duckDb), SoundLines.DUCK_IN_MS, s.duckSpeed.backMs) else null
         val fade = { ms: Long ->
@@ -67,13 +68,24 @@ object MomentMix {
             val b = if (s.fadeOutMs > 0) ((lengthMs - ms).toFloat() / s.fadeOutMs).coerceIn(0f, 1f) else 1f
             FadeShape.SMOOTH.of(minOf(a, b))
         }
-        val lim = Limiter(rate)
-        return FloatArray(voice.size) { i ->
+        val raw = FloatArray(voice.size) { i ->
             val ms = i * 1000L / rate
-            var y = voice[i] * s.voice
-            if (engine != null && i < engine.size) y += engine[i] * s.engine * (duck?.invoke(ms * 1000) ?: 1f)
-            lim.process((y * fade(ms)).toDouble()).toFloat()
+            var y = voice[i] * s.voice * VolumeCurve.at(s.voiceLine, ms)
+            if (engine != null && i < engine.size) y += engine[i] * s.engine * VolumeCurve.at(s.engineLine, ms) * (duck?.invoke(ms * 1000) ?: 1f)
+            y * fade(ms)
         }
+        // Every shared or saved video at Instagram's loudness (−14 LUFS, as Studio's Ready for Reels), then limited.
+        val gain = if (level) Math.pow(10.0, LoudnessMeter.gainFor(lufs(raw, rate)) / 20).toFloat() else 1f
+        val lim = Limiter(rate)
+        return FloatArray(raw.size) { lim.process((raw[it] * gain).toDouble()).toFloat() }
+    }
+
+    /** [x]'s loudness as it's kept (the same sound on both sides). */
+    fun lufs(x: FloatArray, rate: Int): Double {
+        val m = LoudnessMeter(rate, 2)
+        val f = DoubleArray(2)
+        for (v in x) { f[0] = v.toDouble(); f[1] = f[0]; m.add(f) }
+        return m.lufs()
     }
 
     /** RMS of [x] in dBFS (for tests and the status line). */
@@ -92,7 +104,7 @@ object MomentMix {
  */
 @UnstableApi
 object MomentSoundMix {
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     /** What came out: the file, and where you talk (ms; empty when it came from the cache). */
     class Result(val file: File, val talk: List<LongRange>)
@@ -188,8 +200,14 @@ object MomentSoundMix {
         tmp.renameTo(out)
     }
 
-    /** Keeps the cache small: the newest dozen mixes. */
+    /** Room for a whole ride's videos cleaned after it (about 6 MB a 30 s video); the oldest go first. */
+    const val CACHE_BYTES = 700L * 1024 * 1024
+
     private fun prune(context: Context, keep: File) {
-        dir(context).listFiles()?.filter { it != keep && it.name.endsWith(".wav") }?.sortedByDescending { it.lastModified() }?.drop(11)?.forEach { it.delete() }
+        var total = 0L
+        dir(context).listFiles()?.filter { it.name.endsWith(".wav") }?.sortedByDescending { if (it == keep) Long.MAX_VALUE else it.lastModified() }?.forEach { f ->
+            total += f.length()
+            if (total > CACHE_BYTES && f != keep) f.delete()
+        }
     }
 }
