@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PictureInPicture
 import androidx.compose.material.icons.outlined.TwoWheeler
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Settings as SettingsIcon
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StarOutline
@@ -84,6 +85,7 @@ enum class ProfilePage(val route: String, val title: String) {
     SETTINGS("settings", "Settings"),
     RIDING("riding", "Riding"),
     MOMENTS("moments", "Moments"),
+    SOUND("sound", "Sound"),
     SAFETY("safety", "Safety"),
     ROUTINES("routines", "Routines"),
     PRO("pro-plan", "Keppo Moto Pro"),
@@ -281,6 +283,8 @@ private fun SettingsPage(st: Settings, onOpenPage: (ProfilePage) -> Unit, onOpen
         Line()
         NavRow(Icons.Outlined.Videocam, "Moments", momentsSummary(st)) { onOpenPage(ProfilePage.MOMENTS) }
         Line()
+        NavRow(Icons.Outlined.Mic, "Sound", soundPageSummary(st)) { onOpenPage(ProfilePage.SOUND) }
+        Line()
         NavRow(Icons.Outlined.AutoMode, "Routines", routinesSummary(st.routines)) { onOpenPage(ProfilePage.ROUTINES) }
     }
     Group("App") {
@@ -342,7 +346,8 @@ fun ProfilePageScreen(
             ProfilePage.SETTINGS -> SettingsPage(s.settings, onOpenPage, onOpenHudSettings)
             ProfilePage.PRO -> ProSection(onUnlock = onOpenPaywall)
             ProfilePage.RIDING -> RidingPage(s, vm)
-            ProfilePage.MOMENTS -> MomentsSection(s, vm, showHeader = false, sub = momentsSub, onSub = { momentsSub = it }, showHow = how, onHowDismiss = { how = false })
+            ProfilePage.MOMENTS -> MomentsSection(s, vm, showHeader = false, sub = momentsSub, onSub = { momentsSub = it }, showHow = how, onHowDismiss = { how = false }, onOpenSound = { onOpenPage(ProfilePage.SOUND) })
+            ProfilePage.SOUND -> SoundSection(s, vm)
             ProfilePage.SAFETY -> SafetySection(s, vm, showHeader = false)
             ProfilePage.ROUTINES -> RoutinesPage(routine, { routine = it }, newRequests = newRoutine)
             ProfilePage.SYNC -> {
@@ -387,6 +392,16 @@ internal fun ridingSummary(s: Settings): String = listOf(
     if (s.autoPause) "Auto pause on" else "Auto pause off",
     if (s.breakMinutes > 0) "breaks after ${s.breakMinutes} min" else "no breaks",
 ).joinToString(" · ")
+
+/** Settings › Sound's line: the mic and whether talking films. */
+internal fun soundPageSummary(s: Settings): String {
+    val m = s.moments
+    val mic = com.ridetrack.app.moments.MicChoice.decode(m.mic)
+    return listOf(
+        if (m.twoMics) "Two mics" else if (mic.type == com.ridetrack.app.moments.MicType.AUTO) "Best mic connected" else mic.label,
+        if (m.voice) "films when you talk" else "talking doesn't film",
+    ).joinToString(" · ")
+}
 
 internal fun momentsSummary(s: Settings): String {
     val m = s.moments

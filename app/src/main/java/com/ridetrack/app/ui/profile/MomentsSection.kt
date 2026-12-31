@@ -78,9 +78,7 @@ import java.util.Locale
 /** Moments' sub-pages: rarely changed settings, one tap deeper. */
 enum class MomentsSub(val title: String) {
     WHAT("What to film"),
-    TRANSCRIBE("Write down what I say"),
     STORAGE("Storage"),
-    MICS("Mics"),
     MORE("More settings"),
 }
 
@@ -98,6 +96,8 @@ internal fun MomentsSection(
     onSub: (MomentsSub?) -> Unit = {},
     showHow: Boolean = false,
     onHowDismiss: () -> Unit = {},
+    /** Mics, talking and captions live on You › Settings › Sound. */
+    onOpenSound: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val m = s.settings.moments
@@ -139,17 +139,13 @@ internal fun MomentsSection(
                 Divider()
                 SubRow("What to film", whatSummary(m)) { onSub(MomentsSub.WHAT) }
                 Divider()
-                ToggleRow("Film when I speak", if (m.voice) "On · voice dial ${m.voiceLevel}" else "Off", m.voice, { vm.setMoments(m.copy(voice = it)) })
-                Divider()
-                SubRow("Write down what I say", transcribeSummary(m)) { onSub(MomentsSub.TRANSCRIBE) }
+                SubRow("Sound", soundSummary(m)) { onOpenSound() }
             }
             Divider()
             SubRow("Storage", "${formatBytes(s.momentsBytes)} · Manage") { onSub(MomentsSub.STORAGE) }
             if (m.enabled) {
                 Divider()
-                SubRow("Mics", micSummary(m)) { onSub(MomentsSub.MICS) }
-                Divider()
-                SubRow("More settings", "Clip length, photos, video quality, voice level") { onSub(MomentsSub.MORE) }
+                SubRow("More settings", "Clip length, photos, video quality") { onSub(MomentsSub.MORE) }
             }
             if (BuildConfig.DEBUG && s.rideActive && vm.canTestClip) {
                 // Beta: checks the whole clip path in ~15 s (camera → buffer → MP4 → ride page).
@@ -179,7 +175,6 @@ internal fun MomentsSection(
                 ToggleRow("Revs and exhaust pops", "From the engine mic (two mics). Studio can open a piece on one.", m.engineMoments, { vm.setMoments(m.copy(engineMoments = it)) }, enabled = editable)
             }
         }
-        MomentsSub.TRANSCRIBE -> RtCard { TranscribeSettings(m) { vm.setMoments(it) } }
         MomentsSub.STORAGE -> RtCard {
             var reels by remember { mutableStateOf<Long?>(null) }
             val store = com.ridetrack.app.ui.appContainer().reels
@@ -191,38 +186,6 @@ internal fun MomentsSection(
             TextButton(onClick = { nav(com.ridetrack.app.ui.nav.Routes.REELS) }) { Text("Manage Reels", color = RtColors.Primary) }
             if ((s.momentsBytes ?: 0) > 0) {
                 TextButton(onClick = { confirmDelete = true }, enabled = editable) { Text("Delete all moments", color = RtColors.Error) }
-            }
-        }
-        MomentsSub.MICS -> RtCard {
-            MicPicker(m.mic, editable, m.headsetMic) { vm.setMoments(m.copy(mic = it)) }
-            ToggleRow(
-                "Allow Bluetooth headset mic",
-                "Off: Automatic never records from a Bluetooth headset (your music keeps playing).",
-                m.headsetMic,
-                { vm.setMoments(m.copy(headsetMic = it)) },
-                enabled = editable,
-            )
-            Divider()
-            ValueMenu("Recording mode", com.ridetrack.app.data.MicMode.entries, m.micMode, { it.label }, editable) { vm.setMoments(m.copy(micMode = it)) }
-            Text(
-                when (m.micMode) {
-                    com.ridetrack.app.data.MicMode.STANDARD -> "Android's camcorder mode (some phones clean the sound)."
-                    com.ridetrack.app.data.MicMode.UNTOUCHED -> "The mic's sound exactly as it arrives."
-                    com.ridetrack.app.data.MicMode.COMPARE -> "Switches between Standard and Untouched every 5 minutes, between videos, so you can hear which is better."
-                },
-                style = RtType.caption, color = RtColors.TextTertiary,
-            )
-            Divider()
-            ToggleRow(
-                "Two mics",
-                "With a two-transmitter receiver (DJI Mic Mini in mono): your voice and the engine are kept as separate sounds.",
-                m.twoMics,
-                { vm.setMoments(m.copy(twoMics = it)) },
-                enabled = editable,
-            )
-            if (m.twoMics) {
-                // During a ride the meters come from the recording itself.
-                if (s.rideActive) RideTwoMics() else TwoMicTest(m.mic, m.swapMics) { vm.setMoments(m.copy(swapMics = it)) }
             }
         }
         MomentsSub.MORE -> RtCard {
@@ -247,20 +210,6 @@ internal fun MomentsSection(
                 if (s.rideActive && m.bothCameras && hub.bothCamerasFailed) {
                     Text("This ride films with one camera: the phone couldn't run both. Switch off and on to try again.", style = RtType.caption, color = RtColors.Warning)
                 }
-            }
-            if (m.voice) {
-                Divider()
-                Spacer(Modifier.height(RtDimens.sm))
-                Label("Voice level")
-                // Tunable during a ride: watch the pop-up's meter and adjust.
-                VoiceLevel(m.voiceLevel, m.mic, s.rideActive) { vm.setMoments(m.copy(voiceLevel = it)) }
-                // Voice at speed: wind fills the mic, so where it sits matters more than the setting.
-                Text(
-                    "Voice at speed: put the helmet mic inside the helmet near your chin, behind the padding and out of the airflow; keep the fur windscreen on; turn the receiver's gain down one step if the pop-up says the mic is overloaded; turn on DJI's noise cancelling for the helmet mic. With two mics (receiver on Stereo), the helmet mic standing out from the engine mic is enough to start a video, even in strong wind.",
-                    style = RtType.caption,
-                    color = RtColors.TextSecondary,
-                    modifier = Modifier.padding(top = 4.dp, bottom = RtDimens.xs),
-                )
             }
         }
     }
@@ -366,13 +315,6 @@ internal fun formatBytes(b: Long?): String = when {
 private fun whatSummary(m: MomentSettings): String =
     listOfNotNull("Braking".takeIf { m.braking }, "acceleration".takeIf { m.acceleration }, "lean".takeIf { m.lean }, "when I speak".takeIf { m.voice })
         .joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { "Nothing yet" }
-
-@Composable
-private fun transcribeSummary(m: MomentSettings): String {
-    if (!m.transcribe) return "Off"
-    val wait = com.ridetrack.app.transcribe.rememberGeminiWait()
-    return if (wait.captionsBlocked) "On · free again at ${com.ridetrack.app.transcribe.GeminiQuota.clock(wait.captionsAt!!)}" else "On" + if (m.transcribeWifiOnly) " · Wi-Fi only" else ""
-}
 
 @Composable
 private fun Divider() = HorizontalDivider(color = RtColors.Outline.copy(alpha = 0.6f))
@@ -784,3 +726,137 @@ private fun TranscribeSettings(m: MomentSettings, onChange: (MomentSettings) -> 
 /** dB over the background at the right end of the meter. */
 private const val VOICE_METER_MAX = 24f
 
+
+private fun soundSummary(m: MomentSettings): String =
+    listOf(micSummary(m), if (m.voice) "films when you talk" else "talking doesn't film").joinToString(" · ")
+
+/**
+ * You › Settings › Sound: your mics (live bars, swap), what last ride's sound checks found, when
+ * talking starts a video, captions, and the rarely changed mic choices folded away. The lossless
+ * copy is always kept, so it has no switch. Each video's own sound is set in the moment viewer.
+ */
+@Composable
+internal fun SoundSection(s: ProfileUiState, vm: ProfileViewModel) {
+    val m = s.settings.moments
+    val editable = !s.rideActive
+    var advanced by remember { mutableStateOf(false) }
+    if (s.rideActive) {
+        Text(
+            "Mic choices are locked while riding. How readily talking starts a video can still be tuned.",
+            style = RtType.caption,
+            color = RtColors.Warning,
+            modifier = Modifier.fillMaxWidth().background(RtColors.Warning.copy(alpha = 0.12f), RoundedCornerShape(10.dp)).padding(10.dp),
+        )
+        Spacer(Modifier.height(RtDimens.sm))
+    }
+    if (!m.enabled) {
+        Text("Moments is off, so nothing records sound. Turn it on in Settings › Moments.", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(bottom = RtDimens.sm))
+    }
+
+    Label("Your mics")
+    Spacer(Modifier.height(RtDimens.xs))
+    RtCard {
+        Text(micSummary(m), style = RtType.bodyStrong, color = RtColors.TextPrimary, modifier = Modifier.padding(vertical = 8.dp))
+        Divider()
+        ToggleRow(
+            "Two mics",
+            "With a two-transmitter receiver (DJI Mic Mini on stereo): your voice and the engine are kept as separate sounds.",
+            m.twoMics,
+            { vm.setMoments(m.copy(twoMics = it)) },
+            enabled = editable,
+        )
+        if (m.twoMics) {
+            // During a ride the meters come from the recording itself.
+            if (s.rideActive) RideTwoMics() else TwoMicTest(m.mic, m.swapMics) { vm.setMoments(m.copy(swapMics = it)) }
+        }
+    }
+
+    Spacer(Modifier.height(RtDimens.md))
+    Label("Last ride")
+    Spacer(Modifier.height(RtDimens.xs))
+    RtCard { LastRideSound() }
+
+    Spacer(Modifier.height(RtDimens.md))
+    Label("When to film")
+    Spacer(Modifier.height(RtDimens.xs))
+    RtCard {
+        ToggleRow("Start a video when I talk", "From 10 s before you talk until 5 s after", m.voice, { vm.setMoments(m.copy(voice = it)) })
+        if (m.voice) {
+            // Tunable during a ride: watch the pop-up's meter and adjust.
+            VoiceLevel(m.voiceLevel, m.mic, s.rideActive) { vm.setMoments(m.copy(voiceLevel = it)) }
+            Text(
+                "Voice at speed: put the helmet mic inside the helmet near your chin, behind the padding and out of the airflow, with the fur windscreen on. With two mics, the helmet mic standing out from the engine mic is enough to start a video, even in strong wind.",
+                style = RtType.caption,
+                color = RtColors.TextSecondary,
+                modifier = Modifier.padding(top = 4.dp, bottom = RtDimens.xs),
+            )
+        }
+        if (m.twoMics) {
+            Divider()
+            ToggleRow("Engine revs and pops", "From the engine mic. Studio can open a piece on one.", m.engineMoments, { vm.setMoments(m.copy(engineMoments = it)) }, enabled = editable)
+        }
+    }
+
+    Spacer(Modifier.height(RtDimens.md))
+    Label("Captions")
+    Spacer(Modifier.height(RtDimens.xs))
+    RtCard { TranscribeSettings(m) { vm.setMoments(it) } }
+
+    Spacer(Modifier.height(RtDimens.md))
+    RtCard {
+        SubRow("Advanced", if (advanced) "Hide" else "Choose a mic, headset mic, recording mode") { advanced = !advanced }
+        if (advanced) {
+            Divider()
+            MicPicker(m.mic, editable, m.headsetMic) { vm.setMoments(m.copy(mic = it)) }
+            ToggleRow(
+                "Allow Bluetooth headset mic",
+                "Off: Automatic never records from a Bluetooth headset (your music keeps playing).",
+                m.headsetMic,
+                { vm.setMoments(m.copy(headsetMic = it)) },
+                enabled = editable,
+            )
+            Divider()
+            ValueMenu("Recording mode", com.ridetrack.app.data.MicMode.entries, m.micMode, { it.label }, editable) { vm.setMoments(m.copy(micMode = it)) }
+            Text(
+                when (m.micMode) {
+                    com.ridetrack.app.data.MicMode.STANDARD -> "Android's camcorder mode (some phones clean the sound)."
+                    com.ridetrack.app.data.MicMode.UNTOUCHED -> "The mic's sound exactly as it arrives."
+                    com.ridetrack.app.data.MicMode.COMPARE -> "Switches between Standard and Untouched every 5 minutes, between videos, so you can hear which is better."
+                },
+                style = RtType.caption, color = RtColors.TextTertiary,
+            )
+        }
+    }
+    Text(
+        "A lossless copy of each ride's sound is always kept for cleaning. Each video's own sound (Clean, engine level, tone) is set from its Sound button when you watch it.",
+        style = RtType.caption,
+        color = RtColors.TextTertiary,
+        modifier = Modifier.padding(top = RtDimens.sm),
+    )
+}
+
+/** The newest ride's videos' sound checks, as plain tips ([com.ridetrack.app.moments.SoundTips]). */
+@Composable
+private fun LastRideSound() {
+    val repo = com.ridetrack.app.ui.appContainer().moments
+    var tips by remember { mutableStateOf<List<com.ridetrack.app.moments.SoundTips.Tip>?>(null) }
+    var count by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val clips = runCatching { repo.all() }.getOrDefault(emptyList()).filter { it.kind == com.ridetrack.app.moments.MomentKind.CLIP }
+            val last = clips.maxByOrNull { it.timeMillis }?.rideId
+            val checks = clips.filter { it.rideId == last }.mapNotNull { com.ridetrack.app.moments.SoundCheck.read(it.file) }
+            count = checks.size
+            tips = com.ridetrack.app.moments.SoundTips.of(checks)
+        }
+    }
+    val t = tips
+    when {
+        t == null -> Text("Reading…", style = RtType.caption, color = RtColors.TextTertiary, modifier = Modifier.padding(vertical = 8.dp))
+        t.isEmpty() -> Text("No videos with sound yet. After a ride, this says how the mics did.", style = RtType.caption, color = RtColors.TextSecondary, modifier = Modifier.padding(vertical = 8.dp))
+        else -> Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            t.forEach { tip -> Text(tip.text, style = RtType.body, color = if (tip.warn) RtColors.Warning else RtColors.TextPrimary) }
+            Text("From $count video${if (count == 1) "" else "s"}", style = RtType.caption, color = RtColors.TextTertiary)
+        }
+    }
+}
